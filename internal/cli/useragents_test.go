@@ -77,6 +77,12 @@ func TestAgentAddFile(t *testing.T) {
 	if code := h.run("agent", "add", "mine.yaml"); code != exitSandpit || !strings.Contains(h.errs(), "add --replace") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
+	// Only a sandbox of an account uses the secret of the account.
+	h.srv.Lock()
+	h.srv.Secrets["account_work/openai"] = api.Secret{Scope: "account_work", Name: "openai"}
+	h.srv.Unlock()
+	h.mustRun(0, "agent", "add", "--replace", "mine.yaml")
+	hasAll(t, "stderr", h.errs(), "No credential for openai is set.")
 	h.srv.Lock()
 	h.srv.Secrets["global/openai"] = api.Secret{Scope: "global", Name: "openai"}
 	h.srv.Unlock()

@@ -1144,10 +1144,11 @@ func upstreamRoots(caFile string) (*x509.CertPool, []byte, error) {
 // settings when it is set, else the proxy of the daemon environment
 // (HTTPS_PROXY, HTTP_PROXY and NO_PROXY), else the proxy sys of the system
 // settings (upstreamProxyOS, only on macOS and Windows). A host of
-// network.no_proxy gets none of them. It reads the settings at each call, so
-// a reload changes the proxy. It refuses a proxy of the settings with a
-// scheme that the gateway does not support, and such a proxy of the
-// environment when the settings have no proxy.
+// network.no_proxy gets none of them, and a loopback address gets no proxy:
+// it is this computer, for example an MCP server. It reads the settings at
+// each call, so a reload changes the proxy. It refuses a proxy of the
+// settings with a scheme that the gateway does not support, and such a proxy
+// of the environment when the settings have no proxy.
 func upstreamProxy(settings func() config.Settings, sys *sysProxyCache) (func(*url.URL) (*url.URL, error), error) {
 	envCfg := httpproxy.FromEnvironment()
 	env := envCfg.ProxyFunc()
@@ -1173,7 +1174,7 @@ func upstreamProxy(settings func() config.Settings, sys *sysProxyCache) (func(*u
 	)
 	return func(u *url.URL) (*url.URL, error) {
 		n := settings().Network
-		if direct.has(n.NoProxy, u) {
+		if loopbackURL(u) || direct.has(n.NoProxy, u) {
 			return nil, nil
 		}
 		s := n.UpstreamProxy

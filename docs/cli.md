@@ -4561,9 +4561,9 @@ configuration file, in the folder ssh of the Sandpit configuration folder.
 The host alias is NAME.sandpit for the local daemon, and
 NAME.HOST-XXXXXXXX.sandpit for another daemon. The file also has an entry
 for the sandboxes that you make later, so you run setup only one time.
-Your ~/.ssh/config gets one Include line for the file of Sandpit. Sandpit asks before it adds the
-line. Sandpit does not change a ~/.ssh/config that is a symbolic link: it
-shows the line to add.
+Your ~/.ssh/config gets one Include line for the file of Sandpit. Sandpit
+asks before it adds the line. Sandpit does not change a ~/.ssh/config that
+is a symbolic link: it shows the line to add.
 
 Examples:
 

@@ -25,6 +25,7 @@ var otherWords = map[string]string{
 	"rmi":     "template rm",
 	"save":    "template save",
 	"sh":      "run shell",
+	"ssh":     "exec",
 	"suspend": "stop",
 	"top":     "stats",
 	"unpause": "start",

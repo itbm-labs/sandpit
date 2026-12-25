@@ -105,6 +105,18 @@ func TestPolicyCheck(t *testing.T) {
 	if !strings.HasPrefix(h.out(), "DENY evil.example:443\n") || !strings.Contains(h.out(), "preset:default-deny") {
 		t.Errorf("deny output = %q", h.out())
 	}
+	// The answer for a name with a typing error is not the answer for the
+	// sandbox that the user means.
+	const warning = "Warning: no sandbox has the name bxo. List the sandboxes: sandpit ls"
+	h.mustRun(0, "policy", "check", "evil.example", "--sandbox", "bxo")
+	if !strings.HasPrefix(h.out(), "DENY evil.example:443\n") || !strings.Contains(h.errs(), warning) {
+		t.Errorf("a sandbox that does not exist: stdout %q, stderr %q", h.out(), h.errs())
+	}
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
+	h.mustRun(0, "policy", "check", "evil.example", "--sandbox", "box")
+	if strings.Contains(h.errs(), "Warning") {
+		t.Errorf("a sandbox that exists: stderr %q", h.errs())
+	}
 	h.mustRun(0, "--format", "json", "policy", "check", "evil.example")
 	var res api.PolicyCheckResult
 	if err := json.Unmarshal([]byte(h.out()), &res); err != nil || res.Decision != api.PolicyCheckResultDecisionDeny {
@@ -123,6 +135,7 @@ func TestPolicyCheck(t *testing.T) {
 	}{
 		{"preset:default-deny", false, []string{"evil.example:8443", "--sandbox", "box"}, "To allow it, run: sandpit policy allow network evil.example:8443 --sandbox box\n"},
 		{"builtin:http-not-allowed", false, []string{"https://evil.example/a/b", "--method", "post"}, "To allow it, run: sandpit policy allow http evil.example:443 --method POST --path /a/b\n"},
+		{"builtin:http-not-allowed", false, []string{"https://evil.example/a/b"}, "To allow it, run: sandpit policy allow http evil.example:443 --method GET --path /a/b\n"},
 		{"r-7", false, []string{"evil.example"}, "To remove the rule that denies it, run: sandpit policy rm r-7\n"},
 		{"builtin:private-address", false, []string{"10.0.0.5:22"}, "To allow it, run: sandpit policy allow network 10.0.0.5:22\n"},
 		{"builtin:private-address", false, []string{"localhost:22"}, "The address is the sandbox itself. For a service on the host, use host.sandpit.internal.\n"},
