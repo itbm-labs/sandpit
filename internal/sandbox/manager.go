@@ -492,6 +492,7 @@ func oldLastUse(dir string, created time.Time) time.Time {
 func (m *manager) recover(ctx context.Context, e *entry) {
 	sb, ag := m.snapshot(e)
 	m.setTemplateRules(sb.Name, ag.Rules)
+	m.addBaselineRun(sb)
 	drv := m.drivers[sb.Backend]
 	st := backend.Status{State: backend.StateStopped}
 	var statusErr error
@@ -562,17 +563,17 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 	}
 	m.alertEnded(sb, reason, msg)
+	if unguarded {
+		// Restore the Git directories now, before the user runs Git on
+		// the host, and not only at the next start. sb has the mounts of
+		// the run that ended, and e.sb can have those of an update.
+		m.restoreAfterOutage(sb)
+	}
 	if !reconnect && drv != nil && statusErr == nil && (state == StateStopped || state == StateError) {
 		// The restart policy (restart.go) and auto-restart@1
 		// (kit_restart.go) start the sandbox again later. sb has the state
 		// of the state file.
 		m.restartAtLoad(e, sb.Name, sb.State)
-	}
-	if unguarded {
-		// Restore the Git directories now, before the user runs Git on
-		// the host, and not only at the next start.
-		sb, _ := m.snapshot(e)
-		m.restoreAfterOutage(sb)
 	}
 	// The sessions start after the save, because they can change the state.
 	if reconnect {
