@@ -8938,6 +8938,12 @@ components:
         name: {type: string}
         path: {type: string, description: The path of the helper program.}
         version: {type: string, description: The output of the verb `version`.}
+        problem:
+          type: string
+          description: |
+            Why the daemon does not run the program, for example because
+            other users can write to it. A helper with no problem has no
+            value. The text can have paths of the host.
     SecretHelperList:
       type: object
       required: [items]

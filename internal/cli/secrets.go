@@ -1747,7 +1747,8 @@ func (a *app) secretHelpersLsCmd() *cobra.Command {
 organisation policy allows. The daemon runs each helper with the verb
 version. The VERSION column shows "-" when the helper gives no version,
 when the verb fails, or when the daemon does not run the program because it
-is not safe. The daemon log tells why.`,
+is not safe. For a program that is not safe, the PROBLEM column tells why.
+When the verb fails, the daemon log tells why.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -1771,11 +1772,27 @@ is not safe. The daemon log tells why.`,
 				a.infof("The daemon finds no credential helper. Put a program named sandpit-credential-HELPER in a folder of the setting credential_helpers.dirs.")
 				return nil
 			}
-			t := newTable(a.out, "NAME", "VERSION", "PATH")
-			for _, h := range list {
-				t.row(h.Name, str(h.Version), h.Path)
+			head := []string{"NAME", "VERSION", "PATH"}
+			// An older daemon does not send the problem.
+			problems := slices.ContainsFunc(list, func(h api.SecretHelper) bool { return str(h.Problem) != "" })
+			if problems {
+				head = append(head, "PROBLEM")
 			}
-			return t.flush()
+			t := newTable(a.out, head...)
+			for _, h := range list {
+				row := []string{h.Name, str(h.Version), h.Path}
+				if problems {
+					row = append(row, oneLine(str(h.Problem)))
+				}
+				t.row(row...)
+			}
+			if err := t.flush(); err != nil {
+				return err
+			}
+			if problems {
+				a.infof("The daemon does not run a program with a problem. The program and its folder must belong to the user of the daemon or to root, and other users must not be able to change them. To remove the write access, run for example: chmod go-w PROGRAM")
+			}
+			return nil
 		},
 	}
 }

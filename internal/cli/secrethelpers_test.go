@@ -199,6 +199,9 @@ func TestSecretHelpersLs(t *testing.T) {
 		!strings.Contains(lines[1], "pass") || !strings.Contains(lines[2], "1.4.0") || !strings.Contains(lines[2], "sandpit-credential-vault") {
 		t.Errorf("ls = %q", h.out())
 	}
+	if strings.Contains(lines[0], "PROBLEM") {
+		t.Errorf("ls with no problem = %q", h.out())
+	}
 	h.mustRun(0, "secret", "helpers", "ls", "-q")
 	if h.out() != "pass\nvault\n" {
 		t.Errorf("ls -q = %q", h.out())
@@ -210,6 +213,23 @@ func TestSecretHelpersLs(t *testing.T) {
 	}
 	if code := h.run("secret", "helpers", "ls", "extra"); code != 125 {
 		t.Errorf("extra argument: exit %d", code)
+	}
+	// A program that the daemon does not run has the reason.
+	const why = "the group or other users can write to the helper program /opt/sandpit-credential-bad (mode 0775)"
+	h.srv.SetSecretHelpers(api.SecretHelper{Name: "bad", Path: "/opt/sandpit-credential-bad", Problem: ptr(why + "\x1b[2J")},
+		api.SecretHelper{Name: "pass", Path: "/opt/sandpit-credential-pass", Version: ptr("1.0")})
+	h.mustRun(0, "secret", "helpers", "ls")
+	lines = strings.Split(strings.TrimSpace(h.out()), "\n")
+	if len(lines) != 3 || !strings.HasSuffix(strings.TrimSpace(lines[0]), "PROBLEM") || !strings.Contains(lines[1], why) || !strings.HasSuffix(strings.TrimSpace(lines[2]), "-") {
+		t.Errorf("ls = %q", h.out())
+	}
+	noControl(t, "ls", h.out())
+	if !strings.Contains(h.errs(), "chmod go-w") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(0, "--format", "json", "secret", "helpers", "ls")
+	if !strings.Contains(h.out(), `"problem": "`+why) {
+		t.Errorf("json = %q", h.out())
 	}
 }
 

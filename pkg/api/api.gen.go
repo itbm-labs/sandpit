@@ -6189,6 +6189,11 @@ type SecretHelper struct {
 	// Path The path of the helper program.
 	Path string `json:"path"`
 
+	// Problem Why the daemon does not run the program, for example because
+	// other users can write to it. A helper with no problem has no
+	// value. The text can have paths of the host.
+	Problem *string `json:"problem,omitempty"`
+
 	// Version The output of the verb `version`.
 	Version *string `json:"version,omitempty"`
 }
