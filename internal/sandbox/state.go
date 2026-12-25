@@ -166,7 +166,14 @@ var oldShellCommand = []string{"/bin/sh", "-c", "command -v bash >/dev/null 2>&1
 // them and gives the exit code 0. The arguments that the sandbox keeps had no
 // effect before. The user gave them for this shell, so they have an effect
 // from now on, as in a new sandbox, and a warning tells it.
+//
+// The command of a later version, agents.BashCommand, did not look at the
+// login shell. The change needs no warning: the login shell was Bash.
 func upgradeShell(sb *Sandbox, ag *agentState) {
+	if slices.Equal(ag.Command, agents.BashCommand()) {
+		ag.Command = agents.ShellCommand()
+		return
+	}
 	if !slices.Equal(ag.Command, oldShellCommand) {
 		return
 	}

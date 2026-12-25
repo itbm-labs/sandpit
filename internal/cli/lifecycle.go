@@ -46,6 +46,9 @@ type createFlags struct {
 	sshConfirm bool
 	// noMCP turns the MCP gateway off for the sandbox (SandboxCreate.mcp).
 	noMCP bool
+	// noPersonal leaves the personal setup of the settings out
+	// (SandboxCreate.personal).
+	noPersonal bool
 	// display is the screen size of --display, WIDTHxHEIGHT, or "" for no
 	// display (SandboxCreate.display).
 	display string
@@ -68,7 +71,7 @@ type createFlags struct {
 }
 
 // specFlags are the flags that only change a new sandbox.
-var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "display", "restart", "idle-timeout", "rm", "allow-sensitive-folders", agentConfigFlag}, kitOptionFlags...)
+var specFlags = append([]string{"mode", "mount", "shadow", "template", "backend", "cpus", "memory", "disk", "env", "worktree", "ssh-agent", "ssh-key", "ssh-confirm", "reject-capability", "no-mcp", "no-personal", "display", "restart", "idle-timeout", "rm", "allow-sensitive-folders", agentConfigFlag}, kitOptionFlags...)
 
 func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
@@ -86,6 +89,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
 	fs.BoolVar(&f.sshConfirm, "ssh-confirm", true, "ask for an approval before each SSH signature; --ssh-confirm=false turns it off")
 	fs.BoolVar(&f.noMCP, "no-mcp", false, "turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp)")
+	fs.BoolVar(&f.noPersonal, "no-personal", false, "make the sandbox without your personal setup: no dotfiles, packages, shell, Git identity or environment values of the setting personal")
 	fs.StringVar(&f.display, "display", "", fmt.Sprintf("give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from %s to %s; --display alone gives %s (see sandpit display)",
 		display.Size{Width: display.MinWidth, Height: display.MinHeight}, display.Size{Width: display.MaxWidth, Height: display.MaxHeight}, display.Default()))
 	fs.Lookup("display").NoOptDefVal = display.Default().String()
@@ -462,6 +466,9 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 	if f.noMCP {
 		req.Mcp = ptr(false)
 	}
+	if f.noPersonal {
+		req.Personal = ptr(false)
+	}
 	if flagChanged(cmd.Flags(), "display") {
 		size, err := display.ParseSize(f.display)
 		if err != nil {
@@ -660,6 +667,9 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 		return nil, err
 	}
 	if err := a.checkAgentConfig(ctx, c, &req); err != nil {
+		return nil, err
+	}
+	if err := a.checkPersonal(ctx, c, &req); err != nil {
 		return nil, err
 	}
 	hasKits := req.Kits != nil && len(*req.Kits) > 0
@@ -1318,6 +1328,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 	}
 	if sb.AgentConfig != nil && *sb.AgentConfig {
 		t.row("Agent config:", "a copy of your instructions, skills and commands")
+	}
+	if sb.Personal != nil && !*sb.Personal {
+		t.row("Personal setup:", "off (the sandbox was made with --no-personal)")
 	}
 	mcpRow(t, sb, m)
 	t.row("Services:", strings.Join(strs(sb.Services), ", "))

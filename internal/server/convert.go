@@ -47,6 +47,9 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 
 		AgentConfig: sb.AgentConfig,
 	}
+	if sb.NoPersonal {
+		out.Personal = ptr(false)
+	}
 	out.StopReason = ptrIf(sb.StopReason)
 	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {
 		out.DiskStopBytes = &n

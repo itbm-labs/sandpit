@@ -168,6 +168,9 @@ func (a *app) otherOptions(cmd *cobra.Command, f *createFlags, req *api.SandboxC
 	if f.noMCP {
 		add(otherOption{flag: "--no-mcp", unknown: true})
 	}
+	if f.noPersonal && (sb.Personal == nil || *sb.Personal) {
+		add(otherOption{flag: "--no-personal"})
+	}
 	for _, n := range append([]string{"reject-capability"}, kitOptionFlags...) {
 		if flagChanged(fs, n) {
 			add(otherOption{flag: "--" + n, unknown: true, daemon: true})

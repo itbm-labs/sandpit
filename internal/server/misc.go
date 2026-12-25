@@ -492,7 +492,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	info.Features = ptr([]string{
 		api.FeatureOfficialTemplates, api.FeatureAgentVersions, api.FeatureBaseTemplates,
 		api.FeatureAgentRun, api.FeatureSensitiveFolders, api.FeatureAgentConfig,
-		api.FeatureUpdateLabels, api.FeatureBaseImage,
+		api.FeatureUpdateLabels, api.FeatureBaseImage, api.FeaturePersonal,
 	})
 	info.ApiAddress = ptr(apiAddress(p.Socket()))
 	info.DefaultBackend = <-defBackend

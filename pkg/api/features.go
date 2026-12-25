@@ -32,4 +32,7 @@ const (
 	// FeatureBaseImage tells that a create can give an image that gets the
 	// files of the agent (base_image).
 	FeatureBaseImage = "base-image"
+	// FeaturePersonal tells that a create can turn the personal setup of the
+	// settings off.
+	FeaturePersonal = "personal"
 )

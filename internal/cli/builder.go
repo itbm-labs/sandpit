@@ -129,7 +129,11 @@ func (a *app) runBuildJob(ctx context.Context, c *client.Client, j buildJob) (_ 
 	name := "sandpit-build-" + randomHex(3)
 	mode := api.Mountless
 	base := j.base
-	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &base, Start: ptr(true)}
+	// The template must not hold the dotfiles and the packages of one user.
+	req := api.SandboxCreate{Agent: "shell", Name: &name, Mode: &mode, Template: &base, Start: ptr(true), Personal: ptr(false)}
+	if err := a.checkPersonal(ctx, c, &req); err != nil {
+		return nil, err
+	}
 	a.infof("Making the builder sandbox %s from %s...", name, clean(base))
 	op, err := c.CreateSandbox(ctx, req)
 	if err != nil {

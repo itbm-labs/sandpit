@@ -2909,6 +2909,14 @@ components:
             sandbox, read-only: the instructions, the skills, the commands
             and the subagents. Never a login, a hook, a plug-in or an MCP
             server. The default comes from the setting `agent_config`.
+        personal:
+          type: boolean
+          description: |
+            Give the sandbox the personal setup of the settings (`personal`):
+            the packages, the dotfiles, the shell, the Git identity and the
+            environment values of the user. The default is true. A daemon
+            with no personal setup ignores the value. The daemon has the
+            function `personal`.
         labels:
           type: object
           description: |
@@ -3167,6 +3175,9 @@ components:
         agent_config:
           type: boolean
           description: True when the sandbox gets the configuration files of the user for the agent at its next start.
+        personal:
+          type: boolean
+          description: False when the sandbox was made without the personal setup of the settings. Else the field is not there.
         created_at: {type: string, format: date-time}
         started_at: {type: [string, "null"], format: date-time}
         limited:
@@ -4050,6 +4061,7 @@ components:
             `agent-config`: a create has `agent_config`.
             `update-labels`: an update has `labels` and `remove_labels`.
             `base-image`: a create has `base_image`.
+            `personal`: a create has `personal`.
           items: {type: string}
     SSHKey:
       type: object

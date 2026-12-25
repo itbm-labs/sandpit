@@ -182,6 +182,7 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 
 		AllowSensitive: deref(b.AllowSensitiveFolders),
 		AgentConfig:    b.AgentConfig,
+		NoPersonal:     b.Personal != nil && !*b.Personal,
 	}
 	if b.Start != nil {
 		req.Start = *b.Start
