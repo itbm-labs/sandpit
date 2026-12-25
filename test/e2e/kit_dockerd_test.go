@@ -338,7 +338,7 @@ func TestKitDockerd(t *testing.T) {
 // engine, and a start fails with the time limit when the engine does not
 // answer. It is not a part of TestKitDockerd, because each of the two starts
 // about ten VMs, and a Mac of GitHub stops after some more (see "The
-// end-to-end tests on a Mac" in CONTRIBUTING.md).
+// end-to-end tests on a Mac" in docs/dev/testing.md).
 func TestKitDockerdNoEngine(t *testing.T) {
 	k := newDockerdKits(t)
 	d := k.d
