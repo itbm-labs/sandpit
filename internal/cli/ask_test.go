@@ -100,8 +100,13 @@ func testDaemon(t *testing.T) string {
 // temporary folder, and the files of stat.
 func osStatFirst(stat func(string) (os.FileInfo, error)) func(string) (os.FileInfo, error) {
 	tmp := os.TempDir()
+	// On macOS, the temporary folder is a link.
+	real, err := filepath.EvalSymlinks(tmp)
+	if err != nil {
+		real = tmp
+	}
 	return func(p string) (os.FileInfo, error) {
-		if strings.HasPrefix(p, tmp) {
+		if strings.HasPrefix(p, tmp) || strings.HasPrefix(p, real) {
 			return os.Stat(p)
 		}
 		return stat(p)
