@@ -9,7 +9,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -109,15 +108,23 @@ func (k *KitInfo) clone() *KitInfo {
 	return &c
 }
 
-// allBlobs returns the blobs of r and the image indexes of a kit. A
-// template pull of the same image replaces r.Blobs, but each index stays a
-// blob of the kit until the record goes.
+// allBlobs returns the blobs of r, the image indexes of a kit, and the
+// manifest and the config of the base of a derived template. A template
+// pull of the same image replaces r.Blobs, but the other blobs stay until
+// the record goes.
 func (r *record) allBlobs() []string {
-	if r.Kit == nil || len(r.Kit.Indexes) == 0 {
+	var more []string
+	if r.Kit != nil {
+		more = slices.Collect(maps.Values(r.Kit.Indexes))
+	}
+	if r.Derived != nil {
+		more = append(more, r.Derived.BaseDigest, r.Derived.BaseConfig)
+	}
+	if len(more) == 0 {
 		return r.Blobs
 	}
 	out := slices.Clone(r.Blobs)
-	for _, d := range r.Kit.Indexes {
+	for _, d := range more {
 		if !slices.Contains(out, d) {
 			out = append(out, d)
 		}
@@ -392,6 +399,11 @@ func (s *store) runKit(ctx context.Context, r kits.Ref, key string, c *call) {
 		delete(s.inflight, key)
 	}
 	s.mu.Unlock()
+	if err != nil {
+		// Before the waiters go on, so that a pull that failed has no work
+		// left in the background.
+		s.sweep()
+	}
 	c.tmpl, c.err = t, err
 	close(c.done)
 	c.cancel()
@@ -399,7 +411,7 @@ func (s *store) runKit(ctx context.Context, r kits.Ref, key string, c *call) {
 
 func (s *store) doPullKit(ctx context.Context, r kits.Ref, emit func(string)) (*Template, error) {
 	emit("pulling kit " + r.Image)
-	st, err := fetchKit(ctx, r)
+	st, err := s.fetchKit(ctx, r)
 	if err != nil {
 		return nil, kitPullError(r, err)
 	}
@@ -660,40 +672,44 @@ func (o oneKit) Stored(context.Context, string) (*kits.Stored, error) {
 // fetchKit reads the image index or the manifest of the kit r, for this
 // host, from its registry or its OCI layout. The Blob function of the
 // result reads the other blobs from the same place. It reads no layer.
-func fetchKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
+func (s *store) fetchKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
 	switch r.Kind {
 	case kits.RefLayout:
 		return kits.NewLayoutSource().Stored(ctx, r.Image)
 	case kits.RefRegistry:
-		return fetchRegistryKit(ctx, r)
+		return s.fetchRegistryKit(ctx, r)
 	}
 	return nil, &kits.Error{Reason: kits.ReasonInvalid, Message: fmt.Sprintf("the kit %q is not a registry or OCI layout reference", r.Raw)}
 }
 
-// remoteOptions are the options of each registry call of a kit pull. The
-// host Docker credential helpers give the credentials, as for a template.
-func remoteOptions(ctx context.Context) []remote.Option {
-	return []remote.Option{
+// remoteOptions are the options of each registry call of a pull. The host
+// Docker credential helpers give the credentials.
+func (s *store) remoteOptions(ctx context.Context) []remote.Option {
+	opts := []remote.Option{
 		remote.WithContext(ctx),
 		remote.WithAuthFromKeychain(authn.DefaultKeychain),
 		remote.WithUserAgent("sandpit"),
 	}
+	if s.transport != nil {
+		opts = append(opts, remote.WithTransport(s.transport))
+	}
+	return opts
 }
 
 // fetchRegistryKit reads the image index or the manifest of a registry
 // kit. For an image index, it also reads the manifest for linux and the
 // architecture of this host.
-func fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
+func (s *store) fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
 	nref, err := name.ParseReference(r.Image)
 	if err != nil {
 		return nil, &kits.Error{Reason: kits.ReasonInvalid, Message: fmt.Sprintf("the kit reference %q is not valid", r.Raw)}
 	}
 	// A HEAD gives the size first, so that a large manifest is refused
 	// before it is read. Some registries do not answer HEAD.
-	if hd, err := remote.Head(nref, remoteOptions(ctx)...); err == nil && hd.Size > kits.MaxManifestBytes {
+	if hd, err := remote.Head(nref, s.remoteOptions(ctx)...); err == nil && hd.Size > kits.MaxManifestBytes {
 		return nil, &kits.Error{Reason: kits.ReasonTooLarge, Message: fmt.Sprintf("the manifest is %d bytes; the limit is %d", hd.Size, kits.MaxManifestBytes)}
 	}
-	desc, err := remote.Get(nref, remoteOptions(ctx)...)
+	desc, err := remote.Get(nref, s.remoteOptions(ctx)...)
 	if err != nil {
 		return nil, err
 	}
@@ -703,7 +719,7 @@ func fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
 	repo := nref.Context()
 	st := &kits.Stored{Digest: digest.Digest(desc.Digest.String()), Image: r.Image}
 	st.Blob = func(ctx context.Context, d digest.Digest) (io.ReadCloser, error) {
-		l, err := remote.Layer(repo.Digest(d.String()), remoteOptions(ctx)...)
+		l, err := remote.Layer(repo.Digest(d.String()), s.remoteOptions(ctx)...)
 		if err != nil {
 			return nil, err
 		}
@@ -724,7 +740,7 @@ func fetchRegistryKit(ctx context.Context, r kits.Ref) (*kits.Stored, error) {
 		if child.Size < 0 || child.Size > kits.MaxManifestBytes {
 			return nil, &kits.Error{Reason: kits.ReasonTooLarge, Message: fmt.Sprintf("the manifest is %d bytes; the limit is %d", child.Size, kits.MaxManifestBytes)}
 		}
-		cdesc, err := remote.Get(repo.Digest(child.Digest.String()), remoteOptions(ctx)...)
+		cdesc, err := remote.Get(repo.Digest(child.Digest.String()), s.remoteOptions(ctx)...)
 		if err != nil {
 			return nil, err
 		}
@@ -919,7 +935,7 @@ func (k *KitSource) Stored(ctx context.Context, ref string) (*kits.Stored, error
 		if !k.o.Remote {
 			return nil, fmt.Errorf("%w: the kit %s is not on the host", ErrNotFound, r.Image)
 		}
-		st, err := fetchKit(ctx, r)
+		st, err := k.s.fetchKit(ctx, r)
 		if err != nil {
 			return nil, kitPullError(r, err)
 		}
@@ -1149,44 +1165,11 @@ func (s *store) commitAssembled(ctx context.Context, o AssembledOptions, progres
 	}
 	s.mu.Unlock()
 
-	var rootfs, disk string
-	var size, diskBytes int64
-	if !o.Artefacts.NoRootfs {
-		rootfs = filepath.Join(s.rootfsPath, h.Hex)
-		if !isDir(rootfs) {
-			if err := s.unpack(ctx, vmf.Layers, rootfs, emit); err != nil {
-				return nil, err
-			}
-		}
-		size = diskUsage(rootfs)
-	} else {
-		disk, diskBytes, err = s.buildDisk(ctx, h, vmf.Layers, o.Artefacts.Disk, emit)
-		if err != nil {
-			return nil, err
-		}
+	rec, err := s.newRecord(ctx, h, vmf, cfg, o.Artefacts, emit)
+	if err != nil {
+		return nil, err
 	}
-	blobs := []string{d, cfgHash.String()}
-	for _, l := range vmf.Layers {
-		if !slices.Contains(blobs, l.Digest.String()) {
-			blobs = append(blobs, l.Digest.String())
-		}
-	}
-	rec := &record{
-		Template: Template{
-			ID:            h.Hex[:12],
-			Digest:        d,
-			SizeBytes:     size,
-			PulledAt:      time.Now().UTC(),
-			Config:        imageConfig(cfg),
-			RootfsDir:     rootfs,
-			BaseDisk:      disk,
-			BaseDiskBytes: diskBytes,
-			Kit:           info,
-		},
-		MediaType:    string(types.OCIManifestSchema1),
-		ManifestSize: int64(len(rawMf)),
-		Blobs:        blobs,
-	}
+	rec.Kit, rec.ManifestSize = info, int64(len(rawMf))
 	s.mu.Lock()
 	r := s.putLocked(rec)
 	r.Kit = info
@@ -1198,8 +1181,8 @@ func (s *store) commitAssembled(ctx context.Context, o AssembledOptions, progres
 	s.blobMu.RUnlock()
 	locked = false
 	s.dropDangling(dangling)
-	if err == nil && o.Artefacts.Disk != nil && !isDiskFile(t.BaseDisk) {
-		t, err = s.ensureDisk(ctx, d, o.Artefacts.Disk, emit)
+	if err == nil && o.Artefacts.Disk != nil && !t.hasDisk(o.Artefacts.OneDisk) {
+		t, err = s.ensureDisk(ctx, d, o.Artefacts.Disk, o.Artefacts.OneDisk, emit)
 	}
 	if err != nil {
 		return nil, err

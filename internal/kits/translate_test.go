@@ -385,6 +385,9 @@ func TestTranslateNetwork(t *testing.T) {
 		{name: "IP allow", rules: spec.NetworkRulesV2{Allow: []spec.NetworkEntry{entry("1.2.3.4")}}, err: "IP address"},
 		{name: "range allow", rules: spec.NetworkRulesV2{Allow: []spec.NetworkEntry{entry("10.0.0.0/8")}}, err: "IP address"},
 		{name: "host service", rules: spec.NetworkRulesV2{Allow: []spec.NetworkEntry{entry("host.sandpit.internal:8080")}}, err: "Sandpit service name"},
+		// The policy engine does not let a kit rule open a host service.
+		{name: "Docker name of the host", rules: spec.NetworkRulesV2{Allow: []spec.NetworkEntry{entry("Host.docker.internal:8080"), entry("gateway.docker.internal")}},
+			want: []string{"allow network host.sandpit.internal:8080 |  | ", "allow network gateway.docker.internal |  | "}},
 		{name: "internal wildcard", rules: spec.NetworkRulesV2{Allow: []spec.NetworkEntry{entry("*.sandpit.internal")}}, err: "Sandpit service name"},
 		{name: "internal deep wildcard", rules: spec.NetworkRulesV2{Allow: []spec.NetworkEntry{entry("**.internal")}}, err: "Sandpit service name"},
 		{name: "mirror", rules: spec.NetworkRulesV2{Allow: []spec.NetworkEntry{entry("registry.sandpit.internal")}}, err: "Sandpit service name"},

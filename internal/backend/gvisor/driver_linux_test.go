@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
@@ -78,7 +80,7 @@ func TestNewNeedsPaths(t *testing.T) {
 
 func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	d := testDriver(t)
-	_, run, err := d.dirs(testID)
+	data, run, err := d.dirs(testID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +124,7 @@ func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	for {
 		st, _ := d.Status(context.Background(), testID)
 		if st.State == backend.StateRunning {
-			if st.HelperPID != pid || st.GuestPID != 77 || st.StartedAt.IsZero() {
+			if st.HelperPID != pid || st.GuestPID != 77 || st.StartedAt.IsZero() || st.Unreachable {
 				t.Fatalf("Status = %+v", st)
 			}
 			break
@@ -134,6 +136,20 @@ func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	}
 	if err := d.Remove(context.Background(), testID); err == nil {
 		t.Fatal("Remove of a running sandbox worked")
+	}
+	// The system can remove the runtime files of a running sandbox. The
+	// driver then finds the helper from its lock file.
+	if err := os.MkdirAll(data, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(pidFile, filepath.Join(data, vmmconf.LockFile)); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := d.Status(context.Background(), testID); st.State != backend.StateRunning || st.HelperPID != pid || !st.Unreachable {
+		t.Fatalf("Status with only the lock file = %+v", st)
+	}
+	if err := d.Remove(context.Background(), testID); err == nil {
+		t.Fatal("Remove of a running sandbox with only the lock file worked")
 	}
 	// The fake helper has no sockets, so Stop kills it.
 	old := helperStopExtra
@@ -162,6 +178,198 @@ func TestStatusAndKillOfFakeHelper(t *testing.T) {
 	}
 	if _, err := os.Lstat(run); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("Remove left the runtime folder: %v", err)
+	}
+}
+
+// TestHelperOfOtherRuntimeFolder checks that the driver finds a helper that
+// a daemon with another runtime folder started, connects to it and stops it.
+func TestHelperOfOtherRuntimeFolder(t *testing.T) {
+	d := testDriver(t)
+	base, err := os.MkdirTemp("", "gv") // a short path, for the socket
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	data, _, err := d.dirs(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := paths.Paths{RuntimeDir: base}.SandboxRuntimeDir(testID)
+	for _, p := range []string{data, old} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Args = []string{"sandpit-vmm", "gvisor", "--config", filepath.Join(old, vmmconf.ConfigFile)}
+	cmd.Env = append(os.Environ(), "GVISOR_TEST_SLEEP=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waited) }()
+	defer func() { _ = cmd.Process.Kill(); <-waited }()
+	pid := cmd.Process.Pid
+	for _, p := range []string{filepath.Join(old, vmmconf.PIDFile), filepath.Join(data, vmmconf.LockFile)} {
+		if err := os.WriteFile(p, []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(old, vmmconf.GuestPIDs), []byte("77\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(old, vmmconf.SocketFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	ctx := t.Context()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, err := d.Status(ctx, testID)
+		if st.State == backend.StateRunning {
+			if st.HelperPID != pid || st.GuestPID != 77 || st.Unreachable {
+				t.Fatalf("Status = %+v", st)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Status does not find the helper: %+v, %v", st, err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	conn, err := d.DialHelper(ctx, testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if err := d.Remove(ctx, testID); err == nil {
+		t.Error("Remove of a running sandbox worked")
+	}
+	ln.Close() // Stop then kills the helper at once.
+	if err := d.Stop(ctx, testID, 100*time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the helper still runs after Stop")
+	}
+	if _, err := os.Lstat(filepath.Join(old, vmmconf.PIDFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("Stop left the PID file: %v", err)
+	}
+	if st, _ := d.Status(ctx, testID); st.State != backend.StateStopped {
+		t.Errorf("Status after Stop = %+v", st)
+	}
+	// A process that holds the lock keeps the disk.
+	lock, err := vmmconf.LockData(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldWait := unlockTimeout
+	unlockTimeout = 0
+	t.Cleanup(func() { unlockTimeout = oldWait })
+	if err := d.Remove(ctx, testID); !errors.Is(err, vmmconf.ErrLocked) {
+		t.Errorf("Remove of a locked sandbox = %v", err)
+	}
+	lock.Close()
+	if err := d.Remove(ctx, testID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// shutdownAgent is a guest agent that answers a shutdown and then calls
+// off. It keeps the timeouts of the requests.
+type shutdownAgent struct {
+	timeouts chan int
+	off      func()
+}
+
+func (a *shutdownAgent) Serve(req guestproto.Request, st net.Conn) {
+	defer st.Close()
+	switch req.Op {
+	case guestproto.OpHello:
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake"})
+	case guestproto.OpShutdown:
+		a.timeouts <- req.TimeoutMS
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})
+		a.off()
+	}
+}
+
+// TestStopTimeoutZero checks that a stop with a timeout of 0 asks the guest
+// agent to stop at once, and that it does not use a default timeout.
+func TestStopTimeoutZero(t *testing.T) {
+	d := testDriver(t)
+	if os.Geteuid() != 0 {
+		// With no root, the driver connects with the help of sandpit-vmm
+		// (dialAgent).
+		if _, err := userns.NewPlan(); err != nil {
+			t.Skipf("no rootless plan for this user: %v", err)
+		}
+		d.opts.VMMPath, _ = testBinaries(t)
+	}
+	run := d.opts.Paths.SandboxRuntimeDir(testID)
+	guest := filepath.Join(run, vmmconf.GuestDir)
+	if err := os.MkdirAll(guest, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(exe)
+	cmd.Args = []string{"sandpit-vmm", "gvisor", "--config", filepath.Join(run, vmmconf.ConfigFile)}
+	cmd.Env = append(os.Environ(), "GVISOR_TEST_SLEEP=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	waited := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(waited) }()
+	defer func() { _ = cmd.Process.Kill(); <-waited }()
+	if err := os.WriteFile(filepath.Join(run, vmmconf.PIDFile), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", filepath.Join(guest, vmmconf.AgentSocket))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	agent := &shutdownAgent{timeouts: make(chan int, 1), off: func() { _ = cmd.Process.Kill() }}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() { _ = guestproto.Serve(conn, agent) }()
+		}
+	}()
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if st, _ := d.Status(context.Background(), testID); st.State == backend.StateRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("Status does not find the fake helper")
+		}
+	}
+	if err := d.Stop(context.Background(), testID, 0); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ms := <-agent.timeouts:
+		if ms != 1 {
+			t.Errorf("the guest agent got a timeout of %d ms, want 1", ms)
+		}
+	default:
+		t.Error("the guest agent got no shutdown request")
 	}
 }
 
@@ -262,8 +470,8 @@ func TestPrepareAndGuestFiles(t *testing.T) {
 	}
 	// The driver sets the Docker flags of gVisor. The spec keeps its own.
 	if want := []string{"--iptables=false", "--ip6tables=false", "--mtu=1500"}; !slices.Equal(g.DockerArgs, want) ||
-		!g.DockerSNAT || !g.DockerLegacyIPTables {
-		t.Errorf("Docker config = %q, SNAT %v, legacy iptables %v", g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables)
+		!g.DockerSNAT || !g.DockerLegacyIPTables || !g.DockerAnnounce {
+		t.Errorf("Docker config = %q, SNAT %v, legacy iptables %v, announce %v", g.DockerArgs, g.DockerSNAT, g.DockerLegacyIPTables, g.DockerAnnounce)
 	}
 	if spec.Guest.DockerArgs != nil || spec.Guest.DockerSNAT {
 		t.Errorf("writeGuestFiles changed the spec: %+v", spec.Guest)
@@ -275,7 +483,7 @@ func TestPrepareAndGuestFiles(t *testing.T) {
 	}
 	raw, _ = os.ReadFile(filepath.Join(gf, vmmconf.GuestConfigFile))
 	g = guestproto.Config{}
-	if err := json.Unmarshal(raw, &g); err != nil || g.Docker || g.DockerArgs != nil || g.DockerSNAT || g.DockerLegacyIPTables {
+	if err := json.Unmarshal(raw, &g); err != nil || g.Docker || g.DockerArgs != nil || g.DockerSNAT || g.DockerLegacyIPTables || g.DockerAnnounce {
 		t.Errorf("guest config with no Docker = %+v (%v)", g, err)
 	}
 	if err := writeGuestFiles(gf, spec); err != nil {
@@ -318,6 +526,9 @@ func TestHostsFile(t *testing.T) {
 	}
 	h = hostsFile("box", "box")
 	if !strings.Contains(h, "192.168.127.2\tbox\n") {
+		t.Errorf("hosts:\n%s", h)
+	}
+	if !strings.Contains(h, "192.168.127.254\thost.sandpit.internal host.docker.internal gateway.docker.internal\n") {
 		t.Errorf("hosts:\n%s", h)
 	}
 	// The registry mirror is a name of the gateway.
@@ -370,6 +581,43 @@ func TestMakeShadowMountPoints(t *testing.T) {
 	spec.Shadows = []backend.Shadow{{GuestPath: "/work/file"}}
 	if err := makeShadowMountPoints(spec); err == nil {
 		t.Error("makeShadowMountPoints accepted a file")
+	}
+}
+
+// The mount point and the data of a shadow file are files. The data stays at
+// the next start.
+func TestShadowFileData(t *testing.T) {
+	ws, data := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, ".env"), []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := &backend.Spec{
+		Mounts: []backend.Mount{{Source: ws, Destination: "/work"}},
+		Shadows: []backend.Shadow{
+			{GuestPath: "/work/.env", HostDir: filepath.Join(data, "shadow/0"), File: true},
+			{GuestPath: "/work/config/new.env", HostDir: filepath.Join(data, "shadow/1"), File: true},
+		},
+	}
+	want := ""
+	for range 2 {
+		if err := prepareData(data, spec); err != nil {
+			t.Fatal(err)
+		}
+		if err := makeShadowMountPoints(spec); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(spec.Shadows[0].HostDir); err != nil || string(b) != want {
+			t.Errorf("the data = %q, %v; want %q", b, err, want)
+		}
+		want = "OWN"
+		if err := os.WriteFile(spec.Shadows[0].HostDir, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, want := range map[string]string{".env": "SECRET", "config/new.env": ""} {
+		if b, err := os.ReadFile(filepath.Join(ws, p)); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q", p, b, err, want)
+		}
 	}
 }
 
@@ -524,7 +772,7 @@ func TestFindRunsc(t *testing.T) {
 		t.Fatalf("findRunsc with fallbacks = %q, %v", p, err)
 	}
 	runscFallbacks = []string{filepath.Join(dir, "none")}
-	if _, err := d.findRunsc(); err == nil || !strings.Contains(err.Error(), "gvisor.dev") {
+	if _, err := d.findRunsc(); !errors.Is(err, runscpath.ErrNotInstalled) || !strings.Contains(err.Error(), "sandpit doctor") {
 		t.Fatalf("findRunsc with no runsc: %v", err)
 	}
 	// A runsc in PATH with no sidecar folder, for example an older gVisor

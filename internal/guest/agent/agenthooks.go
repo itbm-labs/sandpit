@@ -321,7 +321,7 @@ func (a *agent) writeHookFile(f hookFile, on bool) (bool, error) {
 	if !exists {
 		perm = 0o644
 	}
-	return true, replaceAgentFile(dirfd, name, data, perm, uid, gid)
+	return true, replaceAgentFile(dirfd, name, data, perm, uid, gid, false)
 }
 
 // openHookDir opens the folder rel in the folder base. With create, it

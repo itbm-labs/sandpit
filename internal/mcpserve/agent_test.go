@@ -136,6 +136,36 @@ func TestAgentRunErrors(t *testing.T) {
 	}
 }
 
+// TestAgentRunUserAgent checks agent_run for an agent of the user, for a
+// built-in agent that an agent file changes, and with a daemon that does not
+// have agent files.
+func TestAgentRunUserAgent(t *testing.T) {
+	h := agentHarness(t)
+	h.fake.AddSandbox(api.Sandbox{Name: "own-sb", Agent: "own", Mode: api.Mountless})
+	h.fake.AddAgentFile("version: 1\nname: own\nimage: acme/own:1\ncommand: [own]\npermission_flags: [--yes]\nprompt: [own, \"{permission_flags}\", -p, \"{prompt}\"]\n")
+	h.fake.AddAgentFile("version: 1\nname: claude\npermission_flags: [--permission-mode, plan]\n")
+	run := func(sandbox string) []string {
+		t.Helper()
+		var out execOut
+		h.call("agent_run", map[string]any{"name": sandbox, "prompt": "hi there", "background": false}, &out)
+		return strings.Split(strings.TrimSuffix(out.Stdout, "\n"), "\n")
+	}
+	if got, want := run("own-sb"), []string{"own", "--yes", "-p", "hi there"}; !slices.Equal(got, want) {
+		t.Errorf("argv = %q, want %q", got, want)
+	}
+	if got, want := run("claude-sb"), []string{"claude", "--permission-mode", "plan", "-p", "hi there"}; !slices.Equal(got, want) {
+		t.Errorf("argv = %q, want %q", got, want)
+	}
+	h.fake.SetAgentInfo(api.AgentInfo{Name: "own", Source: api.AgentSourceUser, Error: ptr("the agent file of own is not valid: own.yaml:3:1: \x1bbad")})
+	if msg := h.callErr("agent_run", map[string]any{"name": "own-sb", "prompt": "hello"}); !strings.Contains(msg, "own.yaml:3:1") || strings.Contains(msg, "\x1b") {
+		t.Errorf("error %q", msg)
+	}
+	h.fake.SetNoAgents()
+	if got := run("claude-sb"); !slices.Contains(got, "--dangerously-skip-permissions") {
+		t.Errorf("argv with an older daemon = %q", got)
+	}
+}
+
 // TestAgentRunKit checks agent_run in a sandbox with kits: an agent with
 // no prompt command runs the prompt verb of the kits, and a built-in agent
 // keeps its own prompt command.

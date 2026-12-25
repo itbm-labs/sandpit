@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -58,7 +59,8 @@ func TestTemplateBaseDisk(t *testing.T) {
 		{Template: &templates.Template{ID: "abcdef012345", Ref: "example.com/disk:1", Digest: "sha256:abcdef012345", PulledAt: now,
 			BaseDisk: "/data/templates/disks/abcdef012345.ext4", BaseDiskBytes: 300 << 20}},
 		{Template: &templates.Template{ID: "abcdef012346", Ref: "example.com/rootfs:1", Digest: "sha256:abcdef012346", PulledAt: now,
-			SizeBytes: 42, RootfsDir: "/data/templates/rootfs/abcdef012346"}},
+			SizeBytes: 42, RootfsDir: "/data/templates/rootfs/abcdef012346"},
+			Space: templates.Space{Bytes: 100, Shares: []templates.Share{{ID: "a", Bytes: 30}, {ID: "b", Bytes: 5}}}},
 	}
 	var list []api.Template
 	h.expect(http.StatusOK, "GET", "/v1/templates", nil, &list)
@@ -70,5 +72,10 @@ func TestTemplateBaseDisk(t *testing.T) {
 	}
 	if b := list[1].BaseDiskBytes; b != nil || list[1].SizeBytes != 42 {
 		t.Errorf("template with no base disk: base_disk_bytes %v, size_bytes %d", b, list[1].SizeBytes)
+	}
+	tp := list[1]
+	if tp.DiskBytes == nil || *tp.DiskBytes != 100 || tp.SharedBytes == nil || *tp.SharedBytes != 35 ||
+		tp.Shares == nil || !slices.Equal(*tp.Shares, []api.TemplateShare{{Id: "a", Bytes: 30}, {Id: "b", Bytes: 5}}) {
+		t.Errorf("the disk space of a template: %+v", tp)
 	}
 }

@@ -58,6 +58,13 @@ func (c *agentConn) Typed(b []byte) {
 	}
 }
 
+// Resized tells that the client set the size of its terminal (see useConn).
+func (c *agentConn) Resized(cols, rows int) {
+	if r, ok := c.Conn.(interface{ Resized(cols, rows int) }); ok {
+		r.Resized(cols, rows)
+	}
+}
+
 // Close closes the stream and forgets the terminal. When the user typed a
 // moment ago, it keeps the time (see presence.ended).
 func (c *agentConn) Close() error {

@@ -69,6 +69,12 @@ func TestParseManifestRefuses(t *testing.T) {
 		{"decision", func(m *Manifest) { m.Rules[0].Decision = "maybe" }, ErrFormat},
 		{"kind", func(m *Manifest) { m.Rules[0].Kind = "dns" }, ErrFormat},
 		{"no hosts", func(m *Manifest) { m.Rules[0].Hosts = nil }, ErrFormat},
+		{"no groups", func(m *Manifest) { m.Rules[0] = Rule{Decision: "allow", Kind: "group"} }, ErrFormat},
+		{"groups and hosts", func(m *Manifest) {
+			m.Rules[0] = Rule{Decision: "allow", Kind: "group", Groups: []string{"rust"}, Hosts: []string{"a.com"}}
+		}, ErrFormat},
+		{"groups in an http rule", func(m *Manifest) { m.Rules[0].Groups = []string{"rust"} }, ErrFormat},
+		{"NUL in a group", func(m *Manifest) { m.Rules[0] = Rule{Decision: "allow", Kind: "group", Groups: []string{"a\x00"}} }, ErrFormat},
 		{"no disk forms", func(m *Manifest) { m.Disk.Formats = nil }, ErrFormat},
 		{"disk form", func(m *Manifest) { m.Disk.Formats = []string{"qcow2"} }, ErrFormat},
 		{"disk form two times", func(m *Manifest) { m.Disk.Formats = []string{DiskFormatLayer, DiskFormatLayer} }, ErrFormat},
@@ -88,6 +94,12 @@ func TestParseManifestRefuses(t *testing.T) {
 		}, ErrLimit},
 		{"negative template", func(m *Manifest) { m.TemplateBytes = -1 }, ErrFormat},
 		{"negative review", func(m *Manifest) { m.ReviewChanges = -1 }, ErrFormat},
+		{"model server without a model", func(m *Manifest) {
+			m.Extensions = &Extensions{Agent: &AgentExtension{Model: &ModelServer{Provider: "ollama", BaseURL: "http://localhost:1"}}}
+		}, ErrFormat},
+		{"NUL in the model server", func(m *Manifest) {
+			m.Extensions = &Extensions{Agent: &AgentExtension{Model: &ModelServer{Provider: "ollama", Name: "a\x00", BaseURL: "http://localhost:1"}}}
+		}, ErrFormat},
 		{"kit without kits", func(m *Manifest) { m.Extensions = &Extensions{Kit: &KitExtension{Lock: "{}"}} }, ErrFormat},
 		{"kit without ref", func(m *Manifest) {
 			m.Extensions = &Extensions{Kit: &KitExtension{Refs: []KitRef{{}}, Lock: "{}"}}
@@ -163,6 +175,7 @@ func TestParseManifestRefusesJSON(t *testing.T) {
 		{"wrong type", withField(t, good, "format", "1"), ErrFormat},
 		{"wrong type inside", withField(t, good, "disk", `{"formats":"rootfs-layer","layer_bytes":0}`), ErrFormat},
 		{"extensions not an object", withField(t, good, "extensions", "[]"), ErrFormat},
+		{"agent not an object", withField(t, good, "extensions", `{"agent":1}`), ErrFormat},
 		{"kit not an object", withField(t, good, "extensions", `{"kit":1}`), ErrFormat},
 		{"bad extension name", withField(t, good, "extensions", `{"Bad Name":{}}`), ErrFormat},
 		{"long extension name", withField(t, good, "extensions", `{"`+strings.Repeat("a", 65)+`":{}}`), ErrFormat},
@@ -282,7 +295,7 @@ func TestManifestAPICompatible(t *testing.T) {
 		SurfaceSHA256: strings.Repeat("c", 64),
 		Rejected:      []string{"port@1"},
 		Phase:         "runtime",
-	}}
+	}, Agent: &AgentExtension{Model: &ModelServer{Provider: "ollama", Name: "coder:30b", BaseURL: "http://localhost:11434", ContextWindow: 65536}, Ask: true, FileSHA256: "0123abcd"}}
 	data, err := EncodeManifest(m)
 	if err != nil {
 		t.Fatal(err)

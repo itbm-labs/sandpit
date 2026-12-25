@@ -7,6 +7,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"go.yaml.in/yaml/v3"
+
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
 // state is one version of the policy. A state is never changed after the
@@ -149,6 +153,31 @@ func (e *engine) setPreset(p Preset) error {
 	})
 }
 
+// presetSaved tells if the policy file has a preset. A file that it cannot
+// read counts as saved: a change of the preset then gives the error.
+func (e *engine) presetSaved() bool {
+	if e.opts.Path == "" {
+		return true
+	}
+	data, err := readPolicyFile(e.opts.Path)
+	if err != nil {
+		return true
+	}
+	root, err := decodeOneDocument(data)
+	if err != nil {
+		return true
+	}
+	if root == nil || root.Kind != yaml.MappingNode {
+		return root != nil
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "default" && !isNull(resolve(root.Content[i+1])) {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *engine) reload() error {
 	return e.change(true, func(*state) (bool, error) { return false, nil })
 }
@@ -205,24 +234,36 @@ func (e *engine) rules(sandbox string, includePreset bool) []Rule {
 	return out
 }
 
-func (e *engine) addRule(r Rule) (Rule, error) {
+// addRule adds a rule. existed tells that the policy had the same rule
+// already.
+func (e *engine) addRule(r Rule) (_ Rule, existed bool, _ error) {
 	switch r.Source {
 	case "":
 		r.Source = SourceUser
 	case SourceUser, SourceApproval, SourceEnv:
 	case SourceTemplate:
-		return Rule{}, fmt.Errorf("%w: use SetTemplateRules for template rules", ErrInvalid)
+		return Rule{}, false, fmt.Errorf("%w: use SetTemplateRules for template rules", ErrInvalid)
 	case SourceOrg:
-		return Rule{}, fmt.Errorf("%w: organisation rules come only from the organisation policy", ErrInvalid)
+		return Rule{}, false, fmt.Errorf("%w: organisation rules come only from the organisation policy", ErrInvalid)
 	default:
-		return Rule{}, fmt.Errorf("%w: AddRule cannot add a rule with source %q", ErrInvalid, r.Source)
+		return Rule{}, false, fmt.Errorf("%w: AddRule cannot add a rule with source %q", ErrInvalid, r.Source)
 	}
 	c, err := compileRule(r, "r-")
 	if err != nil {
-		return Rule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		return Rule{}, false, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if err := checkLoopback(c); err != nil {
+		return Rule{}, false, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	if c.Action == Allow && c.Kind != KindGroup {
+		for i := range c.pats {
+			if p := &c.pats[i]; p.aliasNoPort() {
+				return Rule{}, false, fmt.Errorf("%w: %s is another name of %s and needs a port, for example %s:8080", ErrInvalid, p.Host, netconf.HostName, p.Host)
+			}
+		}
 	}
 	if c.explicitID && strings.HasPrefix(c.ID, orgIDPrefix) {
-		return Rule{}, fmt.Errorf("%w: rule IDs that start with %q are for the organisation policy; give the rule another ID", ErrInvalid, orgIDPrefix)
+		return Rule{}, false, fmt.Errorf("%w: rule IDs that start with %q are for the organisation policy; give the rule another ID", ErrInvalid, orgIDPrefix)
 	}
 	if c.CreatedAt.IsZero() {
 		c.CreatedAt = e.now().UTC()
@@ -244,7 +285,7 @@ func (e *engine) addRule(r Rule) (Rule, error) {
 			if x.ID == c.ID {
 				if x.canon == c.canon {
 					// The same rule is there already.
-					result = cloneRule(x.Rule)
+					result, existed = cloneRule(x.Rule), true
 					return false, nil
 				}
 				return false, fmt.Errorf("%w: a rule with ID %q already exists", ErrConflict, c.ID)
@@ -259,9 +300,9 @@ func (e *engine) addRule(r Rule) (Rule, error) {
 		return true, nil
 	})
 	if err != nil {
-		return Rule{}, err
+		return Rule{}, false, err
 	}
-	return result, nil
+	return result, existed, nil
 }
 
 func (e *engine) removeRule(id string) error {

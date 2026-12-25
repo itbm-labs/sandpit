@@ -52,13 +52,21 @@
 // resolves the name only when the connection is allowed. A name that
 // resolves to a loopback address of the host, which an IP rule opens, also
 // gets a placeholder address. localhost names get
-// NXDOMAIN with policy.RulePrivateAddress. The gateway returns only A
-// records, because the guest has no IPv6 route; an AAAA query for an allowed
-// name gets an empty answer. It records each answer in the DNS map of the
-// sandbox. gateway.sandpit.internal and host.sandpit.internal resolve to
-// netconf.GatewayIP and netconf.HostServicesIP, and
-// registry.sandpit.internal and mcp.sandpit.internal resolve to
-// netconf.GatewayIP.
+// NXDOMAIN with policy.RulePrivateAddress. The gateway gives only IPv4
+// addresses, because the guest has no IPv6 route; an AAAA query for an
+// allowed name gets an empty answer. It records each address in the DNS map
+// of the sandbox. For a name that a rule or the preset allows, it also
+// answers SRV, TXT, MX and CNAME queries, with limits (see RecordResolver);
+// a rule for a host also covers its SRV names (_service._proto.HOST). All
+// other types get an empty answer. gateway.sandpit.internal and
+// host.sandpit.internal resolve to netconf.GatewayIP and
+// netconf.HostServicesIP, and registry.sandpit.internal and
+// mcp.sandpit.internal resolve to netconf.GatewayIP.
+//
+// UDP and ICMP: the network stack of the helper drops all UDP packets other
+// than DNS and all ICMP packets. It reports each destination with a "drop"
+// stream, and the gateway writes a denied record for it (path type "udp" or
+// "icmp").
 //
 // Usage: with Options.Usage, the gateway counts the tokens of the requests
 // to model APIs that it can read (see package usage and usage.go). The bytes
@@ -68,7 +76,8 @@
 //
 // Host services: a connection to netconf.HostServicesIP:PORT goes to
 // localhost:PORT on the host only when a rule allows
-// host.sandpit.internal:PORT.
+// host.sandpit.internal:PORT. The names of netconf.HostAliases are aliases
+// of host.sandpit.internal: the gateway uses only the canonical name.
 //
 // Registry mirror: with Options.Mirror, the gateway serves the registry
 // mirror (see package mirror) with plain HTTP/1.1 at
@@ -159,6 +168,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"sync/atomic"
 
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
@@ -175,7 +185,8 @@ import (
 type Sandbox struct {
 	ID   string
 	Name string
-	// Creds are the credential bindings. Nil means no bindings.
+	// Creds are the credential bindings at the start of the sandbox. Nil
+	// means no bindings. SetCreds replaces them in a running sandbox.
 	Creds *credentials.Sandbox
 	// ProcessLookup finds the guest process that owns a TCP source port, for
 	// approval prompts. It can be nil.
@@ -186,6 +197,12 @@ type Sandbox struct {
 	// manager sets it when mirror.enabled was off at the start of the
 	// sandbox.
 	NoMirror bool
+	// LocalImages tells if the registry mirror answers from the template
+	// store of the host first (mirror.Mirror.BuilderHandler). The sandbox
+	// manager gives true for a builder sandbox. The gateway calls it for
+	// each request, because a builder can become an ordinary sandbox. Nil
+	// means false.
+	LocalImages func() bool
 	// NoMCP turns the MCP gateway off for this sandbox, also when
 	// Gateway.SetMCP gave a handler. The gateway then denies connections
 	// to mcp.sandpit.internal:8811 with policy.RuleGateway. The sandbox
@@ -201,6 +218,44 @@ type Sandbox struct {
 	// handler of the MCP gateway checks it. The gateway never logs it and
 	// never puts it in an audit record.
 	MCPToken string
+	// Traffic counts the bytes of all connections of the sandbox. Nil
+	// means that nobody needs the count.
+	Traffic *Traffic
+
+	// creds are the bindings of SetCreds, or nil.
+	creds atomic.Pointer[credentials.Sandbox]
+}
+
+// Traffic counts the bytes between a sandbox and the gateway: the data of
+// its TCP connections, its UDP flows and its DNS queries. It is safe for
+// concurrent use.
+type Traffic struct{ received, sent atomic.Int64 }
+
+// Received returns the bytes that the sandbox received.
+func (t *Traffic) Received() int64 { return t.received.Load() }
+
+// Sent returns the bytes that the sandbox sent.
+func (t *Traffic) Sent() int64 { return t.sent.Load() }
+
+// Add adds bytes to the counters. The gateway calls it. Tests use it too.
+func (t *Traffic) Add(received, sent int64) {
+	t.received.Add(received)
+	t.sent.Add(sent)
+}
+
+// SetCreds gives the sandbox other credential bindings while the gateway
+// serves it, for example after a new custom secret. A connection uses the
+// bindings of its start, so the new bindings apply to the connections that
+// start later. The caller must not change c after the call.
+func (sb *Sandbox) SetCreds(c *credentials.Sandbox) { sb.creds.Store(c) }
+
+// CurrentCreds returns the bindings of SetCreds, or Creds before the first
+// SetCreds.
+func (sb *Sandbox) CurrentCreds() *credentials.Sandbox {
+	if c := sb.creds.Load(); c != nil {
+		return c
+	}
+	return sb.Creds
 }
 
 // String names the sandbox. It holds no token, so that a format verb
@@ -263,6 +318,7 @@ type Options struct {
 	Injector  *credentials.Injector
 	CA        *ca.CA
 	// Resolver resolves names on the host. Nil means net.DefaultResolver.
+	// It can also be a RecordResolver.
 	Resolver Resolver
 	// Dial dials an upstream address "ip:port". Nil means a net.Dialer with
 	// a 15 s timeout. Tests replace it.
@@ -271,6 +327,11 @@ type Options struct {
 	// http.Transport.Proxy does. Nil means no upstream proxy. The daemon sets
 	// it from settings or from the environment of the daemon.
 	UpstreamProxy func(*url.URL) (*url.URL, error)
+	// UpstreamProxyResolves tells if the upstream proxy resolves a name that
+	// the host cannot resolve and that an allow rule names. The gateway then
+	// cannot check the addresses of the name. Nil means false: the gateway
+	// refuses the name.
+	UpstreamProxyResolves func() bool
 	// UpstreamRootCAs verify upstream TLS. Nil means the system roots.
 	UpstreamRootCAs *x509.CertPool
 	// HostServiceDial dials localhost:port on the host for
@@ -320,11 +381,27 @@ func (g *Gateway) HandleStream(ctx context.Context, sb *Sandbox, h helperproto.S
 	g.impl.handleStream(ctx, sb, h, conn)
 }
 
+// Connections returns the open connections of a sandbox, or of all sandboxes
+// when sandbox is empty, oldest first: the connections and the HTTP requests
+// that the gateway allowed and that did not end yet. The audit log has them
+// after their end. Each record has the start as its time, and the bytes and
+// the duration until now. A TLS connection that the gateway decrypts is in
+// the list, and also each of its requests that runs. For each sandbox, the
+// list has at most MaxOpenListed connections.
+func (g *Gateway) Connections(sandbox string) []audit.Record { return g.impl.connections(sandbox) }
+
 // Forget drops the DNS map of a sandbox.
 func (g *Gateway) Forget(sandboxID string) { g.impl.forget(sandboxID) }
 
+// FlushRecords writes the records, and sends the alerts, that the gateway only
+// counted until now because of the limits of a sandbox. Call it when the
+// daemon stops, before it closes the audit log and the event bus.
+func (g *Gateway) FlushRecords() { g.impl.flushRecords() }
+
 // BlockedPage is the HTTP status and body for a blocked forward-proxy or
-// plain HTTP request. The body starts with "Blocked by Sandpit policy".
+// plain HTTP request. The body starts with "Blocked by Sandpit policy". The
+// gateway itself also gives the port, the method, the path and the sandbox of
+// the request, so its pages have a complete command.
 func BlockedPage(host, ruleID, reason string) (int, http.Header, []byte) {
-	return blockedPage(host, ruleID, reason)
+	return blockedPage(block{host: host, ruleID: ruleID, reason: reason})
 }

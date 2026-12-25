@@ -40,6 +40,12 @@ const (
 	maxLeaves = 4096
 )
 
+// clockFloor is a time in the past of each host that runs this code. A
+// clock before it is wrong: for example, a computer with no battery for its
+// clock starts in the year 1970, and gets the time from the network after
+// the daemon starts.
+var clockFloor = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
 // authority is the CA implementation.
 type authority struct {
 	key      *ecdsa.PrivateKey
@@ -185,7 +191,13 @@ func readMatchingCert(path string, key *ecdsa.PrivateKey, now time.Time) *x509.C
 	if !cert.IsCA || !cert.BasicConstraintsValid || cert.KeyUsage&x509.KeyUsageCertSign == 0 {
 		return nil
 	}
-	if now.Before(cert.NotBefore) || now.Add(caRenewBefore).After(cert.NotAfter) {
+	if now.Add(caRenewBefore).After(cert.NotAfter) {
+		return nil
+	}
+	if now.Before(cert.NotBefore) && !now.Before(clockFloor) {
+		// The clock was in the future when the daemon made the
+		// certificate. With a clock before clockFloor, the clock is wrong
+		// now, and the certificate stays.
 		return nil
 	}
 	if cert.CheckSignatureFrom(cert) != nil {
@@ -199,6 +211,12 @@ func makeCACert(key *ecdsa.PrivateKey, now time.Time) (*x509.Certificate, error)
 	if err != nil {
 		return nil, err
 	}
+	// With a wrong clock, the certificate must still be valid after the
+	// clock is right: the daemon reads it only at its start.
+	from := now
+	if from.Before(clockFloor) {
+		from = clockFloor
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
@@ -206,7 +224,7 @@ func makeCACert(key *ecdsa.PrivateKey, now time.Time) (*x509.Certificate, error)
 			Organization: []string{"Sandpit"},
 		},
 		NotBefore:             now.Add(-backdate),
-		NotAfter:              now.Add(caValidity),
+		NotAfter:              from.Add(caValidity),
 		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
 		BasicConstraintsValid: true,
 		IsCA:                  true,
@@ -350,7 +368,10 @@ func (a *authority) leaf(host string) (*tls.Certificate, error) {
 	if el, ok := a.cache[name]; ok {
 		e := el.Value.(*leafEntry)
 		age := now.Sub(e.made)
-		if age >= 0 && age < leafRefresh && now.Before(e.cert.Leaf.NotAfter) {
+		// The age comes from the monotonic clock, so it does not see that
+		// the clock of the host went back. A guest refuses a certificate
+		// that is not valid yet.
+		if age >= 0 && age < leafRefresh && now.Before(e.cert.Leaf.NotAfter) && !now.Before(e.cert.Leaf.NotBefore) {
 			a.mu.Unlock()
 			return e.cert, nil
 		}

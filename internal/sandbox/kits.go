@@ -18,6 +18,7 @@ import (
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/templates"
@@ -290,10 +291,13 @@ type kitRun struct {
 	comp  *kits.Composition
 	tr    *kits.Translation
 	opts  KitOptions
-	// rootfs is the unpacked root file system of the template on the
-	// host (templates.Template.RootfsDir), or "" when the backend uses a
-	// base disk.
-	rootfs string
+	// rootfs has the folders of the unpacked root file system of the
+	// template on the host (templates.Template.Rootfs). It is empty when
+	// the backend uses a base disk.
+	rootfs []string
+	// setup are the setup files of the agent (setupfiles.go) for the current
+	// start.
+	setup []guestproto.AgentFile
 }
 
 // registeredHandler is a kitHandler with its types in full form.
@@ -843,7 +847,7 @@ func (m *manager) setKitState(e *entry, st *kits.KitState, opts *KitOptions) err
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return newError(CodeInternal, "", "cannot write the kit state: %s", cleanText(err.Error(), maxErrText))
 	}
-	if err := writeFileAtomic(filepath.Join(dir, kitStateFile), data); err != nil {
+	if err := m.writeState(filepath.Join(dir, kitStateFile), data); err != nil {
 		return newError(CodeInternal, "", "cannot write the kit state: %s", cleanText(err.Error(), maxErrText))
 	}
 	m.mu.Lock()
@@ -891,7 +895,9 @@ func readKitState(dir string, sb *Sandbox) (*kits.KitState, error) {
 	if st.SandboxID != sb.ID {
 		return nil, errors.New("the kit state is for another sandbox")
 	}
-	if !slices.Equal(refRefs(st.Refs), sb.Kit.Refs) {
+	// A recreate with other kits writes the kit state before the state file
+	// of the sandbox. When it did not end, the kit state counts.
+	if sb.Repair != RepairRecreate && !slices.Equal(refRefs(st.Refs), sb.Kit.Refs) {
 		return nil, errors.New("the kit state does not have the kits of the sandbox")
 	}
 	return st, nil
@@ -1083,7 +1089,7 @@ func (m *Manager) Recreate(ctx context.Context, key string, req RecreateRequest)
 	return m.impl.recreate(ctx, key, req)
 }
 
-func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (*Operation, error) {
+func (m *manager) recreate(ctx context.Context, key string, req RecreateRequest) (*Operation, error) {
 	e, xerr := m.lookup(key)
 	if xerr != nil {
 		return nil, xerr
@@ -1092,6 +1098,9 @@ func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (
 	sb := cloneSandbox(e.sb)
 	st := e.kit
 	m.mu.Unlock()
+	if xerr := checkRepair(sb); xerr != nil && sb.Repair != RepairRecreate {
+		return nil, xerr
+	}
 	if sb.Kit == nil {
 		return nil, newError(CodeConflict, "Only a sandbox with kits can be made again.", "sandbox %s has no kits", sb.Name)
 	}
@@ -1119,13 +1128,14 @@ func (m *manager) recreate(_ context.Context, key string, req RecreateRequest) (
 	if xerr != nil {
 		return nil, xerr
 	}
-	return m.runOp(OpRecreate, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+	m.noteTerminal(ctx, e)
+	return m.runOp(OpRecreate, sb.ID, sb.Name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		// The old composed image, or the new one of a recreate that
 		// failed, can lose its last sandbox. The prune starts after
 		// runRecreate released its lease on the new image.
 		defer m.goBackground(func() { m.pruneTemplatesAfter(opID) })
 		return m.runRecreate(ctx, e, kr, opID)
-	})
+	}))
 }
 
 // runRecreate is the recreate operation. The new composition, the approval
@@ -1143,6 +1153,9 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	switch sb.State {
 	case StateCreating, StateRemoving:
 		return nil, nil, newError(CodeConflict, "", "sandbox %s is %s", sb.Name, sb.State)
+	}
+	if xerr := checkRepair(sb); xerr != nil && sb.Repair != RepairRecreate {
+		return nil, nil, xerr
 	}
 	drv := m.drivers[sb.Backend]
 	if drv == nil {
@@ -1193,26 +1206,46 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 		return nil, nil, err
 	}
 
-	wasRunning := sb.State == StateRunning || sb.State == StateStarting
-	if wasRunning {
+	running := sb.State == StateRunning || sb.State == StateStarting
+	// The sandbox of a recreate that did not end starts again too.
+	startAgain := running || sb.StartAgain
+	if running {
 		progress("stopping the sandbox")
 		if m.hasHistory(sb) {
 			if xerr := recreateHistoryError(sb, m.saveHistory(ctx, e).gap()); xerr != nil {
 				return nil, nil, xerr
 			}
 		}
+		// Also when the daemon stops before the recreate ends.
+		m.update(e, func(s *Sandbox) { s.StartAgain = true })
 		if err := m.doStop(ctx, e, defaultStopTimeout); err != nil {
+			m.dropStartAgain(e)
 			return nil, nil, err
 		}
 	}
 	progress("making the root disk again")
+	// The marker goes to the disk before the root disk changes: after a
+	// stop of the daemon, a start must not use a root disk with the parts
+	// of two kits, or the phase of the old kits with an empty disk.
+	if err := m.markRecreate(e); err != nil {
+		if startAgain {
+			serr := m.doStart(ctx, e, opID)
+			if serr != nil {
+				m.log.Warn("the sandbox did not start again", "sandbox", sb.Name, "err", asError(serr, CodeInternal).Message)
+			}
+			m.endStartAgain(e, serr)
+		}
+		return nil, nil, newError(CodeInternal, "Free some disk space, then try again.",
+			"cannot write the state of sandbox %s, so its root disk did not change: %s", sb.Name, cleanText(err.Error(), maxErrText))
+	}
 	if err := m.resetRootDisk(ctx, drv, sb.ID); err != nil {
 		xerr := newError(CodeInternal, "Run: sandpit doctor", "cannot remove the root disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 		m.setState(e, StateError, xerr.Message)
 		return nil, nil, xerr
 	}
 	// From here on, the old root disk is gone: an error leaves the
-	// sandbox in the error state, and a new recreate repairs it.
+	// sandbox in the error state with the marker, and a new recreate
+	// repairs it.
 	if err := m.setKitState(e, st, kr.opts); err != nil {
 		xerr := asError(err, CodeInternal)
 		m.setState(e, StateError, xerr.Message)
@@ -1245,16 +1278,19 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 		m.setState(e, StateError, xerr.Message)
 		return nil, nil, xerr
 	}
-	m.setState(e, StateStopped, "")
+	if err := m.dropMarker(e); err != nil {
+		m.setState(e, StateError, asError(err, CodeInternal).Message)
+		return nil, nil, err
+	}
 	m.log.Info("sandbox recreated from its kits", "sandbox", sb.Name, "kits", len(st.Refs), "asked", cp.asked)
-	if wasRunning {
-		if err := m.doStart(ctx, e, opID); err != nil {
-			out, _ := m.snapshot(e)
-			return out, nil, err
+	if startAgain {
+		err := m.doStart(ctx, e, opID)
+		m.endStartAgain(e, err)
+		if err != nil {
+			return m.answer(e), nil, err
 		}
 	}
-	out, _ := m.snapshot(e)
-	return out, nil, nil
+	return m.answer(e), nil, nil
 }
 
 // checkRecreateData refuses a recreate that would remove work that is
@@ -1264,7 +1300,7 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 func checkRecreateData(sb *Sandbox, drv backend.Driver) *Error {
 	hint := "Save the work first, then remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the kits."
 	if sb.Clone != nil && sb.Clone.Ready {
-		return newError(CodeConflict, "Push the changes of the clone to the host repository. "+hint,
+		return newError(CodeConflict, "Fetch the commits of the clone: "+gitCommand(sb.Clone.Source, "fetch", sb.Clone.Remote)+". "+hint,
 			"sandbox %s keeps its clone on its root disk, and a recreate removes the root disk", sb.Name)
 	}
 	if _, ok := drv.(backend.DiskMover); ok && sb.Mode == ModeReview {

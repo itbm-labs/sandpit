@@ -18,6 +18,12 @@ var onePromptArgs = map[string][]string{
 	"kiro":         {"--no-interactive"},
 	"docker-agent": {"--exec", "exec"},
 	"cagent":       {"--exec", "exec"},
+	"agy":          {"-p"},
+	"cursor-agent": {"-p", "--print"},
+	"droid":        {"exec"},
+	"goose":        {"run"},
+	"grok":         {"-p"},
+	"pi":           {"-p", "--print"},
 }
 
 // RunsOnePrompt tells if argv runs an agent program that does not talk with

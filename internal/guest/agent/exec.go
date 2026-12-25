@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/termmode"
 )
 
 const (
@@ -28,17 +30,27 @@ const (
 	// the oldest sessions that have exited first.
 	maxExecs = 128
 	// maxPending is the output that can wait for one slow attach client.
-	// A client that is slower than that is disconnected.
+	// What occurs with a client that is slower than that depends on the
+	// client (see clientMode).
 	maxPending = 8 << 20
-	// drainTimeout is how long an exec waits for its output after the
-	// process exits. A background process can keep the output open.
-	drainTimeout = 2 * time.Second
-	// attachWriteTimeout disconnects an attach client that reads nothing.
+	// maxHeld is the output that can wait for the client that a
+	// foreground exec waits for (clientHolds). When more waits, the
+	// command waits too, as with a pipe.
+	maxHeld = 1 << 20
+	// attachWriteTimeout disconnects a clientDrops that reads nothing.
 	attachWriteTimeout = 2 * time.Minute
 	// maxStdinPending is the input that can wait for a command that does
 	// not read it. When more waits, the attach clients wait too, so that a
 	// fast sender slows down to the speed of the command, as with a pipe.
 	maxStdinPending = 1 << 20
+	// drainTimeout is how long an exec waits for the end of its output
+	// after the process exits. A background process can keep the output
+	// open.
+	drainTimeout = 2 * time.Second
+	// attachWait is how long the output of a foreground exec waits for
+	// the first client. The daemon attaches at once, so a client that did
+	// not come after this time does not come.
+	attachWait = 30 * time.Second
 )
 
 var execIDRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
@@ -52,19 +64,23 @@ type execSpec struct {
 	cred  *syscall.Credential
 	tty   bool
 	stdin bool
-	rows  int
-	cols  int
-	user  string
+	// foreground tells that the output waits for the attach client.
+	foreground bool
+	rows       int
+	cols       int
+	user       string
 }
 
 // execManager runs the exec sessions. It is safe for concurrent use.
 type execManager struct {
 	a *agent
 
-	mu      sync.Mutex
-	execs   map[string]*session
-	seq     uint64
-	closing bool
+	mu    sync.Mutex
+	execs map[string]*session
+	seq   uint64
+	// closing refuses each new exec, and quiet each one but those of
+	// guestproto.QuietExecPrefix.
+	closing, quiet bool
 }
 
 func newExecManager(a *agent) *execManager {
@@ -103,8 +119,14 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	if m.closing {
 		return errResp("the guest is shutting down")
 	}
+	if m.quiet && !strings.HasPrefix(req.ExecID, guestproto.QuietExecPrefix) {
+		return errResp("%v", errQuiet)
+	}
 	if old := m.execs[req.ExecID]; old != nil {
 		if pid, running := old.runState(); running {
+			if isAgent && req.New {
+				return errResp(guestproto.ErrAgentRunning)
+			}
 			if isAgent {
 				return guestproto.Response{OK: true, PID: pid, Running: true}
 			}
@@ -117,6 +139,11 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	}
 	m.seq++
 	s := newSession(req.ExecID, spec.tty, m.seq, m.a.log, m.a.reaper)
+	s.procRoot = m.a.opts.procRoot
+	s.activity = &m.a.activity
+	s.foreground = spec.foreground
+	s.drainTimeout = m.a.drainTimeout()
+	s.attachWait = cmp.Or(m.a.opts.attachWait, attachWait)
 	if isAgent {
 		s.watch = m.a.beginAgentState(&spec)
 	}
@@ -210,10 +237,18 @@ func (m *execManager) attach(id string, st net.Conn) {
 		defer close(inDone)
 		defer recoverLog(m.a.log, "attach input")
 		s.readInput(st, sub, inStop)
+		// The client is gone: the command does not wait for it any more,
+		// and a write that waits for it ends.
+		s.unsubscribe(sub)
+		_ = st.SetWriteDeadline(time.Now())
 	}()
-	err := writeOutput(st, sub)
+	err := s.writeOutput(st, sub)
 	s.unsubscribe(sub)
-	if sub.wasDropped() {
+	dropped, skips := sub.result()
+	if skips > 0 {
+		m.a.log.printf("exec %s: an attach client was too slow and missed output (%d times)", id, skips)
+	}
+	if dropped {
 		m.a.log.printf("exec %s: an attach client was too slow and was disconnected", id)
 	} else if err != nil && !errors.Is(err, errDetached) {
 		m.a.log.printf("exec %s: attach: %v", id, err)
@@ -228,15 +263,29 @@ func (m *execManager) attach(id string, st net.Conn) {
 }
 
 // terminate sends SIGTERM to the process group of each running exec and
-// stops new execs. It returns a channel for each exec that is closed when
-// it exits, and the process groups that got the signal.
+// stops new execs. A session with a terminal also gets SIGHUP, as when its
+// terminal closes: an interactive shell ignores SIGTERM and ends on SIGHUP.
+// SIGCONT comes last, so that a stopped process can act on the others.
+// terminate returns a channel for each exec that is closed when it exits,
+// and the process groups that got the signals.
 func (m *execManager) terminate() ([]<-chan struct{}, map[int]bool) {
+	return m.end(func() { m.closing = true })
+}
+
+// quiesce is terminate, but the execs of guestproto.QuietExecPrefix can start
+// after it.
+func (m *execManager) quiesce() ([]<-chan struct{}, map[int]bool) {
+	return m.end(func() { m.quiet = true })
+}
+
+// end calls mark, and then sends SIGTERM to each exec that runs.
+func (m *execManager) end(mark func()) ([]<-chan struct{}, map[int]bool) {
 	if w := m.a.state.Load(); w != nil {
 		// The agent does not fail: the sandbox stops.
 		w.close()
 	}
 	m.mu.Lock()
-	m.closing = true
+	mark()
 	list := make([]*session, 0, len(m.execs))
 	for _, s := range m.execs {
 		list = append(list, s)
@@ -250,6 +299,10 @@ func (m *execManager) terminate() ([]<-chan struct{}, map[int]bool) {
 				// Each exec leads a new session, so its group ID is its PID.
 				groups[pid] = true
 			}
+			if s.tty {
+				_ = s.signal(syscall.SIGHUP)
+			}
+			_ = s.signal(syscall.SIGCONT)
 			out = append(out, s.exited)
 		}
 	}
@@ -276,7 +329,11 @@ func (m *execManager) kill() {
 func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec, error) {
 	argv := req.Argv
 	tty, stdin := req.TTY, req.Stdin
+	terminal := req.Terminal
 	if agentSession {
+		if terminal == nil {
+			terminal = a.cfg.Terminal
+		}
 		if err := a.kitSessionReady(); err != nil {
 			return execSpec{}, err
 		}
@@ -294,7 +351,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 	}
 	// A session verb of the kits (kitsessions.go).
 	var verbEnv map[string]string
-	if !agentSession && argv[0] == guestproto.KitSessionCommand {
+	if argv[0] == guestproto.KitSessionCommand && (!agentSession || len(req.Argv) > 0) {
 		if a.cfg.Kit != nil && !a.kit.started.Load() {
 			return execSpec{}, errors.New("the kits of the sandbox did not start yet; a session verb runs after them")
 		}
@@ -309,7 +366,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 			return execSpec{}, errors.New("a command argument has a NUL byte")
 		}
 	}
-	if err := checkEnv(req.Env); err != nil {
+	if err := errors.Join(checkEnv(req.Env), checkEnv(terminal)); err != nil {
 		return execSpec{}, err
 	}
 	userSpec := req.User
@@ -321,12 +378,13 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		return execSpec{}, err
 	}
 	env := buildEnv(envSpec{
-		Image:   a.imageEnv,
-		User:    u,
-		Config:  a.cfg.Env,
-		CA:      a.caEnv,
-		Request: req.Env,
-		TTY:     tty,
+		Image:    a.imageEnv,
+		User:     u,
+		Terminal: terminal,
+		Config:   a.sessionEnv(),
+		CA:       a.caEnv,
+		Request:  req.Env,
+		TTY:      tty,
 	})
 	env = overlayEnv(kitExecEnv(a.cfg.Kit, env), verbEnv)
 	// The working folder comes first: a relative command, such as
@@ -354,14 +412,18 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 		cred:  credential(u),
 		tty:   tty,
 		stdin: stdin,
-		rows:  rows,
-		cols:  cols,
-		user:  u.Name,
+		// A person reads a terminal, and the agent session runs on with
+		// no client: both do not wait for a client.
+		foreground: req.Foreground && !tty && !agentSession,
+
+		rows: rows,
+		cols: cols,
+		user: u.Name,
 	}, nil
 }
 
-// workdir returns the working folder: the request folder, else the agent
-// workdir, else the home of the user, else "/".
+// workdir returns the working folder: the request folder, else the start
+// folder, else the agent workdir, else the home of the user, else "/".
 func (a *agent) workdir(cwd string, u userInfo) (string, error) {
 	if cwd != "" {
 		if !filepath.IsAbs(cwd) {
@@ -372,7 +434,7 @@ func (a *agent) workdir(cwd string, u userInfo) (string, error) {
 		}
 		return cwd, nil
 	}
-	for _, d := range []string{a.cfg.Workdir, u.Home} {
+	for _, d := range []string{a.cfg.StartDir, a.cfg.Workdir, u.Home} {
 		if d == "" || !filepath.IsAbs(d) {
 			continue
 		}
@@ -424,8 +486,32 @@ type session struct {
 	// watch finds the state of the agent session (agentstate.go). It is
 	// nil for another session.
 	watch *sessionWatch
+	// procRoot is the proc file system.
+	procRoot string
+	// activity counts the output, or is nil.
+	activity *atomic.Uint64
+	// foreground tells that the output waits for one client (owner), as
+	// with a pipe. It does not change after the start.
+	foreground bool
+	// drainTimeout and attachWait are the constants with these names, or
+	// the values of a test. They do not change after the start.
+	drainTimeout time.Duration
+	attachWait   time.Duration
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// room wakes the output readers that wait for the client (waitRoom).
+	// It uses mu.
+	room sync.Cond
+	// owner is the client that the output of a foreground session waits
+	// for: the first client, and after its end the next one. It is nil
+	// when there is no such client.
+	owner *subscriber
+	// awaiting is true until the first client of a foreground session
+	// attaches, for at most attachWait. The output that the ring cannot
+	// hold then waits, so that the client gets the output from its start.
+	awaiting  bool
+	awaitStop func() bool // stops the timer of awaiting
+
 	pid      int
 	running  bool
 	code     int
@@ -436,7 +522,14 @@ type session struct {
 	exited   chan struct{} // closed when the process exits
 	done     chan struct{} // closed when the exit is sent to the clients
 
-	readers sync.WaitGroup
+	pipes []*outPipe // the output
+
+	// TTY: the terminal modes at the start of the ring (redraw.go).
+	modes *termmode.Tracker
+	// TTY: the terminal size that the last client gave, and whether a
+	// redraw changes it for a short time.
+	rows, cols int
+	redrawing  bool
 
 	ptmx        *os.File    // TTY: the PTY master
 	stdin       *os.File    // no TTY: the write end of the stdin pipe, or nil
@@ -445,7 +538,7 @@ type session struct {
 }
 
 func newSession(id string, tty bool, seq uint64, lg *logger, r *reaper) *session {
-	return &session{
+	s := &session{
 		id:     id,
 		tty:    tty,
 		seq:    seq,
@@ -456,6 +549,11 @@ func newSession(id string, tty bool, seq uint64, lg *logger, r *reaper) *session
 		exited: make(chan struct{}),
 		done:   make(chan struct{}),
 	}
+	s.room.L = &s.mu
+	if tty {
+		s.followModes()
+	}
+	return s
 }
 
 func (s *session) runState() (int, bool) {
@@ -515,7 +613,7 @@ func (s *session) spawn(spec execSpec) (err error) {
 		child = append(child, slave)
 		pumps = append(pumps, pumpFile{master, guestproto.FrameStdout})
 		_ = setWinsize(master, spec.rows, spec.cols)
-		s.ptmx = master
+		s.ptmx, s.rows, s.cols = master, spec.rows, spec.cols
 		fd := slave.Fd()
 		files = []uintptr{fd, fd, fd}
 		sys.Setctty = true
@@ -547,16 +645,27 @@ func (s *session) spawn(spec execSpec) (err error) {
 			files = append(files, w.Fd())
 		}
 	}
-	s.readers.Add(len(pumps))
 	attr := &syscall.ProcAttr{Dir: spec.dir, Env: spec.env, Files: files, Sys: sys}
 	pid, err := s.reaper.forkExecWorkload(spec.path, spec.argv, attr, s.onExit)
 	if err != nil {
-		s.readers.Add(-len(pumps))
 		return err
 	}
 	s.pid, s.running = pid, true
+	if s.foreground {
+		s.awaiting = true
+		s.awaitStop = time.AfterFunc(s.attachWait, func() {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			s.stopAwaitLocked()
+		}).Stop
+	}
 	for _, p := range pumps {
-		go s.pump(p.f, p.typ)
+		o := newOutPipe(p.f)
+		if s.tty {
+			o.r = newJoinReader(p.f)
+		}
+		s.pipes = append(s.pipes, o)
+		go s.pump(o, p.typ)
 	}
 	in := s.stdin
 	if spec.tty {
@@ -605,31 +714,63 @@ func setWinsize(f *os.File, rows, cols int) error {
 	return ierr
 }
 
-func (s *session) pump(f *os.File, typ byte) {
-	defer s.readers.Done()
+func (s *session) pump(p *outPipe, typ byte) {
 	defer recoverLog(s.log, "exec output")
-	defer f.Close()
-	buf := make([]byte, maxChunk)
-	for {
-		n, err := f.Read(buf)
-		if n > 0 {
-			s.emit(typ, buf[:n])
+	defer p.f.Close()
+	_ = p.copyTo(func(b []byte) error {
+		if s.activity != nil {
+			s.activity.Add(1)
 		}
-		if err != nil {
-			return
-		}
-	}
+		s.emit(typ, b)
+		return nil
+	})
 }
 
+// emit gives output to the ring and to the clients. In a foreground
+// session, it first waits until the client has room for it.
 func (s *session) emit(typ byte, p []byte) {
 	c := outChunk{typ: typ, data: append([]byte(nil), p...)}
 	s.watch.output(p)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.foreground {
+		s.waitRoom(len(p))
+	}
 	s.ring.write(typ, p)
 	for sub := range s.subs {
-		sub.push(c)
+		sub.push(c, s.ring)
 	}
+}
+
+// waitRoom waits until the session can take n more bytes of output. s.mu
+// must be held; waitRoom releases it while it waits.
+func (s *session) waitRoom(n int) {
+	for {
+		switch {
+		case s.finished:
+			return
+		case s.owner != nil:
+			if s.owner.hasRoom() {
+				return
+			}
+		case s.awaiting:
+			if s.ring.len()+n <= ringSize {
+				return
+			}
+		default:
+			return // no client: the ring keeps the last output
+		}
+		s.room.Wait()
+	}
+}
+
+// stopAwaitLocked ends the wait for the first client. s.mu must be held.
+func (s *session) stopAwaitLocked() {
+	if s.awaitStop != nil {
+		s.awaitStop()
+	}
+	s.awaiting = false
+	s.room.Broadcast()
 }
 
 func (s *session) onExit(ws syscall.WaitStatus) {
@@ -642,15 +783,7 @@ func (s *session) onExit(ws syscall.WaitStatus) {
 	s.log.printf("exec %s (pid %d) exited with code %d", s.id, pid, code)
 	s.watch.exited(code)
 
-	drained := make(chan struct{})
-	go func() {
-		s.readers.Wait()
-		close(drained)
-	}()
-	select {
-	case <-drained:
-	case <-time.After(drainTimeout):
-	}
+	drainOutput(s.pipes, s.drainTimeout)
 	s.closeStdinPipe()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -659,18 +792,33 @@ func (s *session) onExit(ws syscall.WaitStatus) {
 		sub.pushExit(code)
 	}
 	clear(s.subs)
+	s.owner = nil
+	// A background process can still write output: it waits for nobody.
+	s.stopAwaitLocked()
 	close(s.done)
 }
 
 func (s *session) subscribe() *subscriber {
-	sub := newSubscriber()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sub.queue = s.ring.snapshot()
+	mode := clientDrops
+	switch {
+	case s.tty:
+		mode = clientSkips
+	case s.foreground && s.owner == nil:
+		mode = clientHolds
+	}
+	sub := newSubscriber(mode)
+	sub.modes = s.restoreModes
+	sub.refill(s.ring)
 	if s.finished {
 		sub.pushExit(s.code)
-	} else {
-		s.subs[sub] = struct{}{}
+		return sub
+	}
+	s.subs[sub] = struct{}{}
+	if mode == clientHolds {
+		s.owner = sub
+		s.stopAwaitLocked()
 	}
 	return sub
 }
@@ -679,6 +827,10 @@ func (s *session) unsubscribe(sub *subscriber) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.subs, sub)
+	if s.owner == sub {
+		s.owner = nil
+		s.room.Broadcast()
+	}
 }
 
 // writeStdin queues input for the command. It waits while the input queue
@@ -842,13 +994,27 @@ func (s *session) resize(rows, cols int) error {
 		return nil
 	}
 	s.watch.resized()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rows, s.cols = rows, cols
+	if s.redrawing {
+		return nil // the redraw sets the size at its end
+	}
 	return setWinsize(s.ptmx, rows, cols)
 }
 
+// signal sends a signal to the process group of the command. SIGHUP and
+// SIGKILL of a command with a terminal mean that the terminal goes away, so
+// they go to each process of its session, as when the window of a terminal
+// closes. A program that nohup or setsid started keeps running after a
+// SIGHUP.
 func (s *session) signal(sig syscall.Signal) error {
 	pid, running := s.runState()
 	if !running {
 		return fmt.Errorf("exec %s does not run", s.id)
+	}
+	if s.tty && (sig == syscall.SIGHUP || sig == syscall.SIGKILL) {
+		return s.reaper.signalSession(s.procRoot, pid, sig)
 	}
 	return s.reaper.signalGroup(pid, sig)
 }
@@ -857,6 +1023,7 @@ func (s *session) signal(sig syscall.Signal) error {
 // the stream or stop is closed. Then it disconnects the client.
 func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) {
 	defer sub.close()
+	first := true // the first size of this client did not come yet
 	for {
 		typ, data, err := guestproto.ReadTyped(st)
 		if err != nil {
@@ -871,6 +1038,10 @@ func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) 
 		case guestproto.FrameResize:
 			var r guestproto.Resize
 			if json.Unmarshal(data, &r) == nil {
+				if first {
+					first = false
+					s.redraw(r.Rows, r.Cols)
+				}
 				_ = s.resize(r.Rows, r.Cols)
 			}
 		case guestproto.FrameSignal:
@@ -887,44 +1058,92 @@ func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) 
 var errDetached = errors.New("the client detached")
 
 // writeOutput writes the output frames of sub to st, then the exit frame.
-func writeOutput(st net.Conn, sub *subscriber) error {
+func (s *session) writeOutput(st net.Conn, sub *subscriber) error {
+	write := func(typ byte, data []byte) error {
+		if sub.mode == clientDrops {
+			_ = st.SetWriteDeadline(time.Now().Add(attachWriteTimeout))
+		}
+		return guestproto.WriteTyped(st, typ, data)
+	}
 	for {
-		q, exit, ok := sub.next()
+		c, exit, ok := sub.next()
 		if !ok {
 			return errDetached
 		}
-		for _, c := range q {
-			_ = st.SetWriteDeadline(time.Now().Add(attachWriteTimeout))
-			if err := guestproto.WriteTyped(st, c.typ, c.data); err != nil {
-				return err
-			}
-		}
 		if exit != nil {
 			b, _ := json.Marshal(guestproto.Exit{ExitCode: *exit})
-			_ = st.SetWriteDeadline(time.Now().Add(attachWriteTimeout))
-			return guestproto.WriteTyped(st, guestproto.FrameExit, b)
+			return write(guestproto.FrameExit, b)
+		}
+		if sub.mode == clientHolds && sub.waiting() <= maxHeld/2 {
+			// Not after each frame: the command then writes more at a time.
+			s.mu.Lock()
+			s.room.Broadcast()
+			s.mu.Unlock()
+		}
+		if err := write(c.typ, c.data); err != nil {
+			return err
 		}
 	}
 }
 
+// clientMode tells what occurs with an attach client that reads the output
+// slower than the command writes it.
+type clientMode int
+
+const (
+	// clientDrops: the guest agent disconnects the client, because it
+	// cannot give it all the output. It is the mode of the clients of a
+	// detached exec, and of an extra client of a foreground exec.
+	clientDrops clientMode = iota
+	// clientSkips: the client misses the oldest output that waits for it,
+	// and goes on with the last output in the ring, as a new client does.
+	// It is the mode of the clients of a TTY session.
+	clientSkips
+	// clientHolds: the command waits for the client. It is the mode of
+	// the first client of a foreground exec.
+	clientHolds
+)
+
 // subscriber is the output queue of one attach client.
 type subscriber struct {
+	mode clientMode
+	// modes is restoreModes of the session, or nil.
+	modes func() []outChunk
+
 	mu      sync.Mutex
 	cond    sync.Cond
 	queue   []outChunk
-	pending int
+	pending int    // the bytes in queue
+	joined  []byte // the buffer of next
 	exit    *int
 	closed  bool
 	dropped bool
+	skips   int
 }
 
-func newSubscriber() *subscriber {
-	u := &subscriber{}
+func newSubscriber(mode clientMode) *subscriber {
+	u := &subscriber{mode: mode}
 	u.cond.L = &u.mu
 	return u
 }
 
-func (u *subscriber) push(c outChunk) {
+// refill makes the output of the ring the queue. In a TTY session, the
+// terminal modes at the start of the ring come first. The caller holds the
+// mutex of the session.
+func (u *subscriber) refill(ring *outputRing) {
+	u.queue, u.pending = nil, ring.len()
+	if u.modes != nil {
+		u.queue = u.modes()
+	}
+	for _, c := range u.queue {
+		u.pending += len(c.data)
+	}
+	u.queue = append(u.queue, ring.snapshot()...)
+}
+
+// push adds output to the queue. ring is the output ring of the session,
+// which has c already.
+func (u *subscriber) push(c outChunk, ring *outputRing) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.closed {
@@ -933,10 +1152,24 @@ func (u *subscriber) push(c outChunk) {
 	u.queue = append(u.queue, c)
 	u.pending += len(c.data)
 	if u.pending > maxPending {
-		u.closed, u.dropped = true, true
-		u.queue = nil
+		switch u.mode {
+		case clientSkips:
+			u.refill(ring)
+			u.skips++
+		case clientDrops:
+			u.closed, u.dropped = true, true
+			u.queue, u.pending = nil, 0
+		}
 	}
 	u.cond.Signal()
+}
+
+// hasRoom tells if the client of a foreground session can take more
+// output. A client that is gone takes all.
+func (u *subscriber) hasRoom() bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.closed || u.pending < maxHeld
 }
 
 func (u *subscriber) pushExit(code int) {
@@ -955,24 +1188,53 @@ func (u *subscriber) close() {
 	u.cond.Broadcast()
 }
 
-func (u *subscriber) wasDropped() bool {
+// result tells if the guest agent disconnected the client, and how many
+// times the client missed output.
+func (u *subscriber) result() (dropped bool, skips int) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	return u.dropped
+	return u.dropped, u.skips
 }
 
-// next waits for output or the exit. It returns ok false when the client
-// is gone.
-func (u *subscriber) next() ([]outChunk, *int, bool) {
+// waiting returns the bytes of output in the queue.
+func (u *subscriber) waiting() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.pending
+}
+
+// next waits for the next chunk of output, or for the exit after all the
+// output. It joins small chunks that wait, so that a command that writes
+// a few bytes at a time does not need one frame for each write. The data
+// is valid until the next call. It returns ok false when the client is
+// gone.
+func (u *subscriber) next() (c outChunk, exit *int, ok bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	for len(u.queue) == 0 && u.exit == nil && !u.closed {
 		u.cond.Wait()
 	}
 	if u.closed {
-		return nil, nil, false
+		return outChunk{}, nil, false
 	}
-	q := u.queue
-	u.queue, u.pending = nil, 0
-	return q, u.exit, true
+	if len(u.queue) == 0 {
+		return outChunk{}, u.exit, true
+	}
+	c = u.queue[0]
+	n, size := 1, len(c.data)
+	for n < len(u.queue) && u.queue[n].typ == c.typ && size+len(u.queue[n].data) <= maxChunk {
+		size += len(u.queue[n].data)
+		n++
+	}
+	if n > 1 {
+		u.joined = u.joined[:0]
+		for _, q := range u.queue[:n] {
+			u.joined = append(u.joined, q.data...)
+		}
+		c.data = u.joined
+	}
+	clear(u.queue[:n])
+	u.queue = u.queue[n:]
+	u.pending -= size
+	return c, nil, true
 }

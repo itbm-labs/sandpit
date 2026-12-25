@@ -8,9 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,7 +18,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/daemonlog"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/service"
 	"github.com/itbm-labs/sandpit/internal/version"
@@ -28,7 +28,7 @@ import (
 
 func (a *app) daemonCmd() *cobra.Command {
 	cmd := groupCmd("daemon", "Start, stop and check the daemon")
-	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonStatusCmd(), a.daemonLogsCmd())
+	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonRestartCmd(), a.daemonInstallCmd(), a.daemonUninstallCmd(), a.daemonStatusCmd(), a.daemonReloadCmd(), a.daemonLogsCmd(), a.daemonLogLevelCmd())
 	return cmd
 }
 
@@ -137,24 +137,6 @@ func waitExited(ctx context.Context, pid int, d time.Duration) bool {
 	return true
 }
 
-// daemonPID returns the process ID in the PID file of the local daemon, or
-// 0 when the file is missing or bad.
-func (a *app) daemonPID() int {
-	p, err := a.d.Paths()
-	if err != nil {
-		return 0
-	}
-	b, err := a.probes.readFile(p.PIDFile())
-	if err != nil {
-		return 0
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 1 {
-		return 0
-	}
-	return pid
-}
-
 // daemonExe is the file name of the daemon.
 func daemonExe() string {
 	if runtime.GOOS == "windows" {
@@ -170,14 +152,33 @@ func (a *app) daemonBinary() (string, error) {
 			exe = r
 		}
 		p := filepath.Join(filepath.Dir(exe), daemonExe())
-		if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
-			return p, nil
+		for _, p := range []string{brewOptPath(p), p} {
+			if p == "" {
+				continue
+			}
+			if fi, err := a.probes.stat(p); err == nil && fi.Mode().IsRegular() && (fi.Mode()&0o111 != 0 || runtime.GOOS == "windows") {
+				return p, nil
+			}
 		}
 	}
 	if p, err := a.probes.lookPath("sandpitd"); err == nil {
 		return p, nil
 	}
 	return "", &sandpitError{msg: "cannot find sandpitd next to the sandpit binary or in PATH", hint: "Install Sandpit, or put sandpitd in PATH."}
+}
+
+// brewOptPath returns the path of a program of Homebrew that stays the same
+// after an upgrade: PREFIX/Cellar/NAME/VERSION/bin/X is also
+// PREFIX/opt/NAME/bin/X. The service of the daemon keeps its path, and
+// Homebrew removes the folder of the old version. brewOptPath returns "" for
+// another path.
+func brewOptPath(p string) string {
+	prefix, rest, ok := strings.Cut(filepath.ToSlash(p), "/Cellar/")
+	parts := strings.SplitN(rest, "/", 3)
+	if !ok || len(parts) != 3 {
+		return ""
+	}
+	return filepath.FromSlash(prefix + "/opt/" + parts[0] + "/" + parts[2])
 }
 
 // localDaemon checks that the CLI uses the socket of the local daemon of
@@ -231,8 +232,8 @@ log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
 at login, so start also runs sandpitd in the background. Start waits until
 the daemon answers.
 
-The desktop app installs the service. A package or "make install" can also
-install the systemd user unit.
+"sandpit daemon install" and the desktop app install the service. A package
+or "make install" can also install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
@@ -247,76 +248,22 @@ SANDPIT_HOST.`,
 				return err
 			}
 			ctx := cmd.Context()
-			if healthy(ctx, c) {
+			switch st, _ := probeDaemon(ctx, c, answerWait); st {
+			case daemonRuns:
 				a.infof("The daemon runs already.")
+				a.noteDaemonVersion(ctx, c)
 				return nil
+			case daemonHangs:
+				return a.hungError()
 			}
-			exited := make(chan error, 1)
-			var logPath string
-			if m, st, ok := a.daemonService(ctx, c); ok && st.Installed && serviceManaged(st.Kind) {
-				a.infof("Starting %s with %s...", serviceName(st.Kind), st.Kind)
-				if err := m.Start(ctx); err != nil {
-					hint := "Look at the log: sandpit daemon logs --tail 20"
-					if st.Kind == service.KindSystemd {
-						hint = "journalctl --user -u sandpitd"
-					}
-					return &sandpitError{msg: err.Error(), hint: hint}
-				}
-			} else {
-				bin, err := a.daemonBinary()
-				if err != nil {
-					return err
-				}
-				p, err := a.d.Paths()
-				if err != nil {
-					return err
-				}
-				if err := paths.MakeDir(p.StateDir); err != nil {
-					return &sandpitError{msg: err.Error()}
-				}
-				logPath = p.DaemonLog()
-				logf, err := os.OpenFile(logPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
-				if err != nil {
-					return &sandpitError{msg: "open the daemon log: " + err.Error()}
-				}
-				defer logf.Close()
-				dc := exec.Command(bin)
-				dc.Stdout, dc.Stderr = logf, logf
-				dc.Dir = "/"
-				detach(dc)
-				a.infof("Starting %s...", bin)
-				if err := a.probes.start(dc); err != nil {
-					return &sandpitError{msg: "start sandpitd: " + err.Error()}
-				}
-				go func() { exited <- dc.Wait() }()
+			if err := a.startDaemon(ctx, c, wait, false); err != nil {
+				return err
 			}
-			deadline := time.Now().Add(wait)
-			for !healthy(ctx, c) {
-				select {
-				case err := <-exited:
-					msg := "sandpitd stopped at start"
-					if err != nil {
-						msg += ": " + err.Error()
-					}
-					return &sandpitError{msg: msg, hint: "Look at the log: sandpit daemon logs --tail 20 (" + logPath + ")"}
-				case <-ctx.Done():
-					return ctx.Err()
-				case <-time.After(100 * time.Millisecond):
-				}
-				if time.Now().After(deadline) {
-					return &sandpitError{msg: fmt.Sprintf("the daemon did not answer within %s", wait), hint: "sandpit daemon logs --tail 20"}
-				}
-			}
-			info, err := c.SystemInfo(ctx)
-			if err == nil && info.Pid != nil {
-				a.infof("The daemon runs (version %s, PID %d).", clean(info.Version), *info.Pid)
-			} else {
-				a.infof("The daemon runs.")
-			}
+			a.noteDaemonVersion(ctx, c)
 			return nil
 		},
 	}
-	cmd.Flags().DurationVar(&wait, "timeout", 30*time.Second, "how long to wait for the daemon")
+	cmd.Flags().DurationVar(&wait, "timeout", startWait, "how long to wait for the daemon")
 	return cmd
 }
 
@@ -333,7 +280,10 @@ the service manager. Else stop asks the daemon to stop over the API (POST
 that does not answer, that does not have this call, or that does not end
 in 15 seconds, gets a signal: stop finds its process in the PID file of
 the runtime folder. Windows has no signal for this, so there stop ends the
-process (TerminateProcess), but only when its program is sandpitd.exe.`,
+process (TerminateProcess), but only when its program is sandpitd.exe.
+
+An update can change the default runtime folder. Stop then also finds the
+daemon of the earlier version, which runs with the earlier folder.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -343,82 +293,7 @@ process (TerminateProcess), but only when its program is sandpitd.exe.`,
 			if err := a.localDaemon(cmd, c); err != nil {
 				return err
 			}
-			ctx := cmd.Context()
-			// The process of the daemon that answers now. After a stop
-			// over the API, stop waits until this process ends, so that a
-			// new daemon can start at once.
-			apiPID := a.daemonPID()
-			triedAPI := false
-			if m, st, ok := a.daemonService(ctx, c); ok && st.Installed && st.Running {
-				// For the Windows start-up entry, Stop is the shutdown
-				// call of the API.
-				triedAPI = !serviceManaged(st.Kind)
-				err := m.Stop(ctx)
-				switch {
-				case err == nil:
-					if waitStopped(ctx, c, 15*time.Second) && waitExited(ctx, apiPID, 15*time.Second) {
-						a.infof("The daemon is stopped.")
-						return nil
-					}
-					// Another daemon answers at the socket, or the process
-					// of the daemon does not end. Stop it below.
-				case !errors.Is(err, errors.ErrUnsupported):
-					return &sandpitError{msg: err.Error()}
-				}
-			}
-			if !triedAPI && healthy(ctx, c) {
-				// A daemon that does not have the shutdown call, or that
-				// does not end, gets the signal below.
-				if err := shutdownDaemon(ctx, c); err == nil && waitStopped(ctx, c, 15*time.Second) && waitExited(ctx, apiPID, 15*time.Second) {
-					a.infof("The daemon is stopped.")
-					return nil
-				}
-			}
-			p, err := a.d.Paths()
-			if err != nil {
-				return err
-			}
-			b, err := a.probes.readFile(p.PIDFile())
-			if errors.Is(err, os.ErrNotExist) {
-				a.infof("The daemon does not run.")
-				return nil
-			}
-			if err != nil {
-				return &sandpitError{msg: err.Error()}
-			}
-			pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-			if err != nil || pid <= 1 {
-				return &sandpitError{msg: fmt.Sprintf("bad PID file %s", p.PIDFile())}
-			}
-			if !processAlive(pid) {
-				a.infof("The daemon does not run.")
-				return nil
-			}
-			// A PID file can be old, and the PID can now be another
-			// process. Send the signal only to a process that is sandpitd.
-			// On Windows, terminate checks the program itself, with the
-			// handle that ends the process, because Windows soon gives the
-			// ID of an ended process to a new process.
-			if runtime.GOOS != "windows" {
-				comm, ok := a.processName(pid)
-				if !ok {
-					return &sandpitError{msg: fmt.Sprintf("cannot see if process %d of the PID file is sandpitd", pid), hint: fmt.Sprintf("Stop the daemon by hand: kill %d", pid)}
-				}
-				if !strings.HasPrefix(comm, "sandpitd") {
-					return &sandpitError{msg: fmt.Sprintf("process %d of the PID file is not sandpitd", pid), hint: "Remove the old PID file " + p.PIDFile()}
-				}
-			}
-			if err := terminate(pid); err != nil {
-				return &sandpitError{msg: fmt.Sprintf("stop process %d: %v", pid, err)}
-			}
-			for i := 0; i < 150 && processAlive(pid); i++ {
-				time.Sleep(100 * time.Millisecond)
-			}
-			if processAlive(pid) {
-				return &sandpitError{msg: fmt.Sprintf("the daemon (PID %d) did not stop within 15 seconds", pid)}
-			}
-			a.infof("The daemon is stopped.")
-			return nil
+			return a.stopDaemon(cmd.Context(), c)
 		},
 	}
 }
@@ -446,7 +321,7 @@ func (a *app) daemonStatusCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			info, err := c.SystemInfo(cmd.Context())
+			info, err := a.daemonInfo(cmd.Context(), c)
 			if err != nil {
 				return err
 			}
@@ -467,6 +342,14 @@ func (a *app) daemonStatusCmd() *cobra.Command {
 			}
 			fmt.Fprintf(a.out, "Sandboxes: %d (%d running). Backend: %s. Preset: %s. Secret store: %s.\n",
 				info.SandboxesTotal, info.SandboxesRunning, clean(info.DefaultBackend), info.Preset, clean(info.SecretStore))
+			if info.SettingsError != nil {
+				a.warnf("The settings file has an error: %s. The daemon uses the settings from before the error. Correct the file: sandpit settings edit",
+					strings.TrimSuffix(oneLine(*info.SettingsError), "."))
+			}
+			a.restartNote(strs(info.SettingsRestartKeys))
+			if a.isLocal(c) {
+				a.noteVersion(info.Version)
+			}
 			return nil
 		},
 	}
@@ -480,8 +363,16 @@ func (a *app) daemonLogsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logs [--follow] [--tail N]",
 		Short: "Show the daemon log",
-		Long:  "Logs shows the log file of the daemon (JSON lines). With systemd, also see: journalctl --user -u sandpitd.",
-		Args:  noArgs,
+		Long: `Logs shows the log of the daemon. In a terminal, each line has the time, the
+level, the message and the attributes. In a pipe or a file, logs writes the
+lines of the log file, which are JSON. --format json always gives the JSON
+lines, and --format table always gives the text.
+
+The daemon starts a new log file at 10 MiB and keeps two old files. Logs
+shows the old files first.
+
+With systemd, also see: journalctl --user -u sandpitd.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			p, err := a.d.Paths()
 			if err != nil {
@@ -496,7 +387,15 @@ func (a *app) daemonLogsCmd() *cobra.Command {
 				return &cmdError{msg: err.Error()}
 			}
 			defer f.Close()
-			if err := writeTail(a.out, f, tail); err != nil {
+			w := a.out
+			if !a.jsonOut() && (a.term.StdoutIsTerminal() || flagChanged(cmd.Flags(), "format")) {
+				text := daemonlog.NewFormatter(a.out, a.useColor("auto"))
+				defer func() { _ = text.Flush() }()
+				w = text
+			}
+			old := daemonlog.Files(file)
+			old = slices.DeleteFunc(old, func(name string) bool { return name == file })
+			if err := writeTail(w, old, f, tail); err != nil {
 				return err
 			}
 			if !follow {
@@ -504,7 +403,7 @@ func (a *app) daemonLogsCmd() *cobra.Command {
 			}
 			ctx, cancel := a.signalContext(cmd.Context())
 			defer cancel()
-			return followFile(ctx, a.out, file, f)
+			return followFile(ctx, w, file, f)
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "wait for new lines")
@@ -512,25 +411,58 @@ func (a *app) daemonLogsCmd() *cobra.Command {
 	return cmd
 }
 
-// writeTail writes the last n lines of f (all lines when n is 0), and
-// leaves the offset at the end.
-func writeTail(w io.Writer, f *os.File, n int) error {
+// writeTail writes the last n lines of the log f (all lines when n is 0),
+// and leaves the offset of f at the end. old are the names of the older
+// files of the log, the oldest first.
+func writeTail(w io.Writer, old []string, f *os.File, n int) error {
 	if n <= 0 {
+		for _, name := range old {
+			if o, err := openShared(name); err == nil {
+				_, err = io.Copy(w, o)
+				o.Close()
+				if err != nil {
+					return err
+				}
+			}
+		}
 		_, err := io.Copy(w, f)
 		return err
 	}
-	fi, err := f.Stat()
+	lines, err := lastLines(f, n)
 	if err != nil {
 		return err
+	}
+	for i := len(old) - 1; i >= 0 && len(lines) < n; i-- {
+		o, err := openShared(old[i])
+		if err != nil {
+			break
+		}
+		more, err := lastLines(o, n-len(lines))
+		o.Close()
+		if err != nil {
+			break
+		}
+		lines = append(more, lines...)
+	}
+	_, err = io.WriteString(w, strings.Join(lines, ""))
+	return err
+}
+
+// lastLines returns the last n lines of f, from its last 4 MiB, and leaves
+// the offset at the end.
+func lastLines(f *os.File, n int) ([]string, error) {
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
 	}
 	const window = 4 << 20
 	start := max(fi.Size()-window, 0)
 	if _, err := f.Seek(start, io.SeekStart); err != nil {
-		return err
+		return nil, err
 	}
 	data, err := io.ReadAll(f)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	lines := strings.SplitAfter(string(data), "\n")
 	if len(lines) > 0 && lines[len(lines)-1] == "" {
@@ -542,13 +474,14 @@ func writeTail(w io.Writer, f *os.File, n int) error {
 	if len(lines) > n {
 		lines = lines[len(lines)-n:]
 	}
-	_, err = io.WriteString(w, strings.Join(lines, ""))
-	return err
+	return lines, nil
 }
 
-// followFile writes new data of a log file until ctx ends. It opens the
-// file again when the log rotates. name is open with openShared, so that
-// this command does not stop the rotation on Windows.
+// followFile writes new data of a log file until ctx ends. The daemon
+// empties the file when the log rotates, after it copied the content to
+// <name>.1. A log tool can also give the file another name, and then
+// followFile opens the new file. name is open with openShared, so that this
+// command does not stop a rename on Windows.
 func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error {
 	offset, _ := f.Seek(0, io.SeekCurrent)
 	first := f
@@ -568,15 +501,33 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 			continue
 		}
 		cur, _ := f.Stat()
-		if !os.SameFile(fi, cur) || fi.Size() < offset {
+		switch {
+		case !os.SameFile(fi, cur):
 			nf, err := openShared(name)
 			if err != nil {
 				continue
 			}
+			// The end of the file that has another name now.
+			_, err = io.Copy(w, f)
 			if f != first {
 				f.Close()
 			}
 			f, offset = nf, 0
+			if err != nil {
+				return err
+			}
+		case fi.Size() < offset:
+			// The lines that came after the last read and before the
+			// rotation.
+			if o, err := openShared(name + ".1"); err == nil {
+				if ofi, err := o.Stat(); err == nil && ofi.Size() > offset {
+					_, _ = io.Copy(w, io.NewSectionReader(o, offset, ofi.Size()-offset))
+				}
+				o.Close()
+			}
+			if offset, err = f.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
 		}
 		n, err := io.Copy(w, f)
 		offset += n
@@ -586,52 +537,32 @@ func followFile(ctx context.Context, w io.Writer, name string, f *os.File) error
 	}
 }
 
-func (a *app) dfCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:   "df",
-		Short: "Show the disk usage of templates, sandboxes and the registry mirror",
-		Args:  noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			du, err := c.DiskUsage(cmd.Context())
-			if err != nil {
-				return err
-			}
-			if a.jsonOut() {
-				return a.printJSON(du)
-			}
-			sort.Slice(du.Sandboxes, func(i, j int) bool { return du.Sandboxes[i].Name < du.Sandboxes[j].Name })
-			t := newTable(a.out, "TYPE", "NAME", "SIZE")
-			t.row("templates", "", humanSize(du.TemplatesBytes))
-			for _, s := range du.Sandboxes {
-				t.row("sandbox", s.Name, humanSize(s.Bytes))
-			}
-			if du.MirrorBytes != nil {
-				t.row("mirror", "", humanSize(*du.MirrorBytes))
-			}
-			t.row("total", "", humanSize(du.TotalBytes))
-			return t.flush()
-		},
-	}
-}
-
 func (a *app) resetCmd() *cobra.Command {
-	var force bool
+	var force, all bool
 	cmd := &cobra.Command{
 		Use:   "reset",
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.
+empties the cache of the registry mirror and removes the build cache.
+Secrets and templates stay.
 
-The conversations of the agents also stay, in the history on this computer.
-Reset first copies the conversations of the running sandboxes there. To
-remove them, run: sandpit history prune --all`,
+Reset asks first. The question gives the changes of review mode that are not
+applied, and the work in clone mode that is not on the host. This work is lost
+with the disks.
+
+The conversations of the agents stay, in the history on this computer. Reset
+first copies the conversations of the running sandboxes there. To remove
+them, run: sandpit history prune --all
+
+With --all, it removes everything: also the templates, the secrets, the
+settings, the conversations in the history, the user service of the daemon
+and the folders of Sandpit, as sandpit uninstall does.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if all {
+				return a.uninstall(cmd, "sandpit reset --all -f", force, false)
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
@@ -642,7 +573,10 @@ remove them, run: sandpit history prune --all`,
 				return err
 			}
 			if !force {
-				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror? The conversations of the agents stay in the history.", len(list))
+				l := lossesOf(list)
+				// The question is about all sandboxes, so it does not list them.
+				l.running = nil
+				q := l.before() + fmt.Sprintf("Remove all %d sandboxes and their disks", len(list)) + l.lose(", lose ") + ", reset the policy and empty the registry mirror? The conversations of the agents stay in the history." + l.after()
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
 					return err
 				}
@@ -654,12 +588,15 @@ remove them, run: sandpit history prune --all`,
 			sort.Strings(names)
 			var rmErr error
 			if len(names) > 0 {
-				rmErr = a.each(names, func(name string) error {
-					if _, err := a.removeSandbox(ctx, c, name, true); err != nil && !client.IsNotFound(err) {
-						return err
+				a.working("Removing", names)
+				rmErr = eachParallel(a, names, func(name string) (struct{}, error) {
+					_, err := a.removeSandbox(ctx, c, name, true, c.RemoveSandbox)
+					if client.IsNotFound(err) {
+						err = nil
 					}
+					return struct{}{}, err
+				}, func(name string, _ struct{}) {
 					fmt.Fprintln(a.out, clean(name))
-					return nil
 				})
 			}
 			if err := resetPolicy(ctx, c); err != nil {
@@ -667,6 +604,10 @@ remove them, run: sandpit history prune --all`,
 			}
 			freed, mirrored, err := clearMirror(ctx, c)
 			if err != nil {
+				return err
+			}
+			// A daemon of an earlier version has no build cache.
+			if _, err := c.ClearBuildCache(ctx); err != nil && !client.IsUnknownCall(err) {
 				return err
 			}
 			if rmErr != nil {
@@ -690,6 +631,7 @@ remove them, run: sandpit history prune --all`,
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")
+	cmd.Flags().BoolVar(&all, "all", false, "remove everything of Sandpit, as sandpit uninstall does")
 	return cmd
 }
 
@@ -721,6 +663,29 @@ type versionInfo struct {
 	Daemon *api.SystemInfo `json:"daemon"`
 }
 
+// fill adds the version of this CLI.
+func (v *versionInfo) fill() {
+	v.Client.Version = version.String()
+	v.Client.API = version.APIVersion
+	v.Client.Go = runtime.Version()
+	v.Client.OS, v.Client.Arch = runtime.GOOS, runtime.GOARCH
+}
+
+// write writes the versions as text. noDaemon takes the place of the version
+// of a daemon that gave no answer.
+func (v *versionInfo) write(w io.Writer, noDaemon string) {
+	fmt.Fprintf(w, "Client: %s (API %s, %s, %s/%s)\n", v.Client.Version, v.Client.API, v.Client.Go, v.Client.OS, v.Client.Arch)
+	if v.Daemon == nil {
+		fmt.Fprintf(w, "Daemon: %s\n", noDaemon)
+		return
+	}
+	d := clean(v.Daemon.Version)
+	if cm := str(v.Daemon.Commit); cm != "" {
+		d += " (" + clean(cm) + ")"
+	}
+	fmt.Fprintf(w, "Daemon: %s (%s/%s)\n", d, clean(v.Daemon.Os), clean(v.Daemon.Arch))
+}
+
 func (a *app) versionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
@@ -728,30 +693,27 @@ func (a *app) versionCmd() *cobra.Command {
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var v versionInfo
-			v.Client.Version = version.String()
-			v.Client.API = version.APIVersion
-			v.Client.Go = runtime.Version()
-			v.Client.OS, v.Client.Arch = runtime.GOOS, runtime.GOARCH
+			v.fill()
 			var derr error
+			local := false
 			if c, err := a.client(); err == nil {
 				ctx, cancel := context.WithTimeout(cmd.Context(), 3*time.Second)
 				v.Daemon, derr = c.SystemInfo(ctx)
 				cancel()
+				local = a.isLocal(c)
 			} else {
 				derr = err
 			}
 			if a.jsonOut() {
 				return a.printJSON(v)
 			}
-			fmt.Fprintf(a.out, "Client: %s (API %s, %s, %s/%s)\n", v.Client.Version, v.Client.API, v.Client.Go, v.Client.OS, v.Client.Arch)
-			if v.Daemon != nil {
-				d := clean(v.Daemon.Version)
-				if cm := str(v.Daemon.Commit); cm != "" {
-					d += " (" + clean(cm) + ")"
-				}
-				fmt.Fprintf(a.out, "Daemon: %s (%s/%s)\n", d, clean(v.Daemon.Os), clean(v.Daemon.Arch))
-			} else {
-				fmt.Fprintf(a.out, "Daemon: not reachable (%s)\n", clean(apiMessage(derr)))
+			noDaemon := ""
+			if derr != nil {
+				noDaemon = "not reachable (" + clean(apiMessage(derr)) + ")"
+			}
+			v.write(a.out, noDaemon)
+			if local && v.Daemon != nil {
+				a.noteVersion(v.Daemon.Version)
 			}
 			return nil
 		},
@@ -779,7 +741,7 @@ func (a *app) systemCmd() *cobra.Command {
 			a.printInfo(info)
 			return nil
 		},
-	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd())
+	}, a.systemEventsCmd(), a.dialStdioCmd(), a.tlsCmd(), a.systemPluginsCmd(), a.systemSinksCmd(), a.systemProfileCmd())
 	return cmd
 }
 
@@ -841,6 +803,9 @@ func (a *app) printInfo(info *api.SystemInfo) {
 	t.row("Approvals:", appr)
 	t.row("Secret store:", info.SecretStore)
 	t.row("Registry mirror:", mirrorSummary(info.Mirror))
+	if l := info.NetworkLog; l != nil && l.Lost > 0 {
+		t.row("Network log:", plural(int(l.Lost), "record")+" lost (see sandpit doctor)")
+	}
 	t.row("MCP gateway:", mcpSystemText(info.Mcp))
 	t.row("Sandboxes:", fmt.Sprintf("%d (%d running)", info.SandboxesTotal, info.SandboxesRunning))
 	keys := make([]string, 0, len(info.Paths))

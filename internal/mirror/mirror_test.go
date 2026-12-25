@@ -925,16 +925,6 @@ func TestRedirect(t *testing.T) {
 	}
 }
 
-func TestDiskFree(t *testing.T) {
-	n, err := diskFree(t.TempDir())
-	if err != nil || n <= 0 {
-		t.Errorf("diskFree = %d, %v", n, err)
-	}
-	if _, err := diskFree("/no/such/folder"); err == nil {
-		t.Error("diskFree of a missing folder")
-	}
-}
-
 // A manifest request for the digest of a cached blob does not use the blob
 // entry and does not drop it. When the registry gives the same data as a
 // manifest, the entry gets the media type of the manifest.

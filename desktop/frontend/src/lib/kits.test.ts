@@ -8,6 +8,7 @@ import {
   acceptedTypes,
   formatKitLine,
   keptVolumeText,
+  identityParts,
   kitName,
   kitRefProblem,
   MaxKitArgs,
@@ -85,6 +86,16 @@ describe("kit lines", () => {
     expect(phaseText("install")).toBe("Installing the kits");
     expect(phaseText("runtime")).toBe("Kits ready");
     expect(phaseText("other")).toBe("");
+  });
+});
+
+describe("identityParts", () => {
+  it("gives the reference of each kit of an identity", () => {
+    expect(identityParts("ghcr.io/a/docker@sha256:1 + oci-layout:/home/a b/kit")).toEqual(["ghcr.io/a/docker@sha256:1", "oci-layout:/home/a b/kit"]);
+    expect(identityParts("one")).toEqual(["one"]);
+    for (const none of ["", " + ", null, undefined, 7, {}]) {
+      expect(identityParts(none)).toEqual([]);
+    }
   });
 });
 

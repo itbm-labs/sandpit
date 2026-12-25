@@ -183,7 +183,7 @@ func (f *flow) serveMCPRequest(w http.ResponseWriter, r *http.Request, h http.Ha
 		// No header value and no path: the path can name a server, and
 		// the log has no guest data that it does not need.
 		f.log.Debug("gateway: MCP gateway request", "method", cleanText(r.Method, 32), "status", cw.status,
-			"bytes", cw.n, "stalled", cw.stalled.Load(), "duration", time.Since(start).Round(time.Millisecond))
+			"bytes", cw.n.Load(), "stalled", cw.stalled.Load(), "duration", time.Since(start).Round(time.Millisecond))
 	}()
 	h.ServeHTTP(cw, r.WithContext(ctx))
 }
@@ -222,7 +222,7 @@ func (f *flow) denyMCPRequest(w http.ResponseWriter, r *http.Request, pt audit.P
 	rec.Status = http.StatusForbidden
 	rec.DurationMS = time.Since(start).Milliseconds()
 	f.audit(rec)
-	writeBlocked(w, netconf.MCPName, d.RuleID, d.Reason, closeConn)
+	writeBlocked(w, block{host: netconf.MCPName, ruleID: d.RuleID, reason: d.Reason}, closeConn)
 }
 
 // connectMCP handles CONNECT to netconf.MCPName on the forward proxy: it
@@ -231,7 +231,7 @@ func (f *flow) connectMCP(w http.ResponseWriter, port uint16) {
 	_, d, ok := f.mcpRoute(port, true)
 	if !ok {
 		f.denyConn(audit.PathForward, netconf.MCPName, netip.Addr{}, port, d)
-		writeBlocked(w, netconf.MCPName, d.RuleID, d.Reason, true)
+		refuseBlocked(w, block{host: netconf.MCPName, ruleID: d.RuleID, reason: d.Reason})
 		return
 	}
 	conn, brw, err := http.NewResponseController(w).Hijack()

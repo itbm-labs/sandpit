@@ -166,8 +166,10 @@ func TestPutSecretHelper(t *testing.T) {
 	if len(list) != 1 || list[0].Helper == nil || *list[0].Helper != "vault" || *list[0].Store != "helper:vault" {
 		t.Fatalf("list %+v", list)
 	}
-	if n := h.run.getCount(); n != 0 {
-		t.Errorf("the helper ran %d times for the put and the list", n)
+	// The put runs the helper one time, to show its error. The list does
+	// not run it.
+	if n := h.run.getCount(); n != 1 {
+		t.Errorf("the helper ran %d times for the put and the list, want 1", n)
 	}
 
 	// A new reference replaces the old one. A cache of 0 uses the setting.
@@ -389,8 +391,9 @@ func TestRefuseHelperSecret(t *testing.T) {
 			t.Errorf("%s: a value is in the store: %v", name, err)
 		}
 	}
-	if n := h.run.getCount(); n != 0 {
-		t.Errorf("the helper ran %d times", n)
+	// One time for each of the two references.
+	if n := h.run.getCount(); n != 2 {
+		t.Errorf("the helper ran %d times, want 2", n)
 	}
 	if bytes.Contains(h.allBodies(), []byte("NEWVALUE")) || strings.Contains(h.logs.String(), "NEWVALUE") {
 		t.Error("an answer or the log has the value")
@@ -554,8 +557,8 @@ func TestListSecretsOAuthHelper(t *testing.T) {
 		list[0].Helper == nil || *list[0].Helper != "vault" {
 		t.Fatalf("list %+v", list)
 	}
-	if n := h.run.getCount(); n != 0 {
-		t.Errorf("the helper ran %d times for the list", n)
+	if n := h.run.getCount(); n != 1 {
+		t.Errorf("the helper ran %d times for the put and the list, want 1", n)
 	}
 	h.checkNoKey(t)
 }
@@ -576,8 +579,8 @@ func TestDeleteHelperSecretOAuth(t *testing.T) {
 	if _, ok := h.store.HelperRef("global", "anthropic"); ok {
 		t.Fatal("the reference stays after the removal")
 	}
-	if n := h.run.getCount(); n != 0 {
-		t.Errorf("the helper ran %d times for the removal", n)
+	if n := h.run.getCount(); n != 1 {
+		t.Errorf("the helper ran %d times for the put and the removal, want 1", n)
 	}
 	fl.mu.Lock()
 	removes := slices.Clone(fl.removes)
@@ -603,7 +606,7 @@ func TestDeleteHelperSecretOAuth(t *testing.T) {
 func TestPutSecretHelperLimit(t *testing.T) {
 	h := newHelperHarness(t)
 	for i := range secrets.MaxHelperRefs {
-		if _, err := h.custom.Put(credentials.Custom{Scope: "global", Name: fmt.Sprintf("s%d", i), Host: fmt.Sprintf("h%d.example.com", i), Env: []string{fmt.Sprintf("S%d", i)}}); err != nil {
+		if _, err := h.custom.Put(credentials.Custom{Scope: "global", Name: fmt.Sprintf("s%d", i), Hosts: []string{fmt.Sprintf("h%d.example.com", i)}, Env: []string{fmt.Sprintf("S%d", i)}}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := h.store.SetHelper(secrets.HelperRef{Scope: "global", Name: fmt.Sprintf("s%d", i), Helper: "vault", Key: testHelperKey}); err != nil {

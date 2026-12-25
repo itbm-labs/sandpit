@@ -171,7 +171,7 @@ func (c *Client) SandboxKit(ctx context.Context, id string) (*api.SandboxKit, er
 // wait for the end.
 func (c *Client) RecreateSandbox(ctx context.Context, id string, req api.SandboxRecreate) (*api.Operation, error) {
 	return withRetry(ctx, func(key string) (*api.Operation, error) {
-		resp, err := c.api.RecreateSandboxWithResponse(ctx, id, &api.RecreateSandboxParams{IdempotencyKey: &key}, req)
+		resp, err := c.api.RecreateSandboxWithResponse(ctx, id, &api.RecreateSandboxParams{IdempotencyKey: &key, SandpitTerminal: c.terminal}, req)
 		if err != nil {
 			return nil, c.transportErr(err)
 		}

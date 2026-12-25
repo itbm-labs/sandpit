@@ -141,7 +141,7 @@ func (m *manager) sshEndpoint(ctx context.Context, key string) (SSHEndpoint, *Er
 		Sandbox:     sb.Name,
 		User:        users[0],
 		Users:       users,
-		Workdir:     sb.Workdir,
+		Workdir:     sb.WorkFolder(),
 		HostKey:     string(bytes.TrimSpace(ssh.MarshalAuthorizedKey(pub))),
 		Fingerprint: ssh.FingerprintSHA256(pub),
 		Running:     sb.State == StateRunning,
@@ -163,7 +163,7 @@ func (m *manager) dialSSH(ctx context.Context, key string) (net.Conn, *Error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -213,7 +213,7 @@ func (m *manager) dialSSH(ctx context.Context, key string) (net.Conn, *Error) {
 		return nil, newError(CodeUnavailable, "Check the sandbox: sandpit inspect "+sb.Name,
 			"cannot open an SSH connection to sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText))
 	}
-	return m.openSSHConn(rt, srv, sb, st), nil
+	return &useConn{Conn: m.openSSHConn(rt, srv, sb, st), done: m.use(e)}, nil
 }
 
 // openSSHConn wraps the guest stream st of a new SSH connection, sends the

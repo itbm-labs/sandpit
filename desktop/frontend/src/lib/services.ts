@@ -5,6 +5,7 @@ export {
   AppService,
   ApprovalService,
   DisplayService,
+  JobService,
   KitService,
   McpService,
   NetworkService,

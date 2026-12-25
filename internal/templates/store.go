@@ -1,6 +1,7 @@
 package templates
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,12 +9,14 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
@@ -48,6 +51,24 @@ type record struct {
 	ManifestSize int64  `json:"manifest_size,omitempty"`
 	// Blobs are the digests of the manifest, the config and the layers.
 	Blobs []string `json:"blobs"`
+	// Layers are the digests of the layers, in order.
+	Layers []string `json:"layers,omitempty"`
+	// Parts are the folders of a root file system that shares its layers
+	// with other templates, the lowest first (layers.go).
+	Parts []rootPart `json:"parts,omitempty"`
+	// RootfsBytes is the disk space of RootfsDir.
+	RootfsBytes int64 `json:"rootfs_bytes,omitempty"`
+	// Disks are the base disk and the layers disk of a template that shares
+	// its base disk with other templates (diskparts.go).
+	Disks []diskPart `json:"disks,omitempty"`
+	// oneDisk is the disk with all the layers. The index does not have it:
+	// load finds the file by the digest of the template.
+	oneDisk *diskPart
+	// heldDisks are the disks of a new record that newRecord made.
+	// putLocked ends their hold (holdLocked).
+	heldDisks []diskPart
+	// Derived is set for a template that Derive made.
+	Derived *derivation `json:"derived,omitempty"`
 }
 
 type indexDoc struct {
@@ -59,17 +80,28 @@ type store struct {
 	dir        string
 	layoutPath string
 	rootfsPath string
+	layersPath string
 	disksPath  string
 	u          Unpacker
+	// transport is the HTTP transport of the registry pulls, or nil. Only
+	// SetTransport writes it, before the first pull.
+	transport http.RoundTripper
+	// openErr is the error of the index write of open (Store.OpenErr).
+	openErr error
 
 	// blobMu protects the blobs and root file systems: a pull and
 	// EnsureRootfs hold it for reading while they write, Remove and GC
 	// hold it for writing. A disk build of EnsureDisk does not hold it: a
-	// lease keeps its template and blobs, and diskBuilds keeps its
-	// temporary file. A commit holds it for reading only from the link
+	// lease keeps its template and blobs, and diskHolds keeps its files.
+	// A commit holds it for reading only from the link
 	// of its layer to its record: layerWrites keeps the temporary file of
 	// the layer.
 	blobMu sync.RWMutex
+
+	// leftoverMu lets only one of LeftoverBytes and sweep run at a time.
+	// They only try to lock blobMu, and a lock of the other one looks like
+	// a pull. It is locked before blobMu, and never while blobMu is held.
+	leftoverMu sync.Mutex
 
 	// mu protects the fields below and the index files.
 	mu       sync.Mutex
@@ -83,15 +115,24 @@ type store struct {
 	// claims are the digests that a removal checks or deletes. Acquire
 	// waits until the claim ends.
 	claims map[string]chan struct{}
-	// diskCalls are the shared disk builds of EnsureDisk, by digest.
+	// diskCalls are the shared disk builds of EnsureDisk, by digest and
+	// kind (ensureDisk).
 	diskCalls map[string]*call
-	// diskBuilds counts the disk builds that write a temporary file, by
-	// digest hex. GC keeps the temporary files of these builds.
-	diskBuilds map[string]int
+	// diskHolds counts the disk builds that make or use a disk, by the file
+	// name of the disk (holdLocked). No removal and no GC deletes these
+	// disks and their temporary files.
+	diskHolds map[string]int
+	// minShared is minSharedBytes. Tests change it.
+	minShared int64
+	// sweeper is the timer of the next sweep, or nil (prune.go).
+	sweeper *time.Timer
 	// layerWrites counts the commits that write the temporary file of a
 	// layer with no lock of the blobs (stageLayer). While it is not
 	// zero, GC keeps the temporary layer files.
 	layerWrites int
+	// holds counts the uses of blobs that have no record yet, by digest
+	// (holdBlobs). No removal and no GC deletes them.
+	holds map[string]int
 }
 
 func open(dir string, u Unpacker) (*Store, error) {
@@ -109,6 +150,7 @@ func open(dir string, u Unpacker) (*Store, error) {
 		dir:        dir,
 		layoutPath: filepath.Join(dir, layoutName),
 		rootfsPath: filepath.Join(dir, rootfsName),
+		layersPath: filepath.Join(dir, layersName),
 		disksPath:  filepath.Join(dir, disksName),
 		u:          u,
 		recs:       map[string]*record{},
@@ -117,16 +159,12 @@ func open(dir string, u Unpacker) (*Store, error) {
 		leases:     map[string]int{},
 		claims:     map[string]chan struct{}{},
 		diskCalls:  map[string]*call{},
-		diskBuilds: map[string]int{},
+		diskHolds:  map[string]int{},
+		minShared:  minSharedBytes,
+		holds:      map[string]int{},
 	}
-	for _, d := range []string{dir, filepath.Join(s.layoutPath, "blobs", "sha256"), s.rootfsPath} {
+	for _, d := range []string{dir, filepath.Join(s.layoutPath, "blobs", "sha256"), s.rootfsPath, s.layersPath} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, fmt.Errorf("templates: %w", err)
-		}
-	}
-	layoutFile := filepath.Join(s.layoutPath, "oci-layout")
-	if _, err := os.Stat(layoutFile); errors.Is(err, fs.ErrNotExist) {
-		if err := writeFileAtomic(layoutFile, []byte(`{"imageLayoutVersion":"1.0.0"}`+"\n"), 0o600); err != nil {
 			return nil, fmt.Errorf("templates: %w", err)
 		}
 	}
@@ -134,12 +172,14 @@ func open(dir string, u Unpacker) (*Store, error) {
 		return nil, err
 	}
 	s.cleanStale(context.Background())
+	s.sweep()
+	// A write that fails here does not stop the caller. On a full disk, the
+	// daemon must start, because the user removes sandboxes and templates
+	// with it. The records are right in memory, load makes the same records
+	// from the old index, and each later change writes the files again.
 	s.mu.Lock()
-	err = s.saveLocked()
+	s.openErr = s.saveLocked()
 	s.mu.Unlock()
-	if err != nil {
-		return nil, err
-	}
 	return &Store{impl: s}, nil
 }
 
@@ -176,24 +216,35 @@ func (s *store) load() error {
 			continue
 		}
 		r.ID = h.Hex[:12]
+		if r.RootfsBytes == 0 && len(r.Parts) == 0 {
+			// An earlier version only had SizeBytes.
+			r.RootfsBytes = r.SizeBytes
+		}
 		r.RootfsDir = filepath.Join(s.rootfsPath, h.Hex)
 		if !isDir(r.RootfsDir) {
-			r.RootfsDir, r.SizeBytes = "", 0
+			r.RootfsDir, r.RootfsBytes = "", 0
 		}
-		r.BaseDisk, r.BaseDiskBytes = "", 0
-		if p := s.diskPath(h.Hex); isDiskFile(p) {
-			r.BaseDisk, r.BaseDiskBytes = p, fileBytes(p)
-		}
-		if r.RootfsDir == "" && r.BaseDisk == "" && r.Kit == nil {
+		s.checkParts(r)
+		r.sumSizes()
+		s.loadDisks(r, h)
+		if !r.hasArtefact() && r.Kit == nil {
 			continue
+		}
+		if len(r.Layers) == 0 && r.hasArtefact() {
+			// An earlier version did not record the layers. Without them,
+			// other templates cannot use the root file system.
+			if descs, err := s.manifestLayers(h); err == nil {
+				r.Layers = descDigests(descs)
+			}
 		}
 		s.recs[r.Digest] = r
 	}
 	return nil
 }
 
-// saveLocked writes index.json and the index of the OCI layout. s.mu must
-// be held.
+// saveLocked writes index.json and the files of the OCI layout. It writes
+// only a file with a new content, so that an open with no change needs no
+// free disk space. s.mu must be held.
 func (s *store) saveLocked() error {
 	recs := s.sortedLocked()
 	doc := indexDoc{Version: indexVersion, Templates: recs}
@@ -201,8 +252,11 @@ func (s *store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(s.dir, indexName), append(b, '\n'), 0o600); err != nil {
+	if err := writeFileChanged(filepath.Join(s.dir, indexName), append(b, '\n'), 0o600); err != nil {
 		return fmt.Errorf("templates: write index: %w", err)
+	}
+	if err := writeFileChanged(filepath.Join(s.layoutPath, "oci-layout"), []byte(`{"imageLayoutVersion":"1.0.0"}`+"\n"), 0o600); err != nil {
+		return fmt.Errorf("templates: write oci-layout: %w", err)
 	}
 
 	idx := v1.IndexManifest{SchemaVersion: 2, MediaType: types.OCIImageIndex, Manifests: []v1.Descriptor{}}
@@ -228,7 +282,7 @@ func (s *store) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(filepath.Join(s.layoutPath, "index.json"), append(b, '\n'), 0o600); err != nil {
+	if err := writeFileChanged(filepath.Join(s.layoutPath, "index.json"), append(b, '\n'), 0o600); err != nil {
 		return fmt.Errorf("templates: write layout index: %w", err)
 	}
 	return nil
@@ -240,17 +294,23 @@ func (s *store) saveLocked() error {
 // add an artefact to a template. s.mu must be held.
 func (s *store) putLocked(r *record) *record {
 	old := s.recs[r.Digest]
+	defer func(held []diskPart) {
+		// The record names the disks now, so none of them goes away.
+		_ = s.unholdLocked(held)
+	}(r.heldDisks)
+	r.heldDisks = nil
 	if old == nil {
 		s.recs[r.Digest] = r
 		return r
 	}
 	old.PulledAt, old.Config = r.PulledAt, r.Config
 	old.MediaType, old.ManifestSize, old.Blobs = r.MediaType, r.ManifestSize, r.Blobs
-	if r.RootfsDir != "" {
-		old.RootfsDir, old.SizeBytes = r.RootfsDir, r.SizeBytes
+	old.addRootfs(r)
+	if r.oneDisk != nil {
+		s.setDisks(old, []diskPart{*r.oneDisk})
 	}
-	if r.BaseDisk != "" {
-		old.BaseDisk, old.BaseDiskBytes = r.BaseDisk, r.BaseDiskBytes
+	if len(r.Disks) > 0 {
+		s.setDisks(old, r.Disks)
 	}
 	return old
 }
@@ -538,14 +598,18 @@ func (s *store) deleteUnused(ctx context.Context, digests []string, inUse func(s
 // When keep is set, a record for which keep returns true stays. s.blobMu
 // must be held for writing. It returns the freed bytes.
 //
-// It moves each root file system to the trash before the record leaves
+// A folder of a root file system stays while another record has it: the
+// templates share the folders of their lower layers, and the folder of a
+// base image can be the lowest one of an agent template.
+//
+// deleteLocked moves each folder to the trash before the record leaves
 // index.json. After a crash between the two steps, load drops the record
 // when it has no other artefact, and cleanStale removes the trash. In the
 // other order, a crash leaves a root file system that no record names, and
 // no clean-up removes it. The record leaves the map in the same lock as
 // the move, so that Get never reports a removed template whose root file
-// system is still at its path. A base disk with no record goes at the
-// next clean-up (removeStaleDisks).
+// system is still at its path. The disks move to the trash in the same way
+// (dropDiskLocked).
 func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*record) bool) (int64, error) {
 	s.mu.Lock()
 	var gone []*record
@@ -557,40 +621,80 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 		}
 		delete(s.recs, d)
 		gone = append(gone, r)
-		// The paths come from the digest, not from the record, so that
-		// the files go also when the record does not show them.
-		rootfs, _ := s.artefactPaths(r.Digest)
-		trash = append(trash, moveToTrash(rootfs))
 	}
 	if len(gone) == 0 {
 		s.mu.Unlock()
 		return 0, nil
 	}
+	usedTrees := s.usedTreesLocked()
+	for _, r := range gone {
+		// The path of the one folder comes from the digest, not from the
+		// record, so that it goes also when the record does not show it.
+		var trees []string
+		if h, err := v1.NewHash(r.Digest); err == nil && validHash(h) {
+			trees = append(trees, rootfsName+"/"+h.Hex)
+		}
+		for _, p := range r.Parts {
+			trees = append(trees, p.Path)
+		}
+		// The topmost folder first: after a crash, a folder never misses
+		// the folders below it.
+		for _, p := range slices.Backward(trees) {
+			if usedTrees[p] == 0 {
+				if t := moveToTrash(filepath.Join(s.dir, p)); t != "" {
+					trash = append(trash, t)
+				}
+			}
+		}
+	}
+	var errs []error
+	var disks []string
+	usedDisks := s.usedDisksLocked()
+	for _, r := range gone {
+		// As for the folders: the name of the one disk comes from the
+		// digest, and the layers disk goes before the base disk.
+		var names []string
+		if h, err := v1.NewHash(r.Digest); err == nil && validHash(h) {
+			names = append(names, h.Hex+diskExt)
+		}
+		for _, p := range r.Disks {
+			names = append(names, p.Name)
+		}
+		for _, name := range slices.Backward(names) {
+			t, err := s.dropDiskLocked(name, usedDisks)
+			if err != nil {
+				errs = append(errs, err)
+			} else if t != "" {
+				disks = append(disks, t)
+			}
+		}
+	}
 	// The moves must be on the disk before the new index.
 	syncDir(s.rootfsPath)
+	syncDir(s.layersPath)
+	syncDir(s.disksPath)
 	used := s.usedBlobsLocked()
 	err := s.saveLocked()
 	s.mu.Unlock()
 
 	var freed int64
-	var errs []error
-	if err != nil {
-		errs = append(errs, err)
+	for _, dir := range trash {
+		size, rerr := s.removeRootfs(ctx, dir)
+		if rerr != nil {
+			errs = append(errs, rerr)
+		} else {
+			freed += size
+		}
 	}
-	for i, r := range gone {
-		size, rerr := s.removeRootfs(ctx, trash[i])
+	for _, disk := range disks {
+		size, rerr := removeDisk(disk)
 		if rerr != nil {
 			errs = append(errs, rerr)
 		} else {
 			freed += size
 		}
-		_, disk := s.artefactPaths(r.Digest)
-		size, rerr = removeDisk(disk)
-		if rerr != nil {
-			errs = append(errs, rerr)
-		} else {
-			freed += size
-		}
+	}
+	for _, r := range gone {
 		for _, b := range r.allBlobs() {
 			if used[b] {
 				continue
@@ -606,13 +710,26 @@ func (s *store) deleteLocked(ctx context.Context, digests []string, keep func(*r
 			}
 		}
 	}
+	if err != nil {
+		// On a full disk, the index has room only after the removal.
+		s.mu.Lock()
+		err = s.saveLocked()
+		s.mu.Unlock()
+	}
+	if err != nil {
+		errs = append([]error{err}, errs...)
+	}
 	return freed, errors.Join(errs...)
 }
 
 // usedBlobsLocked returns the digests of all blobs that a record uses,
-// also the image indexes of a kit.
+// also the image indexes of a kit and the base of a derived template, and
+// of the blobs that holdBlobs keeps.
 func (s *store) usedBlobsLocked() map[string]bool {
 	used := map[string]bool{}
+	for d := range s.holds {
+		used[d] = true
+	}
 	for _, r := range s.recs {
 		for _, b := range r.allBlobs() {
 			used[b] = true
@@ -674,10 +791,29 @@ func (s *store) removeTree(ctx context.Context, dir string) error {
 // removeUnreferencedBlobs removes blobs and temporary files that no record
 // uses. s.blobMu must be held for writing.
 func (s *store) removeUnreferencedBlobs() int64 {
+	var freed int64
+	for _, b := range s.unreferencedBlobs() {
+		if os.Remove(b.path) == nil {
+			freed += b.size
+		}
+	}
+	return freed
+}
+
+// blobFile is a file in the folder of the blobs.
+type blobFile struct {
+	path string
+	size int64
+	mod  time.Time
+}
+
+// unreferencedBlobs returns the blobs and the temporary files that no record
+// uses. While a pull runs, its blobs are in the list too.
+func (s *store) unreferencedBlobs() []blobFile {
 	s.mu.Lock()
 	used := s.usedBlobsLocked()
 	s.mu.Unlock()
-	var freed int64
+	var out []blobFile
 	algs, _ := os.ReadDir(filepath.Join(s.layoutPath, "blobs"))
 	for _, alg := range algs {
 		if !alg.IsDir() {
@@ -699,18 +835,17 @@ func (s *store) removeUnreferencedBlobs() int64 {
 			if err != nil || fi.IsDir() {
 				continue
 			}
-			if os.Remove(p) == nil {
-				freed += fi.Size()
-			}
+			out = append(out, blobFile{path: p, size: fi.Size(), mod: fi.ModTime()})
 		}
 	}
-	return freed
+	return out
 }
 
-// removeStaleTrees removes unfinished and removed root file systems, and
-// stale base disks (removeStaleDisks). No pull may run.
+// removeStaleTrees removes unfinished and removed root file systems, the
+// folders of layers that no record has (removeStaleLayers), and stale base
+// disks (removeStaleDisks). No pull may run.
 func (s *store) removeStaleTrees(ctx context.Context) int64 {
-	freed := s.removeStaleDisks()
+	freed := s.removeStaleDisks() + s.removeStaleLayers(ctx)
 	entries, _ := os.ReadDir(s.rootfsPath)
 	for _, e := range entries {
 		n := e.Name()
@@ -746,8 +881,21 @@ func (s *store) cleanStale(ctx context.Context) {
 func (s *store) usage() int64 {
 	s.mu.Lock()
 	var total int64
+	// The templates share folders and disks, so each one counts one time.
+	seen := map[string]bool{}
+	add := func(p string, n int64) {
+		if !seen[p] {
+			seen[p] = true
+			total += n
+		}
+	}
 	for _, r := range s.recs {
-		total += r.SizeBytes + r.BaseDiskBytes
+		for _, p := range r.trees() {
+			add(p.Path, p.Bytes)
+		}
+		for _, p := range r.disks() {
+			add(disksName+"/"+p.Name, p.Bytes)
+		}
 	}
 	s.mu.Unlock()
 	_ = filepath.WalkDir(s.layoutPath, func(p string, d fs.DirEntry, err error) error {
@@ -783,6 +931,7 @@ func (r *record) clone() *Template { return cloneTemplate(&r.Template) }
 func cloneTemplate(src *Template) *Template {
 	t := *src
 	t.Refs = slices.Clone(src.Refs)
+	t.RootfsDirs = slices.Clone(src.RootfsDirs)
 	t.Config.Env = slices.Clone(src.Config.Env)
 	t.Config.Entrypoint = slices.Clone(src.Config.Entrypoint)
 	t.Config.Cmd = slices.Clone(src.Config.Cmd)
@@ -821,6 +970,15 @@ func writeFileAtomic(name string, data []byte, perm fs.FileMode) error {
 	}
 	syncDir(dir)
 	return nil
+}
+
+// writeFileChanged is writeFileAtomic for a file that already has another
+// content or does not exist.
+func writeFileChanged(name string, data []byte, perm fs.FileMode) error {
+	if old, err := os.ReadFile(name); err == nil && bytes.Equal(old, data) {
+		return nil
+	}
+	return writeFileAtomic(name, data, perm)
 }
 
 func syncDir(dir string) {

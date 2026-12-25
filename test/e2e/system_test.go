@@ -20,13 +20,21 @@ func TestDoctor(t *testing.T) {
 		t.Fatalf("doctor failed: %s", r)
 	}
 	wants := []*regexp.Regexp{
-		regexp.MustCompile(`(?m)^ok\s+runsc\s+` + regexp.QuoteMeta(suite.runsc)),
 		regexp.MustCompile(`(?m)^ok\s+daemon\s+version \S+ at ` + regexp.QuoteMeta(d.Paths.Socket())),
 		regexp.MustCompile(`(?m)^(ok|warn)\s+backend ` + regexp.QuoteMeta(Backend()) + `\s+available`),
-		regexp.MustCompile(`(?m)^ok\s+newuidmap\s`),
-		regexp.MustCompile(`(?m)^ok\s+newgidmap\s`),
 	}
-	names := []string{"runsc", "newuidmap", "newgidmap", "subuid", "subgid", "user namespaces", "/dev/kvm", "daemon", "backend gvisor", "backend " + Backend(), "secret store"}
+	names := []string{"daemon", "backend " + Backend(), "secret store"}
+	switch runtime.GOOS {
+	case "linux":
+		wants = append(wants,
+			regexp.MustCompile(`(?m)^ok\s+runsc\s+`+regexp.QuoteMeta(suite.runsc)),
+			regexp.MustCompile(`(?m)^ok\s+newuidmap\s`),
+			regexp.MustCompile(`(?m)^ok\s+newgidmap\s`))
+		names = append(names, "runsc", "newuidmap", "newgidmap", "subuid", "subgid", "user namespaces", "/dev/kvm", "backend gvisor")
+	case "darwin":
+		wants = append(wants, regexp.MustCompile(`(?m)^info\s+host\s+macOS: the daemon has only the vz backend`))
+		names = append(names, "host", "git", "git helper")
+	}
 	if Backend() == backendLibkrun {
 		// The libkrun backend works, so doctor shows its files and the
 		// usable /dev/kvm.
@@ -73,18 +81,18 @@ func TestDoctorWithoutDaemon(t *testing.T) {
 	if r.Code != 0 {
 		t.Fatalf("doctor with no daemon: %s", r)
 	}
-	if !regexp.MustCompile(`(?m)^warn\s+daemon\s+not reachable`).MatchString(r.Stdout) {
-		t.Errorf("doctor does not show that the daemon is not reachable:\n%s", r.Stdout)
+	if !regexp.MustCompile(`(?m)^warn\s+daemon\s+does not run: `).MatchString(r.Stdout) {
+		t.Errorf("doctor does not show that the daemon does not run:\n%s", r.Stdout)
 	}
 }
 
 func TestVersion(t *testing.T) {
 	d := Shared(t)
 	r := d.MustRun(t, "version")
-	if !regexp.MustCompile(`(?m)^Client: .+ \(API v1, go\S+, linux/\w+\)$`).MatchString(r.Stdout) {
+	if !regexp.MustCompile(`(?m)^Client: .+ \(API v1, go\S+, ` + runtime.GOOS + `/\w+\)$`).MatchString(r.Stdout) {
 		t.Errorf("no client version:\n%s", r.Stdout)
 	}
-	if !regexp.MustCompile(`(?m)^Daemon: \S+.*\(linux/\w+\)$`).MatchString(r.Stdout) {
+	if !regexp.MustCompile(`(?m)^Daemon: \S+.*\(` + runtime.GOOS + `/\w+\)$`).MatchString(r.Stdout) {
 		t.Errorf("no daemon version:\n%s", r.Stdout)
 	}
 
@@ -134,6 +142,25 @@ func TestVersionWithoutDaemon(t *testing.T) {
 	r = d.Run(t, "ls")
 	if r.Code != 125 || !strings.Contains(r.Stderr, "cannot connect to the Sandpit daemon") || !strings.Contains(r.Stderr, "sandpit daemon start") {
 		t.Errorf("ls with no daemon: %s", r)
+	}
+}
+
+// TestAutostart checks that a command starts the local daemon when no
+// daemon runs, and tells so on stderr only.
+func TestAutostart(t *testing.T) {
+	d := NewDaemon(t, WithoutTemplate())
+	d.Stop(t)
+	t.Cleanup(func() { d.run(RunOptions{}, "daemon", "stop") })
+	r := d.run(RunOptions{Env: []string{"SANDPIT_AUTOSTART=1"}}, "ls", "--json")
+	if r.Code != 0 || strings.TrimSpace(r.Stdout) != "[]" || !strings.Contains(r.Stderr, "Starting the Sandpit daemon") {
+		t.Fatalf("ls that starts the daemon: %s", r)
+	}
+	if r := d.MustRun(t, "version"); strings.Contains(r.Stdout, "not reachable") {
+		t.Errorf("version after the start:\n%s", r.Stdout)
+	}
+	d.MustRun(t, "daemon", "stop")
+	if r := d.Run(t, "ls"); r.Code != 125 {
+		t.Errorf("ls after daemon stop: %s", r)
 	}
 }
 

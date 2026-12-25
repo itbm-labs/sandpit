@@ -24,7 +24,7 @@ func TestStartEnsuresServices(t *testing.T) {
 	}
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "ensure")})
 
-	// Make the state of a phase 1 sandbox: no aws binding, and no aws in
+	// Make the state of an old sandbox: no aws binding, and no aws in
 	// the agent state.
 	te.mi.mu.Lock()
 	e := te.mi.byName[sb.Name]

@@ -61,3 +61,41 @@ func TestBootMakesWorkdir(t *testing.T) {
 		t.Errorf("the working folder belongs to UID %d, want %d", st.Uid, uid)
 	}
 }
+
+// TestStartDirMade checks that the boot makes the start folder only when
+// the daemon asks for it.
+func TestStartDirMade(t *testing.T) {
+	for _, makes := range []bool{true, false} {
+		g := startGuest(t, guestproto.Config{Workdir: "/home/agent/workspace", StartDir: "/srv/tools", MakeStartDir: makes}, nil)
+		g.call(guestproto.Request{Op: guestproto.OpExecStatus, ExecID: guestproto.AgentExecID})
+		fi, err := os.Stat(filepath.Join(g.root, "srv", "tools"))
+		if got := err == nil && fi.IsDir(); got != makes {
+			t.Errorf("make %v: the start folder exists: %v\nagent log:\n%s", makes, got, g.log.String())
+		}
+	}
+}
+
+// TestWorkdirOrder checks the folder of a command that gives none: the start
+// folder, and the working folder when the start folder does not exist.
+func TestWorkdirOrder(t *testing.T) {
+	ws, home := t.TempDir(), t.TempDir()
+	start := filepath.Join(ws, "packages")
+	a := &agent{cfg: guestproto.Config{Workdir: ws, StartDir: start}}
+	u := userInfo{Home: home}
+	if d, err := a.workdir("", u); err != nil || d != ws {
+		t.Errorf("no start folder: %q, %v; want %q", d, err, ws)
+	}
+	if err := os.Mkdir(start, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := a.workdir("", u); err != nil || d != start {
+		t.Errorf("a start folder: %q, %v; want %q", d, err, start)
+	}
+	if d, err := a.workdir(ws, u); err != nil || d != ws {
+		t.Errorf("a folder of the request: %q, %v; want %q", d, err, ws)
+	}
+	a.cfg.Workdir, a.cfg.StartDir = "/nope", "/nope/sub"
+	if d, err := a.workdir("", u); err != nil || d != home {
+		t.Errorf("no folder: %q, %v; want the home %q", d, err, home)
+	}
+}

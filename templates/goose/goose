@@ -1,0 +1,62 @@
+#!/bin/sh
+# goose starts Goose in a Sandpit sandbox. It gives Goose three things:
+#
+#   - The MCP gateway entry of Sandpit. Goose keeps its configuration in a
+#     YAML file that Sandpit does not change. It also reads the files in
+#     GOOSE_ADDITIONAL_CONFIG_FILES, so the entry has its own JSON file,
+#     ~/.config/goose/sandpit.json. Goose ignores a file that does not exist.
+#   - The model provider, when neither the user nor the configuration file
+#     selects one: the first provider that the sandbox has an API key for.
+#   - The setup of Goose, when "goose session" starts in a terminal and no
+#     model is selected. Goose has no default model, so the setup shows the
+#     models of the provider.
+
+set -eu
+
+cli=/usr/local/lib/goose/goose
+dir=${XDG_CONFIG_HOME:-${HOME-}/.config}/goose
+
+GOOSE_ADDITIONAL_CONFIG_FILES=${GOOSE_ADDITIONAL_CONFIG_FILES:+$GOOSE_ADDITIONAL_CONFIG_FILES:}${HOME-}/.config/goose/sandpit.json
+export GOOSE_ADDITIONAL_CONFIG_FILES
+
+# has_config tells if the configuration file has one of the top-level keys.
+has_config() {
+	grep -qsE "^($1):" "$dir/config.yaml"
+}
+
+selected=""
+if [ -z "${GOOSE_PROVIDER-}" ] && ! has_config 'active_provider|GOOSE_PROVIDER'; then
+	if [ -n "${ANTHROPIC_API_KEY-}" ]; then
+		GOOSE_PROVIDER=anthropic
+	elif [ -n "${OPENAI_API_KEY-}" ]; then
+		GOOSE_PROVIDER=openai
+	elif [ -n "${GOOGLE_API_KEY-}" ]; then
+		GOOSE_PROVIDER=google
+	elif [ -n "${OPENROUTER_API_KEY-}" ]; then
+		GOOSE_PROVIDER=openrouter
+	elif [ -n "${XAI_API_KEY-}" ]; then
+		GOOSE_PROVIDER=xai
+	elif [ -n "${MISTRAL_API_KEY-}" ]; then
+		GOOSE_PROVIDER=mistral
+	elif [ -n "${GROQ_API_KEY-}" ]; then
+		GOOSE_PROVIDER=groq
+	elif [ -n "${AWS_ACCESS_KEY_ID-}" ]; then
+		GOOSE_PROVIDER=aws_bedrock
+	fi
+	if [ -n "${GOOSE_PROVIDER-}" ]; then
+		export GOOSE_PROVIDER
+		selected=1
+	fi
+fi
+
+if [ "$#" -eq 1 ] && [ "$1" = session ] && [ -t 0 ] && [ -t 1 ] &&
+	[ -z "${GOOSE_MODEL-}" ] && ! has_config 'active_provider|GOOSE_MODEL'; then
+	echo "Goose has no model. The setup of Goose starts now."
+	echo "Select Manual Configuration, then your provider and a model."
+	"$cli" configure || exit "$?"
+	# The variable wins over the provider that the user selected now.
+	if [ -n "$selected" ]; then
+		unset GOOSE_PROVIDER
+	fi
+fi
+exec "$cli" "$@"

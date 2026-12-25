@@ -1,0 +1,39 @@
+#!/bin/sh
+# cursor-agent starts Cursor CLI in a Sandpit sandbox. It makes two choices
+# that Cursor CLI has no flag for:
+#
+#   - On the first start, it makes a configuration file with
+#     network.useHttp1ForAgent. Without it, Cursor CLI sends the requests of
+#     the agent to one of many hosts that api2.cursor.sh names. With it, all
+#     requests go to api2.cursor.sh, the one host of the network rules and of
+#     the credential. The script never changes a file that exists.
+#   - With CURSOR_API_KEY, Cursor CLI keeps its session tokens in memory. It
+#     makes new tokens from the API key at each start, so old tokens of
+#     another key cannot stop a start. Without the variable, the login of the
+#     user stays in ~/.config/cursor/auth.json.
+
+set -eu
+
+cli=/usr/local/lib/cursor-agent/cursor-agent
+
+if [ -n "${CURSOR_CONFIG_DIR-}" ]; then
+	conf=$CURSOR_CONFIG_DIR
+elif [ -n "${XDG_CONFIG_HOME-}" ]; then
+	conf=$XDG_CONFIG_HOME/cursor
+else
+	conf=${HOME-}/.cursor
+fi
+# noclobber makes the redirection fail when the file exists, also when two
+# starts run at the same time.
+if [ ! -e "$conf/cli-config.json" ]; then
+	(
+		umask 077
+		mkdir -p "$conf" && set -C &&
+			printf '%s\n' '{"network":{"useHttp1ForAgent":true}}' >"$conf/cli-config.json"
+	) 2>/dev/null || true
+fi
+
+if [ -n "${CURSOR_API_KEY-}" ] && [ -z "${AGENT_CLI_CREDENTIAL_STORE-}" ]; then
+	export AGENT_CLI_CREDENTIAL_STORE=memory
+fi
+exec "$cli" "$@"

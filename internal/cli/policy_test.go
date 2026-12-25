@@ -145,7 +145,7 @@ func TestPolicyLsRmReset(t *testing.T) {
 	}
 
 	// No terminal: the command stops and names the -f form.
-	if code := h.run("policy", "rm", "--sandbox", "box"); code != 1 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy rm --sandbox box -f") {
+	if code := h.run("policy", "rm", "--sandbox", "box"); code != 125 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy rm --sandbox box -f") {
 		t.Errorf("rm --sandbox with no terminal: exit %d, %q", code, h.errs())
 	}
 	// A terminal and a "y" answer.
@@ -165,7 +165,7 @@ func TestPolicyLsRmReset(t *testing.T) {
 	}
 	h.term.isTerm = false
 
-	if code := h.run("--no-input", "policy", "reset"); code != 1 || !strings.Contains(h.errs(), "Run: sandpit policy reset -f") {
+	if code := h.run("--no-input", "policy", "reset"); code != 125 || !strings.Contains(h.errs(), "Run: sandpit policy reset -f") {
 		t.Errorf("reset --no-input: exit %d, %q", code, h.errs())
 	}
 	// reset also removes the env rules of a scope that has no other rules.
@@ -207,11 +207,11 @@ func TestPolicyInit(t *testing.T) {
 		t.Errorf("empty answer: %s", *got.Default)
 	}
 	h.stdin = strings.NewReader("9\n")
-	if code := h.run("policy", "init"); code != 1 {
+	if code := h.run("policy", "init"); code != 125 {
 		t.Errorf("bad answer: exit %d", code)
 	}
 
-	if code := h.run("--no-input", "policy", "init"); code != 1 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy init --preset balanced") {
+	if code := h.run("--no-input", "policy", "init"); code != 125 || !strings.Contains(h.errs(), "Hint: Run: sandpit policy init --preset balanced") {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
 	if code := h.run("policy", "init", "--preset", "open"); code != 125 {
@@ -265,6 +265,39 @@ func TestPolicyLog(t *testing.T) {
 		if code := h.run(append([]string{"policy", "log"}, args...)...); code != 125 {
 			t.Errorf("%v: exit %d", args, code)
 		}
+	}
+}
+
+// TestPolicyLogFailureNote checks that the table tells why an allowed
+// request failed, when the gateway knows it.
+func TestPolicyLogFailureNote(t *testing.T) {
+	h := newHarness(t)
+	rec := func(host string, status int, reason string) api.NetworkRecord {
+		return api.NetworkRecord{Time: time.Now(), Sandbox: "box", Decision: api.NetworkRecordDecisionAllow, Host: host, Port: 443, PathType: api.PathTypeIntercepted,
+			RuleId: "balanced:x", Method: ptr("GET"), Path: ptr("/v1"), Status: &status, Reason: &reason}
+	}
+	h.srv.Lock()
+	h.srv.LogRecords = []api.NetworkRecord{
+		rec("api.anthropic.com", 401, "The balanced preset allows api.anthropic.com:443 (rule balanced:x). The server refused the secret anthropic."),
+		rec("api.openai.com", 404, "The balanced preset allows api.openai.com:443 (rule balanced:x)."),
+		rec("github.com", 200, "The balanced preset allows github.com:443 (rule balanced:x). The gateway sent the Git request again."),
+		// A tunnel of the HTTP proxy whose dial failed has no request.
+		{Time: time.Now(), Sandbox: "box", Decision: api.NetworkRecordDecisionAllow, Host: "down.example", Port: 443, PathType: api.PathTypeForward, RuleId: "r-1",
+			Reason: ptr("The gateway allowed the connection, but the upstream dial failed: lookup down.example: no such host")},
+		{Time: time.Now(), Sandbox: "box", Decision: api.NetworkRecordDecisionAllow, Host: "up.example", Port: 443, PathType: api.PathTypeForward, RuleId: "r-1",
+			Reason: ptr("Rule r-1 allows up.example:443.")},
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "policy", "log")
+	out := h.out()
+	if !strings.Contains(out, "the upstream dial failed: lookup down.example: no such host") || strings.Contains(out, "Rule r-1 allows") {
+		t.Errorf("no cause of the failed dial, or the text of the rule:\n%s", out)
+	}
+	if !strings.Contains(out, "GET /v1 401; The server refused the secret anthropic.") {
+		t.Errorf("no cause of the failure:\n%s", out)
+	}
+	if strings.Contains(out, "preset allows") || strings.Contains(out, "sent the Git request again") {
+		t.Errorf("a text for a request that did not fail, or the text of the rule:\n%s", out)
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/sandbox"
 	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api/spec"
 )
 
 // tokenHarness is a harness with a token store, and test servers for the
@@ -172,7 +173,7 @@ func (th *tokenHarness) sendClient(transport string, client *http.Client, method
 	}
 	defer resp.Body.Close()
 	a := answer{status: resp.StatusCode, header: resp.Header}
-	if ct := resp.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/json") {
+	if ct := resp.Header.Get("Content-Type"); strings.HasPrefix(ct, "application/json") || ct == "application/octet-stream" {
 		a.body, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		if err != nil {
 			th.t.Fatalf("%s %s: read: %v", method, path, err)
@@ -432,7 +433,7 @@ func TestOperationScopes(t *testing.T) {
 	for _, sc := range []tokens.Scope{tokens.ScopeRead, tokens.ScopeRun, tokens.ScopeAdmin} {
 		_, values[sc] = th.token("t-"+string(sc), sc)
 	}
-	doc, err := api.GetSwagger()
+	doc, err := spec.GetSpec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,8 +450,11 @@ func TestOperationScopes(t *testing.T) {
 				continue
 			}
 			path := pathFor(p)
-			if p == "/v1/templates/import" {
+			switch p {
+			case "/v1/templates/import":
 				path += "?format=docker-archive&tag=my-template:1"
+			case "/v1/system/profile":
+				path += "?kind=heap" // A CPU profile takes 30 seconds.
 			}
 			routes = append(routes, route{m, path, m + " " + p, need})
 		}

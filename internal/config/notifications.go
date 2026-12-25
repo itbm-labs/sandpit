@@ -54,6 +54,20 @@ func DefaultNotifyEvents() []string {
 	return []string{NotifyWaitingPermission, NotifyWaitingInput, NotifyFinished, NotifyFailed, NotifyApproval}
 }
 
+// withDefaults returns n with the default of each key that it does not set.
+func (n Notifications) withDefaults() Notifications {
+	if n.Desktop == "" {
+		n.Desktop = NotifyAuto
+	}
+	if n.Terminal == "" {
+		n.Terminal = NotifyAuto
+	}
+	if n.Events == nil {
+		n.Events = DefaultNotifyEvents()
+	}
+	return n
+}
+
 // Wants tells if the event causes a notification.
 func (n Notifications) Wants(event string) bool {
 	if n.Events == nil {

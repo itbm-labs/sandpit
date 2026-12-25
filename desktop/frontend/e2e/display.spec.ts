@@ -60,7 +60,7 @@ async function openDisplay(page: Page, url = "/#/sandboxes/sb-7f3a9c/display") {
 
 test("noVNC shows the screen of the sandbox and takes keys and clicks", async ({ page }) => {
   await openDisplay(page);
-  await expect(page.getByTestId("sandbox-tabs").getByRole("link")).toHaveText(["Terminal", "Display", "Network", "Settings"]);
+  await expect(page.getByTestId("sandbox-tabs").getByRole("link")).toHaveText(["Terminal", "Overview", "Display", "Network", "Settings"]);
   await expect(page.getByTestId("display-status")).toHaveText("Connected to the display.");
   await expect(page.getByTestId("display-size")).toHaveText("1280 × 800");
   await expect(page.getByTestId("display-name")).toHaveText("Desktop: claude-sandpit:99 (sandpit)");
@@ -173,15 +173,17 @@ test("New sandbox can make a sandbox with a display", async ({ page }) => {
   await page.goto("/#/sandboxes");
   await page.getByRole("button", { name: "New sandbox" }).click();
   const dialog = page.getByTestId("new-sandbox");
-  await dialog.getByLabel("Mode").selectOption("mountless");
+  await dialog.getByLabel("Mode", { exact: true }).selectOption("mountless");
   await dialog.getByLabel("Name").fill("desktop-scratch");
   await expect(dialog.getByLabel("Display")).toHaveValue("");
   await dialog.getByLabel("Display").selectOption("1024x768");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog).toHaveCount(0);
-  expect(await calls(page, "SandboxService.Create")).toEqual([
-    [{ agent: "claude", mode: "mountless", start: true, name: "desktop-scratch", display: { width: 1024, height: 768 } }],
+  expect(await calls(page, "JobService.CreateSandbox")).toEqual([
+    [{ agent: "claude", mode: "mountless", start: true, name: "desktop-scratch", display: { width: 1024, height: 768 } }, ""],
   ]);
+  // The app opens the terminal when the sandbox runs.
+  await expect(page).toHaveURL(/#\/sandboxes\/sb-[0-9]+\/terminal$/);
   const id = await page.evaluate(() => window.__sandpitMock!.state().sandboxes.find((s) => s.name === "desktop-scratch")!.id);
   await page.goto(`/#/sandboxes/${id}/display`);
   await expect(page.getByTestId("display-status")).toHaveAttribute("data-state", "connected", { timeout: 10_000 });

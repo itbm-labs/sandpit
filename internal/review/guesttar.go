@@ -29,7 +29,7 @@ import (
 //   - the type, the permission bits and the link target, as in want;
 //   - the size of a file: as in want, and at most max;
 //   - the SHA-256 of the content of a file, when want has one. The content
-//     reader then gives errChanged in place of io.EOF when the SHA-256 is
+//     reader then gives ErrChanged in place of io.EOF when the SHA-256 is
 //     not the same, so fn must not use the content before it reads io.EOF.
 //
 // A check that fails stops the read with an error. The errors do not quote
@@ -101,26 +101,26 @@ func checkGuestHeader(hdr *tar.Header, w *guestproto.ReviewEntry, max int64) err
 		return errors.New("the name is not the name of the request")
 	}
 	if hdr.Mode < 0 || uint32(hdr.Mode)&0o7777 != w.Mode || hdr.Mode&^0o7777 != 0 {
-		return errChanged
+		return ErrChanged
 	}
 	switch w.Type {
 	case guestproto.ReviewFile:
 		if hdr.Typeflag != tar.TypeReg {
-			return errChanged
+			return ErrChanged
 		}
 		if hdr.Size < 0 || hdr.Size > max {
 			return fmt.Errorf("the file is larger than %d bytes", max)
 		}
 		if hdr.Size != w.Size {
-			return errChanged
+			return ErrChanged
 		}
 	case guestproto.ReviewDirectory:
 		if hdr.Typeflag != tar.TypeDir {
-			return errChanged
+			return ErrChanged
 		}
 	case guestproto.ReviewSymlink:
 		if hdr.Typeflag != tar.TypeSymlink || hdr.Linkname != w.Link {
-			return errChanged
+			return ErrChanged
 		}
 	}
 	return nil
@@ -138,7 +138,7 @@ type verifier struct {
 }
 
 // Read reads content. At the end of the content, it gives io.EOF when the
-// SHA-256 is the one of the request, and errChanged otherwise.
+// SHA-256 is the one of the request, and ErrChanged otherwise.
 func (v *verifier) Read(p []byte) (int, error) {
 	if v.err != nil {
 		return 0, v.err
@@ -181,7 +181,7 @@ func (v *verifier) end() error {
 		return io.EOF
 	}
 	if hex.EncodeToString(v.sum.Sum(nil)) != v.want {
-		return errChanged
+		return ErrChanged
 	}
 	return io.EOF
 }

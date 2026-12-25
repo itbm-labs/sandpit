@@ -33,7 +33,7 @@ describe("Network tab", () => {
     expect(list[2].dataset.kind).toBe("mcp");
   });
 
-  it("shows the server and the tool of an MCP call, with no rule buttons", async () => {
+  it("shows the server and the tool of an MCP call, with no rule button", async () => {
     render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
     const list = await rows(4);
     const mcp = list.filter((r) => r.dataset.kind === "mcp");
@@ -43,10 +43,8 @@ describe("Network tab", () => {
     expect(mcp[0].textContent).toContain("the definition of the MCP server blocks the tool");
     expect(mcp[0].textContent).not.toContain("api.githubcopilot.com");
     for (const r of mcp) {
-      for (const b of within(r).getAllByRole("button")) {
-        expect((b as HTMLButtonElement).disabled).toBe(true);
-        expect(b.title).toContain("A network rule does not change an MCP call");
-      }
+      expect(within(r).queryByRole("button")).toBeNull();
+      expect(within(r).getByText("No rule").title).toContain("A network rule does not change an MCP call");
     }
     fireEvent.change(screen.getByTestId("network-filter"), { target: { value: "mcp" } });
     expect(screen.getAllByTestId("network-row").map((r) => r.dataset.kind)).toEqual(["mcp", "mcp"]);
@@ -81,7 +79,7 @@ describe("Network tab", () => {
     expect(within(list[0]).getByTestId("network-mcp").textContent).toBe("MCP claude-sandpit/files tool read_file");
   });
 
-  it("keeps the rule buttons on a connection of the MCP gateway", async () => {
+  it("keeps the rule button on a connection of the MCP gateway", async () => {
     startEvents();
     render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
     await rows(4);
@@ -125,9 +123,65 @@ describe("Network tab", () => {
     expect(mockCalls("NetworkService.RuleForRecord").map((c) => c.args)).toEqual([
       [{ sandbox: "sb-7f3a9c", host: "github.com", ip: "", port: 443, path_type: "transparent", kind: "", decision: "deny", scope: "sandbox" }],
     ]);
-    expect(screen.getByTestId("rule-made").textContent).toContain("denies github.com for this sandbox");
+    expect(screen.getByTestId("rule-made").textContent).toContain("denies github.com:443 for this sandbox");
     const rule = mockState().rules.at(-1);
-    expect(rule?.hosts).toEqual(["github.com"]);
+    expect(rule?.hosts).toEqual(["github.com:443"]);
+  });
+
+  it("has only the button that changes something, and tells what a rule does now", async () => {
+    render(<NetworkTab sandbox={sandbox("sb-2b81d0")} />);
+    const [telemetry, address] = await rows(2);
+    // A rule of the user denies the first host. A deny rule always wins.
+    await waitFor(() => expect(telemetry.textContent).toContain("Denied by a rule"));
+    expect(within(telemetry).queryByRole("button")).toBeNull();
+    expect(within(address).getAllByRole("button").map((b) => b.textContent)).toEqual(["Allow"]);
+    fireEvent.click(within(address).getByRole("button", { name: "Allow 203.0.113.7:22" }));
+    await waitFor(() => expect(within(address).getByTestId("network-now").textContent).toBe("Allowed now"));
+    // The record keeps the decision of its time.
+    expect(address.dataset.decision).toBe("deny");
+    expect(within(address).getAllByRole("button").map((b) => b.textContent)).toEqual(["Deny"]);
+    fireEvent.click(within(address).getByRole("button", { name: "Deny 203.0.113.7:22" }));
+    await waitFor(() => expect(address.textContent).toContain("Denied by a rule"));
+    expect(within(address).queryByTestId("network-now")).toBeNull();
+  });
+
+  // An allow rule for one host has no effect beside this rule, so a button
+  // that adds one would do nothing.
+  it("tells that the rule of Block all hosts wins", async () => {
+    mockState().rules.push({ id: "rule-all", kind: "network", source: "user", decision: "deny", hosts: ["**"], sandbox: "sb-7f3a9c" } as unknown as api.PolicyRule);
+    mockState().policy.approvals.enabled = false;
+    render(<NetworkTab sandbox={sandbox("sb-7f3a9c")} />);
+    await rows(4);
+    const row = screen.getAllByTestId("network-row").find((r) => r.querySelector(".host")?.textContent === "github.com:443")!;
+    await waitFor(() => expect(row.textContent).toContain("Denied by a rule"));
+    expect(within(row).getByTestId("network-now").textContent).toBe("Denied now");
+    expect(within(row).queryByRole("button")).toBeNull();
+    expect(screen.queryByTestId("approvals-offer")).toBeNull();
+  });
+
+  it("has no rule button on a lookup of a name", async () => {
+    mockState().records.unshift({
+      time: new Date().toISOString(),
+      sandbox: "sb-2b81d0",
+      host: "example.com",
+      port: 53,
+      decision: "deny",
+      path_type: "dns",
+      rule_id: "builtin:default",
+    } as unknown as api.NetworkRecord);
+    render(<NetworkTab sandbox={sandbox("sb-2b81d0")} />);
+    const [lookup] = await rows(3);
+    expect(within(lookup).queryByRole("button")).toBeNull();
+    expect(within(lookup).getByText("No rule").title).toContain("Make the rule from the row of the connection");
+  });
+
+  it("offers to turn the approvals on when Sandpit denied an unknown host", async () => {
+    mockState().policy.approvals.enabled = false;
+    render(<NetworkTab sandbox={sandbox("sb-2b81d0")} />);
+    const offer = await screen.findByTestId("approvals-offer");
+    fireEvent.click(within(offer).getByRole("button", { name: "Turn on approvals" }));
+    await waitFor(() => expect(screen.queryByTestId("approvals-offer")).toBeNull());
+    expect(mockState().policy.approvals.enabled).toBe(true);
   });
 
   it("makes a rule for the address and port when the row has no host", async () => {
@@ -181,7 +235,7 @@ describe("Network tab", () => {
     expect(mcp.dataset.kind).toBe("mcp");
     expect(within(mcp).getByTestId("network-mcp").textContent).toContain(cleanText(probes.bidi));
     expect(within(mcp).getByTestId("network-mcp").textContent).toContain(cleanText(probes.img));
-    expect(within(list[0]).getByRole("button", { name: /^Allow / })).toBeTruthy();
+    expect(within(list[0]).getByRole("button", { name: /^(Allow|Deny) / })).toBeTruthy();
     expect(container.querySelector("img, iframe, script, svg")).toBeNull();
     expect((window as unknown as { __xss?: number }).__xss).toBeUndefined();
   });

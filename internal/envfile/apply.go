@@ -52,9 +52,12 @@ type ApplyOptions struct {
 	// Yes answers yes to each confirmation. It does not answer the
 	// questions for secret values.
 	Yes bool
-	// BeforeCreate, when set, runs before each create. For example, the
-	// CLI builds an official agent template that the host does not have.
-	BeforeCreate func(ctx context.Context, req api.SandboxCreate) error
+	// CreateError, when set, changes the error of a create. The caller can
+	// so tell the user what to do with an older daemon.
+	CreateError func(ctx context.Context, err error) error
+	// beforeCreate, when set, runs before each create. The tests use it to
+	// change the host between the plan and the create.
+	beforeCreate func(ctx context.Context, req api.SandboxCreate) error
 }
 
 // DownOptions change Down.
@@ -192,8 +195,11 @@ func (a *applier) item(ctx context.Context, it *Item) (ResultItem, error) {
 			if err := checkPaths(it); err != nil {
 				return ri, err
 			}
+			if err := a.checkModel(ctx, it.Request); err != nil {
+				return ri, err
+			}
 			a.out.Progress(it.Key, "Removing sandbox "+cleanText(sb.Name, 128))
-			if err := a.remove(ctx, sb.Name); err != nil {
+			if err := a.remove(ctx, sb.Name, &ri); err != nil {
 				return ri, err
 			}
 			// The daemon removes the MCP server definitions of the scope
@@ -264,7 +270,7 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 		// Remove the sandbox also when ctx is cancelled.
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 		defer cancel()
-		if rerr := a.remove(rctx, sb.Name); rerr != nil {
+		if rerr := a.remove(rctx, sb.Name, &ri); rerr != nil {
 			a.warn(&ri, "cannot remove the new sandbox "+cleanText(sb.Name, 128)+": "+cleanText(rerr.Error(), 512))
 			ri.Action = action
 			return ri, err
@@ -300,17 +306,29 @@ func (a *applier) createItem(ctx context.Context, it *Item, ri ResultItem, actio
 	return ri, nil
 }
 
+// wait waits for the operation op, and shows each new progress text of the
+// daemon, for example the amount of a download.
+func (a *applier) wait(ctx context.Context, key string, op *api.Operation) (*api.Operation, error) {
+	last := ""
+	return a.c.Wait(ctx, op.Id, client.OnProgress(func(op api.Operation) {
+		if p := cleanText(str(op.Progress), 512); p != "" && p != last {
+			last = p
+			a.out.Progress(key, p)
+		}
+	}))
+}
+
 // run waits until the state of sb settles, and starts sb when it does not
 // run. It tells if it started sb.
 func (a *applier) run(ctx context.Context, key string, sb *api.Sandbox, ri *ResultItem) (*api.Sandbox, bool, error) {
-	sb, err := a.settle(ctx, sb)
+	sb, err := a.settle(ctx, key, sb)
 	if err != nil {
 		return nil, false, err
 	}
 	started := false
 	if sb.State != api.SandboxStateRunning {
 		a.out.Progress(key, "Starting sandbox "+cleanText(sb.Name, 128))
-		if sb, err = a.start(ctx, sb.Name); err != nil {
+		if sb, err = a.start(ctx, key, sb.Name); err != nil {
 			return nil, false, err
 		}
 		started = true
@@ -348,21 +366,27 @@ func (a *applier) create(ctx context.Context, it *Item, ri *ResultItem) (*api.Sa
 	if err := checkPaths(it); err != nil {
 		return nil, err
 	}
-	if a.o.BeforeCreate != nil {
-		if err := a.o.BeforeCreate(ctx, it.Request); err != nil {
+	if a.o.beforeCreate != nil {
+		if err := a.o.beforeCreate(ctx, it.Request); err != nil {
 			return nil, err
 		}
 	}
 	a.out.Progress(it.Key, "Creating the sandbox")
+	createError := func(err error) error {
+		if a.o.CreateError != nil {
+			return a.o.CreateError(ctx, err)
+		}
+		return err
+	}
 	op, err := a.c.CreateSandbox(ctx, it.Request)
 	if err != nil {
-		return nil, err
+		return nil, createError(oldModelErr(err))
 	}
-	done, err := a.c.Wait(ctx, op.Id)
+	done, err := a.wait(ctx, it.Key, op)
 	if err != nil {
 		if done != nil && done.State == api.OperationStateFailed {
 			// The daemon removed the sandbox again.
-			return nil, err
+			return nil, createError(err)
 		}
 		// Ctrl-C or a failed poll: the daemon continues the create.
 		if done == nil {
@@ -394,8 +418,10 @@ func (a *applier) newSandbox(ctx context.Context, op *api.Operation) (*api.Sandb
 }
 
 // discard removes the sandbox of the create operation op, also when ctx is
-// cancelled. When op did not end, discard first waits for its end, for at
-// most createWait. When the sandbox stays, it adds a warning to ri.
+// cancelled. When op did not end, discard first cancels it, and waits for its
+// end, for at most createWait: the daemon does not cancel the create of a
+// sandbox that is complete, and an older daemon cancels no create. When the
+// sandbox stays, it adds a warning to ri.
 func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri *ResultItem) {
 	name := ""
 	switch {
@@ -407,12 +433,19 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 	if op.State != api.OperationStateSucceeded {
 		a.out.Progress(key, "Waiting for the end of the create, to remove the new sandbox")
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createWait)
+		// The daemon then stops the create and removes the sandbox. An older
+		// daemon cannot: it completes the create first.
+		_, _ = a.c.CancelOperation(wctx, op.Id)
 		done, err := a.c.Wait(wctx, op.Id)
 		cancel()
 		switch {
-		case done != nil && done.State == api.OperationStateFailed:
+		case done != nil && done.State == api.OperationStateFailed && done.Sandbox == nil:
 			// The daemon removed the sandbox.
 			return
+		case done != nil && done.State == api.OperationStateFailed:
+			// The daemon could not remove the sandbox of the cancelled
+			// create.
+			name = done.Sandbox.Name
 		case err != nil:
 			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays, and the next env up does not run its setup lines. Remove it (sandpit rm -f "+
 				cleanText(name, 128)+"): "+cleanText(err.Error(), 512))
@@ -427,7 +460,7 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 	a.out.Progress(key, "Removing the new sandbox "+cleanText(name, 128)+", because it is not complete")
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if err := a.remove(rctx, name); err != nil {
+	if err := a.remove(rctx, name, ri); err != nil {
 		a.warn(ri, "cannot remove the new sandbox "+cleanText(name, 128)+": "+cleanText(err.Error(), 512))
 	}
 }
@@ -464,7 +497,7 @@ func checkCreated(it *Item, sb *api.Sandbox) error {
 	if it.Request.Mounts != nil {
 		for _, m := range *it.Request.Mounts {
 			src := ""
-			if i := slices.IndexFunc(sb.Mounts, func(h api.Mount) bool { return h.Destination == m.Destination }); i >= 0 {
+			if i := MountAt(sb.Mounts, m.Destination); i >= 0 {
 				src = sb.Mounts[i].Source
 			}
 			have = append(have, src)
@@ -507,8 +540,10 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		changed = true
 	}
 	for _, r := range live.AddRules {
-		a.out.Progress(s.Key, "Adding the env rule: "+ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
-		if _, err := a.c.CreatePolicyRule(ctx, r); err != nil {
+		a.out.Progress(s.Key, "Adding the env rule: "+createRuleText(r))
+		if _, err := a.c.CreatePolicyRule(ctx, r); client.IsNoGroups(err) {
+			return changed, fmt.Errorf("the daemon does not have groups of hosts, because it is older than this CLI; update the daemon, or write the hosts of the group %s in network.allow (sandpit policy groups shows them)", strings.Join(strs(r.Groups), ", "))
+		} else if err != nil {
 			return changed, err
 		}
 		changed = true
@@ -529,6 +564,9 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		}
 		if got != nil && got.State != nil && *got.State == api.PortStateFailed {
 			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(*got)+portError(*got))
+		} else if got != nil && p.HostPort == 0 {
+			// The daemon selected the host port.
+			a.out.Progress(s.Key, "Published "+portText(*got))
 		}
 		changed = true
 	}
@@ -608,7 +646,7 @@ func (a *applier) askSecrets(ctx context.Context, key string, changes []SecretCh
 		if a.o.Prompter == nil {
 			return fmt.Errorf("%w: the custom secret %s of the entry %s needs a value", ErrNeedInput, sc.Name, key)
 		}
-		prompt := fmt.Sprintf("Value of the custom secret %s for the host %s (entry %s)", sc.Name, quote(sc.Spec.Host, 128), key)
+		prompt := fmt.Sprintf("Value of the custom secret %s for %s (entry %s)", sc.Name, customText(specHosts(sc.Spec), nil), key)
 		value, err := a.o.Prompter.Secret(ctx, prompt)
 		if err != nil {
 			return err
@@ -661,8 +699,11 @@ func transient(s api.SandboxState) bool {
 }
 
 // settle waits until the state of sb does not change by itself.
-func (a *applier) settle(ctx context.Context, sb *api.Sandbox) (*api.Sandbox, error) {
+func (a *applier) settle(ctx context.Context, key string, sb *api.Sandbox) (*api.Sandbox, error) {
 	delay := 100 * time.Millisecond
+	if transient(sb.State) {
+		a.out.Progress(key, "Waiting for sandbox "+cleanText(sb.Name, 128)+", which is in the state "+cleanText(string(sb.State), 32))
+	}
 	for transient(sb.State) {
 		t := time.NewTimer(delay)
 		select {
@@ -682,12 +723,12 @@ func (a *applier) settle(ctx context.Context, sb *api.Sandbox) (*api.Sandbox, er
 }
 
 // start starts a sandbox and returns it.
-func (a *applier) start(ctx context.Context, name string) (*api.Sandbox, error) {
+func (a *applier) start(ctx context.Context, key, name string) (*api.Sandbox, error) {
 	op, err := a.c.StartSandbox(ctx, name)
 	if err != nil {
 		return nil, err
 	}
-	if op, err = a.c.Wait(ctx, op.Id); err != nil {
+	if op, err = a.wait(ctx, key, op); err != nil {
 		return nil, err
 	}
 	if op.Sandbox != nil {
@@ -696,7 +737,8 @@ func (a *applier) start(ctx context.Context, name string) (*api.Sandbox, error) 
 	return a.c.GetSandbox(ctx, name)
 }
 
-// stop stops a sandbox and returns it.
+// stop stops a sandbox and returns it. It returns nil when the daemon removed
+// the sandbox after its stop (auto_remove).
 func (a *applier) stop(ctx context.Context, name string) (*api.Sandbox, error) {
 	op, err := a.c.StopSandbox(ctx, name, nil)
 	if err != nil {
@@ -708,17 +750,42 @@ func (a *applier) stop(ctx context.Context, name string) (*api.Sandbox, error) {
 	if op.Sandbox != nil {
 		return op.Sandbox, nil
 	}
-	return a.c.GetSandbox(ctx, name)
+	sb, err := a.c.GetSandbox(ctx, name)
+	if client.IsNotFound(err) {
+		return nil, nil
+	}
+	return sb, err
 }
 
-// remove removes a sandbox and its disk, also when it runs.
-func (a *applier) remove(ctx context.Context, name string) error {
+// remove removes a sandbox and its disk, also when it runs. It adds the
+// warnings of the daemon to ri, for example about commits that the remove
+// deleted.
+func (a *applier) remove(ctx context.Context, name string, ri *ResultItem) error {
 	op, err := a.c.RemoveSandbox(ctx, name, true)
 	if err != nil {
 		return err
 	}
-	_, err = a.c.Wait(ctx, op.Id)
+	op, err = a.c.Wait(ctx, op.Id)
+	if err == nil && op.Sandbox != nil && op.Sandbox.Warnings != nil {
+		for _, w := range *op.Sandbox.Warnings {
+			a.warn(ri, cleanText(w, 1024))
+		}
+	}
 	return err
+}
+
+// SetupError is a setup line that ran in the sandbox and failed. It is a
+// failure of the command of the user, not of Sandpit.
+type SetupError struct {
+	// Line is the number of the line, from 1.
+	Line int
+	// Code is the exit code of the line.
+	Code int
+}
+
+func (e *SetupError) Error() string {
+	return fmt.Sprintf("setup line %d exited with code %d. The sandbox stays, and the setup does not run again: "+
+		"fix the line, remove the sandbox and apply the file again", e.Line, e.Code)
 }
 
 // setup runs the setup lines in the guest with "sh -c", as the agent user
@@ -745,8 +812,7 @@ func (a *applier) setup(ctx context.Context, key string, sb *api.Sandbox, lines 
 			return i, fmt.Errorf("setup line %d: %w", i+1, err)
 		}
 		if code != 0 {
-			return i, fmt.Errorf("setup line %d exited with code %d. The sandbox stays, and the setup does not run again: "+
-				"fix the line, remove the sandbox and apply the file again", i+1, code)
+			return i, &SetupError{Line: i + 1, Code: code}
 		}
 	}
 	return len(lines), nil
@@ -820,13 +886,13 @@ func Down(ctx context.Context, c *client.Client, f *File, keys []string, o DownO
 
 // down stops or removes the sandbox of ri.
 func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
-	sb, err := a.settle(ctx, ri.Sandbox)
+	sb, err := a.settle(ctx, ri.Key, ri.Sandbox)
 	if err != nil {
 		return err
 	}
 	if remove {
 		a.out.Progress(ri.Key, "Removing sandbox "+cleanText(sb.Name, 128))
-		if err := a.remove(ctx, sb.Name); err != nil {
+		if err := a.remove(ctx, sb.Name, ri); err != nil {
 			return err
 		}
 		ri.Action, ri.State, ri.Sandbox = ResultRemoved, "", nil
@@ -840,6 +906,10 @@ func (a *applier) down(ctx context.Context, ri *ResultItem, remove bool) error {
 	a.out.Progress(ri.Key, "Stopping sandbox "+cleanText(sb.Name, 128))
 	if sb, err = a.stop(ctx, sb.Name); err != nil {
 		return err
+	}
+	if sb == nil {
+		ri.Action, ri.State, ri.Sandbox = ResultRemoved, "", nil
+		return nil
 	}
 	ri.Action, ri.State, ri.Sandbox = ResultStopped, string(sb.State), sb
 	return nil

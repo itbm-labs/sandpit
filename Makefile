@@ -11,7 +11,11 @@
 #   make generate    generate pkg/api from api/openapi.yaml
 #   make generate-proto check the driver plug-in protocol and generate its Go code
 #   make docs        write docs/cli.md and docs/api-scopes.md from the code
-#   make lint        check gofmt and go vet
+#   make agent-pins  update the checksums of the agents after a change of a version (AGENTS)
+#   make base-digests print the digests of the published base templates, for BASE_DIGESTS
+#   make lint        check gofmt, go vet and staticcheck
+#   make staticcheck run staticcheck for Linux, macOS and Windows
+#   make vulncheck   look for known vulnerabilities in the Go modules
 #   make vet-windows run go vet for Windows on amd64 and arm64
 #   make actionlint  check the GitHub workflows with actionlint
 #   make nfpm        run nfpm (NFPM_ARGS), the tool of the desktop packages
@@ -54,9 +58,14 @@ VERSION := 0.1.0-dev
 endif
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null)
 
+# BASE_DIGESTS pins the base templates in the build (the output of make
+# base-digests). Without it, a build uses the images that the tags name.
+BASE_DIGESTS ?=
+
 LDFLAGS := -s -w \
 	-X $(MODULE)/internal/version.Version=$(VERSION) \
-	-X $(MODULE)/internal/version.Commit=$(COMMIT)
+	-X $(MODULE)/internal/version.Commit=$(COMMIT) \
+	-X $(MODULE)/templates.defaultBaseDigests=$(BASE_DIGESTS)
 GOFLAGS_BUILD := -trimpath -ldflags '$(LDFLAGS)'
 
 # sandpit, sandpitd, sandpit-init and the credential helpers are static:
@@ -123,11 +132,29 @@ RELEASE_ARCHES := amd64 arm64
 # The Windows architectures that make vet-windows checks.
 WINDOWS_ARCHES := amd64 arm64
 
+# make staticcheck runs staticcheck at STATICCHECK_VERSION with the checks of
+# staticcheck.conf. STATICCHECK_BUILDS has one build for each system: a name,
+# the environment and the build tags. One run merges the results of all
+# builds. So it reports an unused name only when no build uses the name.
+STATICCHECK_VERSION ?= v0.8.2
+STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+STATICCHECK_BUILDS := \
+	'linux: GOOS=linux -tags=e2e,bench' \
+	'darwin: GOOS=darwin GOARCH=arm64' \
+	'windows: GOOS=windows'
+
+# make vulncheck runs govulncheck at GOVULNCHECK_VERSION on the root module
+# and on the desktop module. It downloads the Go vulnerability database.
+GOVULNCHECK_VERSION ?= v1.11.0
+GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+
 # make actionlint checks the files in .github/workflows. ACTIONLINT runs
 # actionlint at ACTIONLINT_VERSION. actionlint also runs shellcheck on the
 # run scripts when shellcheck is in PATH. This version of actionlint does
 # not know the ubuntu-26.04 runner labels, so ACTIONLINT_FLAGS ignores
 # that one error. Remove the flag when a new version knows these labels.
+# EXAMPLE_WORKFLOWS are workflows for other repositories.
+EXAMPLE_WORKFLOWS := examples/ci-agent/agent.yml
 ACTIONLINT_VERSION ?= v1.7.12
 ACTIONLINT ?= $(GO) run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION)
 ACTIONLINT_FLAGS ?= -ignore 'label "ubuntu-26\.04(-arm)?" is unknown'
@@ -160,7 +187,9 @@ GLIBC_CHECK_FILES ?= $(BIN_DIR)/$(VMM_BIN)
 
 # desktop_nfpm runs nfpm with packaging/desktop/nfpm.yaml for the packager
 # $(1) (deb or rpm). It writes the package to DESKTOP_DIST with the usual
-# file name of the packager. go run builds nfpm for this host.
+# file name of the packager, but with "-" for each "~" of a pre-release
+# version: GitHub changes a "~" in the name of a release file. go run builds
+# nfpm for this host.
 desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
 		echo "error: the desktop packages are for Linux; GOOS is $(DESKTOP_GOOS)" >&2; exit 1; }; \
 	case '$(DESKTOP_ARCH)' in amd64|arm64) ;; *) \
@@ -173,7 +202,9 @@ desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
 	DESKTOP_PKG_GLIBC='$(DESKTOP_GLIBC)' \
 	$(if $(SOURCE_DATE_EPOCH),SOURCE_DATE_EPOCH='$(SOURCE_DATE_EPOCH)') \
 	GOOS= GOARCH= CGO_ENABLED=0 $(NFPM) package --config packaging/desktop/nfpm.yaml \
-		--packager $(1) --target '$(DESKTOP_DIST)/'
+		--packager $(1) --target '$(DESKTOP_DIST)/' && \
+	(cd '$(DESKTOP_DIST)' && for f in *~*.$(1); do \
+		[ ! -f "$$f" ] || mv -f -- "$$f" "$$(printf '%s' "$$f" | tr '~' '-')" || exit 1; done)
 
 # install_file installs the file $(2) as $(3) with the mode $(1). It writes
 # a temporary file in the folder of $(3), then renames it to $(3). A
@@ -183,6 +214,13 @@ desktop_nfpm = @[ "$(DESKTOP_GOOS)" = linux ] || { \
 install_file = install -m $(1) $(2) $(dir $(3)).$(notdir $(3)).new && mv -f $(dir $(3)).$(notdir $(3)).new $(3)
 
 FUZZTIME ?= 10s
+
+# GO_TEST runs the tests of make test and make e2e. The CI gives it the
+# runner of test/testrun, which lists the failed tests at the end of the log:
+#   make e2e GO_TEST='go run ./test/testrun run --'
+# TEST_FLAGS and E2E_FLAGS are flags of go test.
+GO_TEST ?= $(GO) test
+TEST_FLAGS ?=
 E2E_FLAGS ?= -v -count=1 -timeout 30m
 
 # The desktop app is the nested Go module in desktop/. It uses Wails v3 and
@@ -280,7 +318,7 @@ SDK_TS_DIR := sdk/typescript
 SDK_TS_GENERATED := $(SDK_TS_DIR)/src/generated
 SDK_PY_DIR := sdk/python
 SDK_PY_CONFIG := $(SDK_PY_DIR)/openapi-python-client.yaml
-SDK_PY_GENERATED := $(SDK_PY_DIR)/src/sandpit/_generated
+SDK_PY_GENERATED := $(SDK_PY_DIR)/src/sandpit_sdk/_generated
 SDK_VENV ?= .cache/sdk-venv
 SDK_VENV_BIN = $(abspath $(SDK_VENV))/bin
 PYTHON ?= python3
@@ -308,8 +346,8 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 # SDK test never reaches a real daemon by mistake.
 sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
 
-.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench \
-	generate generate-proto docs lint fmt vet vet-windows actionlint nfpm install uninstall completions clean help \
+.PHONY: all build check-static check-glibc guest-tree test test-short fuzz e2e kit-tck kit-tck-validate bench bench-check \
+	generate generate-proto docs agent-pins base-digests lint fmt vet vet-windows staticcheck vulncheck actionlint nfpm install uninstall completions clean help \
 	desktop desktop-frontend desktop-bindings desktop-test desktop-e2e desktop-check-release \
 	desktop-deb desktop-rpm desktop-tarball \
 	sdk-fake sdk-generate sdk-check sdk-test
@@ -406,7 +444,7 @@ guest-tree:
 # The race detector needs cgo.
 test: export CGO_ENABLED := 1
 test:
-	$(GO) test -race ./...
+	$(GO_TEST) -race $(TEST_FLAGS) ./...
 
 ## test-short: run the unit tests in short mode (no network).
 test-short:
@@ -416,9 +454,9 @@ test-short:
 fuzz:
 	FUZZTIME=$(FUZZTIME) GO=$(GO) sh scripts/fuzz.sh
 
-## e2e: run the end-to-end tests. They need runsc (SANDPIT_E2E_RUNSC or PATH); see CONTRIBUTING.md.
+## e2e: run the end-to-end tests. They need runsc (SANDPIT_E2E_RUNSC or PATH); see docs/dev/testing.md.
 e2e: build
-	$(GO) test -tags e2e $(E2E_FLAGS) ./test/e2e/...
+	$(GO_TEST) -tags e2e $(E2E_FLAGS) ./test/e2e/...
 
 ## kit-tck: run the runtime suite of the Kit Specification (KIT_TCK_VERSION) against Sandpit. It needs runsc and the network.
 kit-tck: build
@@ -450,6 +488,10 @@ bench: build
 		echo "error: no benchmark gave a result; the output is in $(BENCH_OUT).part" >&2; exit 1; }
 	@mv -f '$(BENCH_OUT).part' '$(BENCH_OUT)'
 
+## bench-check: check the result file of make bench against the hard limits (test/benchlimits).
+bench-check:
+	$(GO) run ./test/benchlimits '$(BENCH_OUT)'
+
 ## generate: generate the Go server stubs and client from api/openapi.yaml.
 generate:
 	$(GO) generate ./api/...
@@ -463,8 +505,22 @@ docs:
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./internal/cli -run '^TestReference$$' -count=1
 	SANDPIT_UPDATE_DOCS=1 $(GO) test ./api -run '^TestScopeDoc$$' -count=1
 
-## lint: check the format and run go vet.
-lint: fmt vet
+## agent-pins: update the pinned checksums in templates/*/Dockerfile from the npm registry and the files of the vendors.
+# AGENTS selects the templates, for example AGENTS="codex kiro". With
+# AGENT_PINS_FLAGS=-check, no file changes, and a value that is not current
+# is an error.
+agent-pins:
+	$(GO) run ./internal/templates/agentpins $(AGENT_PINS_FLAGS) $(AGENTS)
+
+## base-digests: print the digests of the published base templates, for BASE_DIGESTS of a build.
+# The release workflow runs it. Use make -s, so that the output has only the
+# digests. With BASE_DIGESTS_FLAGS=-allow-missing, the output is empty when
+# the registry does not have the images.
+base-digests:
+	@$(GO) run ./internal/templates/basedigests $(BASE_DIGESTS_FLAGS)
+
+## lint: check the format, run go vet and staticcheck.
+lint: fmt vet staticcheck
 
 # fmt checks the Go files that Git knows: the tracked files and the new
 # files that .gitignore does not ignore. So it skips the Go files in
@@ -493,9 +549,21 @@ vet-windows:
 		GOOS=windows GOARCH=$$a $(GO) vet ./... || exit 1; \
 	done
 
-## actionlint: check the GitHub workflows with actionlint (ACTIONLINT_VERSION).
+## staticcheck: run staticcheck (STATICCHECK_VERSION) on the packages and their tests for Linux, macOS and Windows.
+staticcheck:
+	printf '%s\n' $(STATICCHECK_BUILDS) | GOOS= GOARCH= $(STATICCHECK) -matrix ./...
+
+## vulncheck: look for known vulnerabilities in the root module and the desktop module (GOVULNCHECK_VERSION).
+# govulncheck reports a vulnerability only when the code can call it. The
+# check of the desktop module needs cgo and the GTK 4 development files.
+vulncheck:
+	$(GOVULNCHECK) ./...
+	cd $(DESKTOP_DIR) && CGO_ENABLED=1 $(GOVULNCHECK) ./...
+
+## actionlint: check the GitHub workflows, also the one in examples, with actionlint (ACTIONLINT_VERSION).
 actionlint:
 	$(ACTIONLINT) $(ACTIONLINT_FLAGS)
+	$(ACTIONLINT) $(ACTIONLINT_FLAGS) $(EXAMPLE_WORKFLOWS)
 
 ## nfpm: run nfpm (NFPM_VERSION) with NFPM_ARGS (default: --version).
 # go run builds nfpm for this host, also when GOOS or GOARCH is set for
@@ -602,7 +670,7 @@ desktop-deb: desktop
 	@$(MAKE) --no-print-directory check-glibc GLIBC_CHECK_FILES=$(BIN_DIR)/$(DESKTOP_BIN) GLIBC_MAX=$(DESKTOP_GLIBC)
 	$(call desktop_nfpm,deb)
 	@if command -v dpkg-deb >/dev/null 2>&1; then \
-		deb='$(DESKTOP_DIST)/$(DESKTOP_BIN)_$(SANDPIT_DEB_VERSION)_$(DESKTOP_ARCH).deb'; \
+		deb='$(DESKTOP_DIST)/$(DESKTOP_BIN)_$(subst ~,-,$(SANDPIT_DEB_VERSION))_$(DESKTOP_ARCH).deb'; \
 		[ -f "$$deb" ] || { echo "error: nfpm did not write $$deb" >&2; exit 1; }; \
 		v="$$(dpkg-deb -f "$$deb" Version)"; \
 		[ "$$v" = '$(SANDPIT_DEB_VERSION)' ] || { \
@@ -752,7 +820,7 @@ endif
 	sed 's|/usr/bin/sandpitd|$(BINDIR)/sandpitd|' packaging/systemd/sandpitd.service \
 		> $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
 	chmod 0644 $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
-	@echo "Installed. Start the daemon with: systemctl --user daemon-reload && systemctl --user enable --now sandpitd"
+	@echo "Installed. Prepare this computer and start the daemon, as your own user, with: sandpit setup"
 
 ## uninstall: remove the installed files.
 uninstall:
@@ -763,8 +831,8 @@ uninstall:
 	rm -f $(foreach a,$(RELEASE_ARCHES),$(addprefix $(DESTDIR)$(LIBDIR)/guest/$(a)/,$(GUEST_TOOLS)))
 	rm -f $(DESTDIR)$(SYSTEMD_USER_DIR)/sandpitd.service
 	@for a in $(RELEASE_ARCHES); do rmdir "$(DESTDIR)$(LIBDIR)/guest/$$a" 2>/dev/null || :; done
-	-rmdir $(DESTDIR)$(LIBDIR)/guest 2>/dev/null
-	-rmdir $(DESTDIR)$(LIBDIR) 2>/dev/null
+	@rmdir "$(DESTDIR)$(LIBDIR)/guest" 2>/dev/null || :
+	@rmdir "$(DESTDIR)$(LIBDIR)" 2>/dev/null || :
 
 ## clean: remove the build output.
 clean:

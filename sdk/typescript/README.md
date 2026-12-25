@@ -8,8 +8,24 @@ transports, the token, the errors and a helper for each operation.
 
 ## Install
 
+This package is not on npm yet. Do not run `npm install sandpit-sdk`
+before the project says that the package is there. The package `sandpit` on
+npm is another project.
+
+Build the package from the repository. You need Git, Node.js and npm:
+
 ```sh
-npm install sandpit-sdk
+git clone https://github.com/itbm-labs/sandpit.git
+cd sandpit/sdk/typescript
+npm ci
+npm pack
+```
+
+`npm pack` writes the file `sandpit-sdk-VERSION.tgz`. Install that file in
+your project:
+
+```sh
+npm install /path/to/sandpit-sdk-VERSION.tgz
 ```
 
 ## Connect
@@ -188,6 +204,27 @@ throws `NoExitCodeError`.
 
 Each attach frame is at most 1 MiB.
 
+## Logs of a sandbox
+
+`sandboxLogs` returns the output of the agent and the log of the helper
+process as a `LogStream`. Read it with `for await`:
+
+```ts
+for await (const entry of await sandpit.sandboxLogs("my-box", { tail: 100 })) {
+  console.log(entry.source, entry.message);
+}
+```
+
+The daemon keeps the logs after the sandbox stops, and removes them with
+the sandbox. Set `source` to `"agent"` or `"helper"` to get one of the two
+logs. With `follow`, the stream waits for new entries until the sandbox
+stops. Call `close`, stop the loop, or abort the `signal` to end it. The
+stream does not connect again when the connection breaks. A line of the
+stream is at most 1 MiB.
+
+The messages come from the sandbox. The daemon removes the control
+characters from them. Do not trust the text.
+
 ## SSH streams
 
 `dialSSH` opens an SSH connection to a sandbox. It returns a Node.js
@@ -205,18 +242,20 @@ before you write them to the host.
 
 ## Other streams
 
-Some helpers send or return a tar stream or a stream of lines:
+Some helpers send or return a tar stream, a file or a stream of lines:
 
 | Helper | Stream |
 | --- | --- |
+| `daemonProfile` | Returns a performance profile of the daemon (only on the local socket). |
 | `exportSandbox` | Returns the move bundle of a stopped sandbox. |
+| `exportTemplate` | Returns a template as an image archive. |
 | `historyFiles` | Returns the files of a conversation in the history as a tar stream. |
 | `historyTranscript` | Returns a conversation in the history as Markdown. |
 | `importSandbox` | Sends a move bundle, and returns the operation. |
 | `importTemplate` | Sends the output of `docker save` or an OCI layout, and returns the operation. |
 | `ocsfEvents` | Returns the event stream as OCSF records, one JSON object on each line. The stream stays open. See [Events](#events). |
 | `policyLogOCSF` | Returns the network log as OCSF records, one JSON object on each line. |
-| `sandboxPatch` | Returns the patch of a sandbox in review mode. |
+| `sandboxPatch` | Returns the patch of a sandbox in review or clone mode. |
 
 A returned stream is a web `ReadableStream`. Read it to the end, or cancel
 it. An import does not send its stream again when the connection breaks.

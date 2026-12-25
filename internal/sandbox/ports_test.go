@@ -500,7 +500,7 @@ func TestPortConflicts(t *testing.T) {
 
 	// Input errors.
 	for _, p := range []portfwd.Mapping{
-		{HostPort: 0, GuestPort: 80},
+		{HostPort: 0, GuestPort: 0},
 		{HostPort: 8080, GuestPort: 0},
 		{HostPort: 8080, GuestPort: 80, Protocol: "udp"},
 		{HostIP: netip.MustParseAddr("fe80::1%eth0"), HostPort: 8080, GuestPort: 80},
@@ -1192,7 +1192,7 @@ func FuzzParseStatePorts(f *testing.F) {
 func FuzzForwardErrorText(f *testing.F) {
 	f.Add("connect to port 3000 in the guest: connection refused")
 	f.Add("unknown operation \"port.forward\"")
-	f.Add("\x1b[2J‮" + strings.Repeat("x", 1000))
+	f.Add("\x1b[2J\u202e" + strings.Repeat("x", 1000))
 	f.Fuzz(func(t *testing.T, text string) {
 		if text == "" {
 			// An empty forwardFail means no error in the fake guest.

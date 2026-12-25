@@ -60,6 +60,7 @@ const (
 // agentNotes is the output of an attached agent session. Use
 // newAgentNotes, and call stop at the end.
 type agentNotes struct {
+	// out is the terminal, or the modeWriter of the attach.
 	out    io.Writer
 	getenv func(string) string
 	name   string
@@ -94,10 +95,11 @@ type agentNotes struct {
 }
 
 // newAgentNotes returns the output for the agent session of the sandbox
-// name. It reads the events of the daemon in the background.
-func (a *app) newAgentNotes(ctx context.Context, c *client.Client, name string) *agentNotes {
+// name, which it writes to out. It reads the events of the daemon in the
+// background.
+func (a *app) newAgentNotes(ctx context.Context, c *client.Client, name string, out io.Writer) *agentNotes {
 	ctx, cancel := context.WithCancel(ctx)
-	n := &agentNotes{out: a.out, getenv: a.d.Getenv, name: name, cancel: cancel, replay: true}
+	n := &agentNotes{out: out, getenv: a.d.Getenv, name: name, cancel: cancel, replay: true}
 	go n.follow(ctx, c)
 	return n
 }
@@ -121,6 +123,19 @@ func (n *agentNotes) Write(p []byte) (int, error) {
 		}
 	}
 	return len(p), n.flush()
+}
+
+// restart makes the output ready for a new connection to the same session
+// (reattach). The guest agent sends the last output of the session again, so
+// its notifications are old, and a sequence that the old connection cut does
+// not go on.
+func (n *agentNotes) restart() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.filter, n.replay = agentstate.Filter{}, true
+	if m, ok := n.out.(*modeWriter); ok {
+		m.restart()
+	}
 }
 
 // agentNote handles a notification of the agent.
@@ -218,10 +233,15 @@ func (n *agentNotes) flush() error {
 }
 
 // stop ends the notifications. With release, it writes the one that waits
-// first. After stop, only Write writes to the terminal.
+// first. After stop, only Write writes to the terminal. stop does nothing
+// more when the terminal does not take the last output in modeResetWait.
 func (n *agentNotes) stop(release bool) {
 	n.cancel()
-	n.mu.Lock()
+	for end := time.Now().Add(modeResetWait); !n.mu.TryLock(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			return
+		}
+	}
 	defer n.mu.Unlock()
 	if release && !n.stopped && !n.daemonTells() {
 		n.release()

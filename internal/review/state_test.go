@@ -1,6 +1,7 @@
 package review
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -153,6 +154,47 @@ func TestObserve(t *testing.T) {
 	var nilState *State
 	nilState.Observe(d, at)
 	st.Observe(nil, at)
+}
+
+// Folders is the part of Pending that is only folders with other changes in
+// them, after a check and after an apply, with all changes and with a path
+// filter.
+func TestStateFolders(t *testing.T) {
+	needUnix(t)
+	at := time.Date(2026, 12, 6, 10, 42, 0, 0, time.UTC)
+	u := newUpper().dir("a", 0o755).dir("a/b", 0o755).file("a/b/c.txt", "c\n", 0o644).file("a/d.txt", "d\n", 0o644).
+		dir("empty", 0o755).dir("was-file", 0o755).file("top.txt", "t\n", 0o644)
+	for _, filtered := range []bool{false, true} {
+		h := newHost(t).file("was-file", "x", 0o644)
+		st := &State{}
+		st.Observe(compare(t, h, u, CompareOptions{State: st}), at)
+		// The folders are a and a/b. The empty folder is a change that the
+		// user sees. A folder that replaced a file is not only a folder.
+		if st.Pending != 7 || st.Folders != 2 || st.Files() != 5 {
+			t.Fatalf("after the check: %d changes, %d folders, %d files", st.Pending, st.Folders, st.Files())
+		}
+		o := CompareOptions{State: st}
+		paths := []string{"a/b", "empty"}
+		if filtered {
+			o.Paths = paths
+		}
+		d := compare(t, h, u, o)
+		if _, err := Apply(context.Background(), d, h.root, &fetcher{u: u}, ApplyRequest{Paths: paths}, applyOpts(st)); err != nil {
+			t.Fatal(err)
+		}
+		left := &State{}
+		left.Observe(compare(t, h, u, CompareOptions{State: st}), at)
+		if st.Files() != left.Files() || st.Files() != 3 || st.Folders < 0 || st.Folders > st.Pending {
+			t.Errorf("filtered %v: %d of %d changes are files after the apply, want %d", filtered, st.Files(), st.Pending, left.Files())
+		}
+	}
+	if n := (*State)(nil).Files(); n != 0 {
+		t.Errorf("a nil state has %d files", n)
+	}
+	// A state file of an older daemon has no number of folders.
+	if n := (&State{Pending: 5}).Files(); n != 5 {
+		t.Errorf("Files = %d, want 5", n)
+	}
 }
 
 func TestStateJSON(t *testing.T) {

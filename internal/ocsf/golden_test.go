@@ -34,6 +34,18 @@ var goldenAudit = map[string]audit.Record{
 		BytesSent: 1200, BytesReceived: 5400, DurationMS: 830},
 	"audit_tcp_deny": {Time: testTime, Sandbox: "claude-app", Host: "db.example.net", IP: "198.51.100.7", Port: 5432,
 		PathType: audit.PathTCP, Decision: "deny", RuleID: "preset:default-deny", Reason: "No rule allows db.example.net:5432.", Kind: audit.KindNetwork},
+	"audit_dns_limit": {Time: testTime, Sandbox: "claude-app", Host: "db.example.com", Port: 53,
+		PathType: audit.PathDNS, Decision: "deny", RuleID: "builtin:dns-limit", Reason: "TXT query: the sandbox sent too many queries.", Kind: audit.KindNetwork},
+	"audit_udp_deny": {Time: testTime, Sandbox: "claude-app", Host: "www.example.com", IP: "203.0.113.10", Port: 443,
+		PathType: audit.PathUDP, Decision: "deny", RuleID: "builtin:udp-blocked", Reason: "The gateway sends no UDP packets.", Kind: audit.KindNetwork},
+	"audit_summary_repeats": {Time: testTime, Sandbox: "claude-app", Host: "api.github.com", Port: 443,
+		PathType: audit.PathIntercepted, Decision: "deny", RuleID: "r-no-push", Reason: "12 more records like this in the last 40s. Rule r-no-push denies POST.",
+		Kind: audit.KindNetwork, Method: "POST", Path: "/repos/itbm-labs/sandpit/git/refs", Status: 403, Count: 12, Since: testTime.Add(-40 * time.Second)},
+	"audit_summary_hosts": {Time: testTime, Sandbox: "claude-app", Host: audit.ManyHosts,
+		PathType: audit.PathDNS, Decision: "deny", RuleID: "preset:default-deny", Reason: "900 more records with this rule in the last 58s.",
+		Kind: audit.KindNetwork, Count: 900, Since: testTime.Add(-58 * time.Second)},
+	"audit_icmp_deny": {Time: testTime, Sandbox: "claude-app", IP: "203.0.113.10",
+		PathType: audit.PathICMP, Decision: "deny", RuleID: "builtin:icmp-blocked", Reason: "The gateway sends no ICMP packets.", Kind: audit.KindNetwork},
 	"audit_transparent_org_deny": {Time: testTime, Sandbox: "claude-app", Host: "paste.example.org", Port: 443,
 		PathType: audit.PathTransparent, Decision: "deny", RuleID: "org-no-paste", Reason: "The organisation policy denies paste sites.", Kind: audit.KindNetwork},
 	"audit_mirror_allow": {Time: testTime, Sandbox: "claude-app", Host: "registry-1.docker.io", Port: 443,
@@ -78,6 +90,9 @@ var goldenEvents = map[string]events.Event{
 		Details: map[string]string{"sandbox": "claude-app", "host": "attacker.example", "service": "anthropic"}}},
 	"event_alert_disk_limit": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
 		Kind: events.AlertDiskLimit, Message: "Sandbox claude-app reached its disk limit of 20 GiB, so Sandpit stopped it."}},
+	"event_alert_memory_limit": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
+		Kind: events.AlertMemoryLimit, Message: "Sandbox claude-app stopped: the sandbox needed more than its memory limit of 4 GiB, so the kernel of the host stopped it.",
+		Details: map[string]string{"sandbox": "claude-app", "reason": "memory-limit", "limit": "4294967296"}}},
 	"event_alert_auth_blocked": {Type: events.TypeAlert, Data: events.Alert{
 		Kind: events.AlertAuthBlocked, Message: "The daemon blocks 192.0.2.10 after 20 failed authentications."}},
 	"event_alert_new_kind": {Type: events.TypeAlert, Data: events.Alert{Kind: "future-thing", Message: "Something new."}},
@@ -127,6 +142,8 @@ var goldenEvents = map[string]events.Event{
 	"event_notification": {Type: events.TypeNotification, Sandbox: "claude-app", Data: events.NotificationEvent{
 		Sandbox: "claude-app", Agent: "claude", Event: "waiting-permission", Title: "claude-app waits for your permission",
 		Message: "wants to use Bash " + canary, ShownBy: events.ShownByDesktop}},
+	"event_port_listen": {Type: events.TypePortListen, Sandbox: "claude-app", Data: events.PortListenEvent{
+		Sandbox: "claude-app", GuestPort: 5173, State: events.PortListenOpen, Process: "node"}},
 	"event_ssh_signature": {Type: events.TypeSSHSignature, Sandbox: "claude-app", Data: map[string]any{
 		"sandbox": "claude-app", "fingerprint": "SHA256:abcdef", "comment": "me@laptop", "purpose": "ssh-auth", "decision": "allow", "scope": "sandbox"}},
 	"event_review": {Type: events.TypeReview, Sandbox: "claude-app", Data: events.Review{
@@ -354,7 +371,7 @@ func TestRecordDetails(t *testing.T) {
 	})
 	t.Run("control characters", func(t *testing.T) {
 		r := goldenAudit["audit_tcp_deny"]
-		r.Reason = "line\nbreak‮\x00\xff end"
+		r.Reason = "line\nbreak\u202e\x00\xff end"
 		rec := FromAudit(r, testMeta)
 		if rec.StatusDetail != "line break    end" {
 			t.Errorf("status detail %q", rec.StatusDetail)

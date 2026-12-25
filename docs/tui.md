@@ -116,23 +116,27 @@ the sequence of their names.
 The CPU use is a percentage of the CPUs of the sandbox. The dashboard
 calculates it from two lists, so it shows `-` until the second list.
 
+When the selected sandbox stopped with an error or at a limit, the info line
+tells why.
+
 | Key | What it does |
 | --- | --- |
 | `Enter` | Show the details of the selected sandbox. |
 | `a` | Attach to the agent session of the selected sandbox. |
+| `c` | Attach too, but an agent that does not run goes on with its last conversation. See [Continue the last conversation](agents.md#continue-the-last-conversation). |
 | `t` | Open a login shell in the selected sandbox. |
 | `e` | Open the selected sandbox in VS Code or Cursor, as `sandpit editor open` does. See [Open a sandbox in an editor](#open-a-sandbox-in-an-editor). |
 | `s` | Start the selected sandbox. |
 | `S` | Stop the selected sandbox. |
-| `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. |
+| `x` | Remove the selected sandbox. The dashboard asks first. `y` removes it with force. The question gives the work that is lost: changes that you did not apply, and commits and files that only a clone has. |
 | `u` | Show the tokens and the estimated cost of the agents. See [The usage of the agents](#the-usage-of-the-agents). |
 
 ### The details of a sandbox
 
 The details of a sandbox have three parts:
 
-- Info: the settings and the state of the sandbox. The keys `a`, `t`, `s`,
-  `S` and `u` work as in the Sandboxes tab.
+- Info: the settings and the state of the sandbox. The keys `a`, `c`,
+  `t`, `s`, `S` and `u` work as in the Sandboxes tab.
 - Network: the network log of the sandbox. The keys of the Network tab work
   here.
 - Ports: the published ports of the sandbox.
@@ -156,8 +160,8 @@ that sandbox. The text below the table tells which numbers are missing. See
 ### Attach to a sandbox
 
 1. In the Sandboxes tab, select the sandbox.
-2. Press `a` to attach to the agent session. To open a login shell, press
-   `t`.
+2. Press `a` to attach to the agent session. If the agent ended and you
+   want its last conversation, press `c`. To open a login shell, press `t`.
 3. Use the session.
 4. To go back to the dashboard, press `Ctrl-P Ctrl-Q`.
 
@@ -191,6 +195,10 @@ The Approvals tab shows the requests that wait for an answer.
 | `s` | Allow the request for its sandbox. |
 | `A` | Allow the request always. The dashboard shows the warning and asks first. |
 | `d` | Deny the request. |
+| `t` | Turn approvals on or off. The dashboard asks first. |
+
+When approvals are off, the tab says so. No request comes then, and the
+policy blocks each connection that no rule allows.
 
 These rules apply:
 
@@ -211,6 +219,7 @@ show at the end.
 
 | Key | What it does |
 | --- | --- |
+| `Enter` | Show or hide the details of the selected record: all its fields, the full reason, and the command that allows the group of the host. |
 | `a` | Allow the host and port of the selected record for its sandbox. |
 | `A` | Allow the host and port for all the sandboxes. |
 | `d` | Deny the host and port for its sandbox. |
@@ -228,7 +237,8 @@ numeric name or the gateway name does not give a rule.
 The Secrets tab shows the name, the scope, the kind, the store, the time of
 the last change and the hosts of each secret. The kind is `service`,
 `custom` or `oauth`. Under the list, the tab shows the details of the
-selected secret. The dashboard never shows the value of a secret.
+selected secret. When a secret does not work, `Problem` tells the cause and
+what to do. The dashboard never shows the value of a secret.
 
 | Key | What it does |
 | --- | --- |
@@ -240,8 +250,9 @@ selected secret. The dashboard never shows the value of a secret.
 
 1. In the Secrets tab, press `n`.
 2. Type the name of the secret, for example `anthropic`. Press `Enter`.
-3. Type the scope: `global` for all the sandboxes, or the name of one
-   sandbox. Press `Enter`.
+3. Type the scope: `global` for all the sandboxes, the name of one
+   sandbox, or `account_NAME` for an
+   [account](credentials.md#accounts). Press `Enter`.
 4. Paste or type the value. Press `Enter` to send it.
 
 The name must be a credential service or a custom secret that exists. To
@@ -292,7 +303,9 @@ labels.
 ### Pull a template
 
 1. In the Templates tab, press `p`.
-2. Type the image reference, for example `ghcr.io/itbm-labs/sandpit/base:1`.
+2. Type the image reference, for example `registry.example.com/team/tools:2`,
+   or the name of a [base template](templates.md#base-templates), for example
+   `full`.
 3. Press `Enter`.
 
 Above the list, the tab shows the progress of each pull. When the pull is
@@ -329,6 +342,11 @@ The tab has these sections:
   the secret store, the registry mirror, the MCP gateway, the SSH agent
   and the kit spec.
 - Paths: the paths that the daemon uses, for example its socket.
+- Agents: each agent that a new sandbox can use, its source, and what the
+  first sandbox does for its template. The source is `built-in`,
+  `agent file` for an [agent of your own](agents.md#your-own-agents), or
+  `changed` for a built-in agent that an agent file changes. If an agent
+  file is not valid, the line tells the first errors.
 - Disk use: the disk space of the templates, of each sandbox and of the
   registry mirror, and the total.
 - Settings: the settings file, the default backend, CPUs, memory and disk,

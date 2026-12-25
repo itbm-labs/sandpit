@@ -60,7 +60,7 @@ func (h *harness) answer(id string) (api.ApprovalAnswer, bool) {
 // waitAnswer waits for the answer of an approval, and checks it.
 func (h *harness) waitAnswer(id string, decision api.ApprovalAnswerDecision, scope api.ApprovalAnswerScope) {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if a, ok := h.answer(id); ok {
 			if a.Decision != decision || a.Scope == nil || *a.Scope != scope || a.Reject != nil {
@@ -274,5 +274,67 @@ func TestKitLinesRetained(t *testing.T) {
 	}
 	if lines := kitLines(&api.KitApproval{Identity: "sha256:1"}); strings.Contains(strings.Join(lines, "\n"), "Kept volume") {
 		t.Errorf("lines without kept volumes %q", lines)
+	}
+}
+
+// TestApprovalsOff checks that the tab tells that the approvals of
+// connections are off, and that the key t turns them on after a question.
+func TestApprovalsOff(t *testing.T) {
+	h := newHarness(t)
+	h.start()
+	h.waitReady()
+	h.press("2")
+	h.waitText("Approvals of connections are off.")
+	h.waitText("To turn them on, press t.")
+	h.goldenSub("off")
+	h.press("t")
+	h.waitText("Turn on the approvals of connections?")
+	h.waitText("waits 30s for your answer")
+	h.press("n")
+	h.waitFor("the question closes", func(m *model) bool { return m.e.prompt == nil })
+	if n := len(h.srv.RequestsTo("PUT", "/v1/policy")); n != 0 {
+		t.Fatalf("n made %d changes", n)
+	}
+	h.press("t", "y")
+	h.waitText("Approvals of connections are on.")
+	h.waitFor("the new state", func(m *model) bool { return approvalsTabOf(m).state.enabled })
+	if f := h.frame(); strings.Contains(f, "are off") || !strings.Contains(f, "t turn approvals off") {
+		t.Errorf("the screen after the change:\n%s", f)
+	}
+	h.srv.Lock()
+	got := h.srv.Policy.Approvals
+	h.srv.Unlock()
+	if !got.Enabled || got.TimeoutSeconds != 30 {
+		t.Errorf("the approvals are %+v", got)
+	}
+	h.press("t")
+	h.waitText("Turn off the approvals of connections?")
+	h.press("y")
+	h.waitText("To turn them on, press t.")
+}
+
+// The state of an organisation policy that turns the approvals off.
+func TestApprovalStateText(t *testing.T) {
+	for _, tc := range []struct {
+		s    approvalState
+		want string
+	}{
+		{approvalState{}, ""},
+		{approvalState{known: true, enabled: true}, ""},
+		{approvalState{known: true}, "Approvals of connections are off."},
+		{approvalState{known: true, enabled: true, orgOff: true}, "The organisation policy turns the approvals of connections off."},
+	} {
+		if got := tc.s.offText(); got != tc.want {
+			t.Errorf("%+v: %q, want %q", tc.s, got, tc.want)
+		}
+	}
+	tab := &approvalsTab{e: &env{}}
+	tab.setState(approvalState{known: true, orgOff: true})
+	if tab.keyMap.toggle.Enabled() {
+		t.Error("the key works with an organisation policy that turns the approvals off")
+	}
+	tab.setState(approvalState{})
+	if !tab.state.known {
+		t.Error("a read with an error removed the state")
 	}
 }

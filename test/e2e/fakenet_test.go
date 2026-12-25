@@ -47,10 +47,11 @@ import (
 var fakeNames = []string{
 	"example.com", "www.example.com", "example.net", "example.org",
 	"api.anthropic.com", "api.openai.com", "api.github.com", "github.com",
-	// The API hosts of the AWS service and of the Copilot, Kiro and
-	// OpenCode agents.
+	// The API hosts of the AWS service and of the Copilot, Kiro, OpenCode,
+	// Cursor, Factory Droid and Grok Build agents.
 	"bedrock-runtime.us-east-1.amazonaws.com", "api.individual.githubcopilot.com",
 	"q.us-east-1.amazonaws.com", "models.opencode.ai", "opencode.ai",
+	"api2.cursor.sh", "api.factory.ai", "api.x.ai",
 	// The login, token and API hosts of the OAuth providers: Anthropic,
 	// OpenAI and Google. A test serves them with Handle.
 	"platform.claude.com", "claude.com", "console.anthropic.com", "claude.ai",
@@ -118,7 +119,10 @@ type FakeNet struct {
 	// Token is a random value in each answer of the servers.
 	Token string
 
-	names    map[string]bool
+	names map[string]bool
+	// others are more names that Handle accepts: a server that is not of
+	// the FakeNet gives their requests to handler (see newOfflineProxy).
+	others   []string
 	tlsAddr  string
 	httpAddr string
 	echoAddr string
@@ -367,7 +371,7 @@ func (f *FakeNet) serveEchoTCP(t testing.TB) string {
 // fakeNames, as http.ServeMux.Handle does for a bad pattern.
 func (f *FakeNet) Handle(host string, h http.Handler) {
 	host = strings.ToLower(host)
-	if !f.names[host] {
+	if !f.names[host] && !slices.Contains(f.others, host) {
 		panic(fmt.Sprintf("fakenet: Handle: %q is not in fakeNames", host))
 	}
 	f.mu.Lock()

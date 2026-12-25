@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 const testShimURL = "https://claude.com/cai/oauth/authorize?code=true&client_id=x&state=abc"
@@ -456,7 +457,7 @@ func TestBrowserCallEndsBeforeURL(t *testing.T) {
 	g, s := startBrowserGuest(t, nil)
 	st := browserAcceptStream(t, g)
 	st.Close()
-	time.Sleep(50 * time.Millisecond)
+	waittest.Gone(t, "agent.(*agent).browserAccept")
 	run := runTestShim(s.path(guestproto.BrowserSocket), 10*time.Second, testShimURL)
 	st = browserAcceptStream(t, g)
 	if open := readOpen(t, st); open.URL != testShimURL {
@@ -479,8 +480,8 @@ func TestBrowserBadFrame(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := newBrowserListener(ln, g.agent.log, func(*net.UnixConn) guestproto.BrowserOpen {
-		return guestproto.BrowserOpen{Command: "a\x1bb"}
+	bad := newBrowserListener(ln, g.agent.log, func(*net.UnixConn) (guestproto.BrowserOpen, processTerminal) {
+		return guestproto.BrowserOpen{Command: "a\x1bb"}, processTerminal{}
 	})
 	browsers.mu.Lock()
 	old := browsers.m[g.agent]

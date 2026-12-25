@@ -56,6 +56,12 @@ func (rt *runtime) agentStateLoop() {
 	if rt.agentHelper() {
 		return
 	}
+	// The guest agent refuses the call while its boot steps run.
+	select {
+	case <-rt.ready:
+	case <-rt.ctx.Done():
+		return
+	}
 	backoff := agentStateBackoffMin
 	failures := 0
 	for {

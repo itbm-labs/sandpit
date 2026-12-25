@@ -55,6 +55,7 @@
 //     for example SANDPIT_E2E_EUID, SANDPIT_E2E_PORTSRV,
 //     SANDPIT_E2E_SSHAGENT and SANDPIT_E2E_FSBENCH. When it is not set,
 //     staticProgram builds the program with go.
+//   - SANDPIT_E2E_BASE_TEMPLATE: the template of BenchmarkStart/base.
 //   - SANDPIT_E2E_DOCKER_TEMPLATE: the template of the Docker Engine tests.
 //     The default is defaultDockerTemplate.
 //   - SANDPIT_E2E_GIT_TEMPLATE: the template of the clone mode tests. The
@@ -62,6 +63,13 @@
 //   - SANDPIT_E2E_AGENT_TEMPLATES: the templates of the agent smoke tests,
 //     as AGENT=REF items with commas between them. A smoke test skips
 //     when its agent is not in the list.
+//   - SANDPIT_E2E_BASE_TEMPLATES: the base templates of TestBaseTemplates,
+//     as NAME=REF items with commas between them. The names are slim,
+//     docker and full.
+//   - SANDPIT_E2E_LOGS: a folder. When a test fails, or the shared daemon
+//     does not start or stop, the harness copies the logs of the daemon, of
+//     the microVM helpers and of the plug-ins to this folder. CI sets it,
+//     and keeps the folder as an artefact.
 //   - SANDPIT_TEST_REQUIRE_IPV6: when it is set (to a value that is not
 //     empty), a host with no IPv6 makes a test of IPv6 fail and not skip.
 //

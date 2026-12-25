@@ -69,8 +69,10 @@ type mirrorReq struct {
 	start time.Time
 
 	mu sync.Mutex
-	// hops counts the requests to registries.
-	hops int
+	// hops counts the requests to registries, and connected tells that one
+	// of them got a connection.
+	hops      int
+	connected bool
 	// allow is the first allowed hop, the registry itself. deny is the
 	// first denied hop.
 	allow, deny *mirrorHop
@@ -104,6 +106,16 @@ func (rq *mirrorReq) note(h mirrorHop) {
 	}
 }
 
+// setConnected tells that a request got a connection to a registry.
+func (rq *mirrorReq) setConnected() {
+	if rq == nil {
+		return
+	}
+	rq.mu.Lock()
+	rq.connected = true
+	rq.mu.Unlock()
+}
+
 // setRemote keeps ip, the address of a connection to label and port, when
 // they are the host and the port of the first allowed hop.
 func (rq *mirrorReq) setRemote(label string, port uint16, ip netip.Addr) {
@@ -115,6 +127,18 @@ func (rq *mirrorReq) setRemote(label string, port uint16, ip netip.Addr) {
 		rq.remote = ip
 	}
 	rq.mu.Unlock()
+}
+
+// live writes the registry of the request into the record of an open
+// connection, when the mirror asked one.
+func (rq *mirrorReq) live(r *audit.Record) {
+	rq.mu.Lock()
+	defer rq.mu.Unlock()
+	if rq.allow == nil {
+		return
+	}
+	r.Host, r.Port, r.RuleID = cleanText(rq.allow.label, 260), rq.allow.port, rq.allow.dec.RuleID
+	r.IP = addrString(rq.remote)
 }
 
 // setAccess keeps the Access that the mirror gives at the end of the
@@ -309,6 +333,7 @@ func (mc *mirrorConn) RoundTrip(req *http.Request) (*http.Response, error) {
 		mc.dropDenied(ctx, u)
 	}
 	trace := &httptrace.ClientTrace{GotConn: func(ci httptrace.GotConnInfo) {
+		rq.setConnected()
 		ip, ok := remoteIP(ci.Conn)
 		if !ok || u.isHostService() {
 			// A connection through the upstream proxy for a name has no
@@ -381,7 +406,7 @@ func (mc *mirrorConn) dial(ctx context.Context, network, addr string) (net.Conn,
 func (f *flow) serveMirror(conn net.Conn) {
 	mc := newMirrorConn(f)
 	defer mc.close()
-	h := f.g.opts.Mirror.SandboxHandler(f.sb.Name, mc, mc.recCurrent)
+	h := f.mirrorHandler(mc, mc.recCurrent)
 	tracked := newTrackedConn(conn)
 	var active activeCount
 	srv := &http.Server{
@@ -420,6 +445,13 @@ func (f *flow) serveMirrorRequest(w http.ResponseWriter, r *http.Request, h http
 	defer stopWatch()
 	// The record is written also when the handler panics.
 	defer f.auditMirror(rq, r, cw)
+	open := f.record(audit.PathMirror, netconf.MirrorName, netip.Addr{}, netconf.MirrorPort, policy.Decision{Action: policy.Allow, RuleID: ruleMirror})
+	open.Method = cleanText(r.Method, 32)
+	open.Path = cleanText(requestPath(r), 2048)
+	defer f.opened(open, rq.start, func(rec *audit.Record) {
+		rq.live(rec)
+		rec.BytesReceived = cw.n.Load()
+	})()
 	h.ServeHTTP(cw, r.WithContext(ctx))
 }
 
@@ -444,14 +476,30 @@ func (f *flow) serveMirrorForward(w http.ResponseWriter, r *http.Request) {
 		rec.Status = http.StatusForbidden
 		rec.DurationMS = time.Since(start).Milliseconds()
 		f.audit(rec)
-		writeBlocked(w, netconf.MirrorName, d.RuleID, d.Reason, false)
+		writeBlocked(w, block{host: netconf.MirrorName, ruleID: d.RuleID, reason: d.Reason}, false)
 		return
 	}
 	mc := newMirrorConn(f)
 	defer mc.close()
 	rq := newMirrorReq()
-	h := f.g.opts.Mirror.SandboxHandler(f.sb.Name, mc, rq.setAccess)
+	h := f.mirrorHandler(mc, rq.setAccess)
 	f.serveMirrorRequest(w, r, h, rq)
+}
+
+// mirrorHandler returns the handler of the mirror for the sandbox.
+func (f *flow) mirrorHandler(up http.RoundTripper, rec func(mirror.Access)) http.Handler {
+	h := f.g.opts.Mirror.SandboxHandler(f.sb.Name, up, rec)
+	if f.sb.LocalImages == nil {
+		return h
+	}
+	builder := f.g.opts.Mirror.BuilderHandler(f.sb.Name, up, rec)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if f.sb.LocalImages() {
+			builder.ServeHTTP(w, r)
+			return
+		}
+		h.ServeHTTP(w, r)
+	})
 }
 
 // connectMirror handles CONNECT to netconf.MirrorName on the forward
@@ -459,7 +507,7 @@ func (f *flow) serveMirrorForward(w http.ResponseWriter, r *http.Request) {
 func (f *flow) connectMirror(w http.ResponseWriter, port uint16) {
 	if d, ok := f.mirrorOff(port, true); !ok {
 		f.denyConn(audit.PathForward, netconf.MirrorName, netip.Addr{}, port, d)
-		writeBlocked(w, netconf.MirrorName, d.RuleID, d.Reason, true)
+		refuseBlocked(w, block{host: netconf.MirrorName, ruleID: d.RuleID, reason: d.Reason})
 		return
 	}
 	conn, brw, err := http.NewResponseController(w).Hijack()
@@ -506,15 +554,16 @@ func isMirrorHost(urlHost string) bool {
 // auditMirror writes the audit record of one guest request to the mirror.
 // A request that went to a registry has the decision of the policy for the
 // registry, or the first deny. A request that the mirror answered with no
-// request to a registry has the rule ruleMirror, and the rate limit of the
-// sandbox applies to it, because it costs the guest almost nothing.
+// request to a registry has the rule ruleMirror. The rate limit of the sandbox
+// applies to each request with no connection to a registry, because it costs
+// the guest almost nothing.
 func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 	rq.mu.Lock()
 	var a mirror.Access
 	if rq.access != nil {
 		a = *rq.access
 	}
-	hops, allow, deny, remote := rq.hops, rq.allow, rq.deny, rq.remote
+	hops, connected, allow, deny, remote := rq.hops, rq.connected, rq.allow, rq.deny, rq.remote
 	rq.mu.Unlock()
 
 	host, port := netconf.MirrorName, uint16(netconf.MirrorPort)
@@ -547,6 +596,8 @@ func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 		switch {
 		case a.Kind == mirror.KindPing:
 			rec.Reason = "The registry mirror answered the version check itself."
+		case a.Local:
+			rec.Reason = fmt.Sprintf("The registry mirror sent %s from the template store of the host, with no request to a registry.", what)
 		case a.Cached:
 			rec.Reason = fmt.Sprintf("The registry mirror sent %s from its cache, with no request to a registry. The policy of the sandbox let the mirror reach this repository in the last %s.", what, mirror.TagTTL)
 		case a.Kind == mirror.KindOther || a.Kind == "":
@@ -574,11 +625,14 @@ func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 	rec.Method = cleanText(r.Method, 32)
 	rec.Path = cleanText(requestPath(r), 2048)
 	rec.Status = cw.status
-	rec.BytesReceived = cw.n
+	rec.BytesReceived = cw.n.Load()
 	rec.DurationMS = time.Since(rq.start).Milliseconds()
-	if hops > 0 {
+	switch {
+	case connected || deny != nil:
 		rec = f.audit(rec)
-	} else {
+	case hops > 0 && cw.status >= 400:
+		rec = f.auditFailed(rec)
+	default:
 		rec = f.auditRateLimited(rec)
 	}
 	f.log.Debug("gateway: mirror request", "host", rec.Host, "kind", a.Kind, "status", rec.Status, "cached", a.Cached, "rule", rec.RuleID)
@@ -588,15 +642,7 @@ func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 // sandbox, also for an allow decision.
 func (f *flow) auditRateLimited(r audit.Record) audit.Record {
 	r = f.redact(r)
-	g := f.g
-	if g.opts.Audit == nil {
-		return r
-	}
-	if f.st.limiter.take(time.Now()) {
-		g.audit(r)
-		return r
-	}
-	f.st.limiter.count(r, func() { g.flushAudit(r.Sandbox, f.st) })
+	f.g.auditCounted(f.st, r)
 	return r
 }
 

@@ -57,7 +57,7 @@ func withAWS(h *harness) {
 	defer h.srv.Unlock()
 	h.srv.Services = append(h.srv.Services, api.Service{
 		Name: "aws", Env: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"},
-		Hosts: []string{"bedrock-runtime.*.amazonaws.com"}, Injection: ptr("sigv4"), Phase: 2, Available: ptr(true),
+		Hosts: []string{"bedrock-runtime.*.amazonaws.com"}, Injection: ptr("sigv4"), Available: ptr(true),
 	})
 }
 
@@ -102,11 +102,11 @@ func TestSecretSetAWSPrompt(t *testing.T) {
 
 	// An empty part, and --no-input.
 	term = &seqTerm{fakeTerm: &fakeTerm{isTerm: true}, answers: []string{testAWSKeyID, ""}}
-	if code := h.runTerm(term, "secret", "set", "aws"); code != 1 || !strings.Contains(h.errs(), "the secret access key is empty") {
+	if code := h.runTerm(term, "secret", "set", "aws"); code != 125 || !strings.Contains(h.errs(), "the secret access key is empty") {
 		t.Errorf("empty secret key: exit %d, %q", code, h.errs())
 	}
 	term = &seqTerm{fakeTerm: &fakeTerm{isTerm: true}, answers: []string{testAWSKeyID, testAWSSecret, ""}}
-	if code := h.runTerm(term, "--no-input", "secret", "set", "aws"); code != 1 || !strings.Contains(h.errs(), "--value-stdin") || len(term.answers) != 3 {
+	if code := h.runTerm(term, "--no-input", "secret", "set", "aws"); code != 125 || !strings.Contains(h.errs(), "--value-stdin") || len(term.answers) != 3 {
 		t.Errorf("--no-input: exit %d, %q", code, h.errs())
 	}
 
@@ -146,7 +146,7 @@ func TestSecretImportEnvAWS(t *testing.T) {
 		t.Errorf("import-env with no token: %d fields", len(k))
 	}
 	delete(h.env, "AWS_SECRET_ACCESS_KEY")
-	if code := h.run("secret", "import-env", "AWS_ACCESS_KEY_ID"); code != 1 || !strings.Contains(h.errs(), "AWS_SECRET_ACCESS_KEY is not set") {
+	if code := h.run("secret", "import-env", "AWS_ACCESS_KEY_ID"); code != 125 || !strings.Contains(h.errs(), "AWS_SECRET_ACCESS_KEY is not set") {
 		t.Errorf("no secret key: exit %d, %q", code, h.errs())
 	}
 	// Another variable with --service aws holds the JSON.

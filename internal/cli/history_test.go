@@ -68,7 +68,7 @@ func TestHistoryShowAndExport(t *testing.T) {
 	if err != nil || fi.Size() == 0 || hostOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Errorf("the file = %v, %v", fi, err)
 	}
-	h.mustRun(1, "history", "export", histOne, "-o", file)
+	h.mustRun(125, "history", "export", histOne, "-o", file)
 	if !strings.Contains(h.errs(), "exists") {
 		t.Errorf("stderr %q", h.errs())
 	}
@@ -84,7 +84,7 @@ func TestHistoryPrune(t *testing.T) {
 	if h.out() != histTwo+"\n" || len(h.srv.HistoryIDs()) != 2 {
 		t.Errorf("dry run: %q, %v", h.out(), h.srv.HistoryIDs())
 	}
-	h.mustRun(1, "history", "prune", "--older-than", "2d", "--no-input")
+	h.mustRun(125, "history", "prune", "--older-than", "2d", "--no-input")
 	h.mustRun(0, "history", "prune", "--older-than", "2d", "-f")
 	if ids := h.srv.HistoryIDs(); !slices.Equal(ids, []string{histOne}) {
 		t.Errorf("after prune: %v", ids)
@@ -106,25 +106,35 @@ func TestHistoryRestore(t *testing.T) {
 	h.mustRun(125, "history", "restore", histOne, "box")
 }
 
-func TestRunContinue(t *testing.T) {
+// TestRunContinueFromHistory: a new sandbox gets the last conversation that
+// can go on from the history, before the agent starts.
+func TestRunContinueFromHistory(t *testing.T) {
 	h := newHarness(t)
 	ws := h.workspace("app")
 	h.addHistory(ws)
 	h.mustRun(0, "run", "claude", ws, "-d", "--continue", "--", "--verbose")
 	var req api.SandboxCreate
 	h.body("POST", "/v1/sandboxes", &req)
-	if req.AgentArgs == nil || !slices.Equal(*req.AgentArgs, []string{"--continue", "--verbose"}) {
-		t.Errorf("agent arguments %v", req.AgentArgs)
+	if req.AgentArgs != nil || req.StartAgent == nil || *req.StartAgent {
+		t.Errorf("the sandbox keeps the arguments %v, or it starts the agent too early", req.AgentArgs)
 	}
 	if len(h.srv.Restored(histTwo)) != 1 || len(h.srv.Restored(histOne)) != 0 {
 		t.Errorf("restored: %v, %v", h.srv.Restored(histOne), h.srv.Restored(histTwo))
 	}
-	if !strings.Contains(h.errs(), `"add a test"`) {
+	x := h.srv.Execs[h.srv.Restored(histTwo)[0]+".agent"]
+	if x == nil || !slices.Equal(x.Cmd, []string{"claude", "--continue", "--verbose"}) || x.Resumed == nil || !*x.Resumed {
+		t.Errorf("the agent session = %+v", x)
+	}
+	if !strings.Contains(h.errs(), `Continuing the conversation "add a test" of sandbox gone (2 days ago).`) || strings.Contains(h.errs(), "a new one") {
 		t.Errorf("stderr %q", h.errs())
 	}
-	// The sandbox exists now.
+	// The sandbox exists now, and has its own conversation.
+	h.mustRun(0, "stop", "claude-app")
+	h.srv.Lock()
+	x.Running = false
+	h.srv.Unlock()
 	h.mustRun(0, "run", "claude", ws, "-d", "--continue")
-	if !strings.Contains(h.errs(), "has its own conversations") || len(h.srv.Restored(histTwo)) != 1 {
+	if strings.Contains(h.errs(), "Continuing the conversation") || strings.Contains(h.errs(), "a new one") || len(h.srv.Restored(histTwo)) != 1 {
 		t.Errorf("stderr %q", h.errs())
 	}
 }
@@ -132,14 +142,22 @@ func TestRunContinue(t *testing.T) {
 func TestRunContinueWithNoHistory(t *testing.T) {
 	h := newHarness(t)
 	ws := h.workspace("app")
+	h.addHistory("/another/folder")
 	h.mustRun(0, "run", "claude", ws, "-d", "--continue")
 	var req api.SandboxCreate
 	h.body("POST", "/v1/sandboxes", &req)
-	if req.AgentArgs != nil && len(*req.AgentArgs) > 0 || !strings.Contains(h.errs(), "The agent starts a new one") {
+	if req.AgentArgs != nil || !strings.Contains(h.errs(), "The agent claude has no earlier conversation in sandbox claude-app, so it starts a new one.") {
 		t.Errorf("agent arguments %v, stderr %q", req.AgentArgs, h.errs())
 	}
-	h.mustRun(1, "run", "claude", "-d", "--continue", "--mode", "mountless", "--name", "x")
-	h.mustRun(1, "run", "shell", ws, "-d", "--continue")
+	// A sandbox with no folder has no history of a folder.
+	h.mustRun(0, "run", "claude", "-d", "--continue", "--mode", "mountless", "--name", "x")
+	if !strings.Contains(h.errs(), "so it starts a new one") {
+		t.Errorf("mountless: stderr %q", h.errs())
+	}
+	if n := len(h.srv.Restored(histOne)) + len(h.srv.Restored(histTwo)); n != 0 {
+		t.Errorf("%d restores", n)
+	}
+	h.mustRun(125, "run", "shell", ws, "-d", "--continue")
 }
 
 func TestRemoveAndHistory(t *testing.T) {
@@ -180,7 +198,7 @@ func TestRmAsksForLostConversations(t *testing.T) {
 	add("a", api.SandboxStateStopped, ptr(gap))
 	add("b", api.SandboxStateStopped, nil)
 	add("c", api.SandboxStateRunning, ptr(gap))
-	h.mustRun(1, "rm", "a")
+	h.mustRun(125, "rm", "a")
 	if !strings.Contains(h.errs(), gap) || !strings.Contains(h.errs(), "Hint: Run: sandpit rm -f a (to copy the conversations first, start the sandbox and stop it again)") {
 		t.Errorf("stderr = %q", h.errs())
 	}

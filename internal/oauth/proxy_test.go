@@ -17,8 +17,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // The secrets of the proxy tests. Each test checks that no answer, log line
@@ -337,15 +339,7 @@ func (fx *proxyFixture) putRecord(t *testing.T, scope, origin string, expiresIn 
 
 // events returns the events that the bus has sent so far.
 func (fx *proxyFixture) events() []events.Event {
-	var out []events.Event
-	for {
-		select {
-		case e := <-fx.evs:
-			out = append(out, e)
-		case <-time.After(50 * time.Millisecond):
-			return out
-		}
-	}
+	return waittest.Drain(fx.evs, 50*time.Millisecond)
 }
 
 // checkClean fails when a secret of the tests is in s.
@@ -701,6 +695,30 @@ func TestProxyRefusesRequests(t *testing.T) {
 	}
 }
 
+// TestProxyOnlyInjected checks that credentials.only_injected refuses a login
+// of the guest, and that credentials.own_key_hosts lets it pass.
+func TestProxyOnlyInjected(t *testing.T) {
+	fx := newProxyFixture(t, false)
+	keys := config.Credentials{OnlyInjected: true}
+	fx.px.settings = func() config.Settings { return config.Settings{Credentials: keys} }
+	ct, body := fx.codeExchange(fx.prov.ClientID)
+	_, _, err := fx.do(t, fx.sb, "POST", fx.tokenPath(), ct, body)
+	var be *BlockedError
+	if !isBlocked(err, 400, "access_denied") || !errors.As(err, &be) || !strings.Contains(string(be.Body), `sandpit secret login anthropic`) {
+		t.Errorf("login: %v", err)
+	}
+	fx.up.mu.Lock()
+	n := len(fx.up.codes)
+	fx.up.mu.Unlock()
+	if _, err := fx.store.Get(pxSandbox, "anthropic"); n != 0 || !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("the provider got %d code exchanges, and the record gives %v", n, err)
+	}
+	keys.OwnKeyHosts = []string{"127.0.0.1", "localhost"}
+	if resp, out, err := fx.do(t, fx.sb, "POST", fx.tokenPath(), ct, body); err != nil || resp.StatusCode != 200 {
+		t.Errorf("login at a host of own_key_hosts: %v %s", err, out)
+	}
+}
+
 // isBlocked tells if err is a *BlockedError with the status and the error
 // code in its body.
 func isBlocked(err error, status int, code string) bool {
@@ -731,6 +749,29 @@ func TestProxyKeepsSandboxAPIKey(t *testing.T) {
 	defer fx.up.mu.Unlock()
 	if len(fx.up.codes) != 0 {
 		t.Error("the code exchange went to the provider")
+	}
+}
+
+// accountStore is a store in which each sandbox has the account work.
+type accountStore struct{ secrets.Store }
+
+func (accountStore) Account(string, string) string { return "work" }
+
+// TestProxyRecordScopeAccount checks that a sandbox with an account uses the
+// login of the account, and never the global login.
+func TestProxyRecordScopeAccount(t *testing.T) {
+	fx := newProxyFixture(t, false)
+	fx.putRecord(t, secrets.ScopeGlobal, OriginHost, time.Hour)
+	p := &Proxy{store: accountStore{fx.store}}
+	if scope, err := p.recordScope(pxSandbox, "anthropic"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Errorf("scope %q, %v; want no record", scope, err)
+	}
+	fx.putRecord(t, secrets.AccountScope("work"), OriginHost, time.Hour)
+	if scope, err := p.recordScope(pxSandbox, "anthropic"); err != nil || scope != secrets.AccountScope("work") {
+		t.Errorf("scope %q, %v", scope, err)
+	}
+	if scope, err := (&Proxy{store: fx.store}).recordScope(pxSandbox, "anthropic"); err != nil || scope != secrets.ScopeGlobal {
+		t.Errorf("with no account: scope %q, %v", scope, err)
 	}
 }
 

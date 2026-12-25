@@ -10,7 +10,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/itbm-labs/sandpit/internal/realpath"
+	"github.com/itbm-labs/sandpit/internal/atomicfile"
 )
 
 // The policy file marks a rule that an approval added with the key
@@ -184,14 +184,18 @@ func parseRuleNode(n *yaml.Node, kind ruleFileKind) (*cRule, error) {
 			if err != nil {
 				return nil, err
 			}
-			if s != string(KindNetwork) && s != string(KindHTTP) {
-				return nil, nodeErr(v, "%s must be network or http, not %q", key, s)
+			if s != string(KindNetwork) && s != string(KindHTTP) && s != string(KindGroup) {
+				return nil, nodeErr(v, "%s must be network, http or group, not %q", key, s)
 			}
 			action = &key
 			r.Action = Action(key)
 			r.Kind = Kind(s)
 		case "hosts":
 			if r.Hosts, err = stringList(v, key); err != nil {
+				return nil, err
+			}
+		case "groups":
+			if r.Groups, err = stringList(v, key); err != nil {
 				return nil, err
 			}
 		case "methods":
@@ -229,11 +233,14 @@ func parseRuleNode(n *yaml.Node, kind ruleFileKind) (*cRule, error) {
 			}
 			source = &s
 		default:
-			return nil, nodeErr(k, "unknown key %q; the keys are allow, deny, hosts, methods, paths, sandbox, id and source", key)
+			return nil, nodeErr(k, "unknown key %q; the keys are allow, deny, hosts, groups, methods, paths, sandbox, id and source", key)
 		}
 	}
 	if action == nil {
 		return nil, nodeErr(n, "a rule must have allow or deny, for example allow: network")
+	}
+	if r.Kind == KindGroup && len(r.Hosts) > 0 {
+		return nil, nodeErr(n, "a group rule has groups, not hosts; write the hosts into a network rule")
 	}
 	idPrefix := "r-"
 	if kind == ruleFilePreset {
@@ -315,9 +322,11 @@ func nodeErr(n *yaml.Node, format string, args ...any) error {
 const fileHeader = `Sandpit network policy.
 default: allow-all | balanced | deny-all
 Each rule has "allow: network|http" or "deny: network|http", and hosts.
-HTTP rules can also have methods and paths. "sandbox" limits a rule to one
-sandbox. "source: approval" marks a rule that an approval added, and
-"source: env" a rule of an environment file (it needs a sandbox).`
+HTTP rules can also have methods and paths. A rule with "allow: group" has
+groups in the place of hosts ("sandpit policy groups" lists them).
+"sandbox" limits a rule to one sandbox. "source: approval" marks a rule that
+an approval added, and "source: env" a rule of an environment file (it needs a
+sandbox).`
 
 func marshalFile(f *File) ([]byte, error) {
 	preset, rules, err := f.compiled()
@@ -430,7 +439,11 @@ func fileNode(preset Preset, rules []*cRule) *yaml.Node {
 		m := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 		add := func(k string, v *yaml.Node) { m.Content = append(m.Content, str(k), v) }
 		add(string(r.Action), str(string(r.Kind)))
-		add("hosts", flow(r.Hosts, true))
+		if r.Kind == KindGroup {
+			add("groups", flow(r.Groups, false))
+		} else {
+			add("hosts", flow(r.Hosts, true))
+		}
 		if len(r.Methods) > 0 {
 			add("methods", flow(r.Methods, false))
 		}
@@ -474,48 +487,12 @@ func readPolicyFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// writeFileAtomic writes data to a temporary file in the folder of path,
-// and renames it to path. The file has mode 0600. When path is a symbolic
+// writeFileAtomic replaces the file at path in one step, with mode 0600. It
+// makes the folder with mode 0700 if necessary. When path is a symbolic
 // link, it replaces the target of the link.
-func writeFileAtomic(path string, data []byte) (err error) {
-	target := path
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		if real, err := realpath.Eval(path); err == nil {
-			target = real
-		}
-	}
-	dir := filepath.Dir(target)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+func writeFileAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer func() {
-		if err != nil {
-			tmp.Close()
-			os.Remove(tmp.Name())
-		}
-	}()
-	if err = tmp.Chmod(0o600); err != nil {
-		return err
-	}
-	if _, err = tmp.Write(data); err != nil {
-		return err
-	}
-	if err = tmp.Sync(); err != nil {
-		return err
-	}
-	if err = tmp.Close(); err != nil {
-		return err
-	}
-	if err = os.Rename(tmp.Name(), target); err != nil {
-		return err
-	}
-	if d, derr := os.Open(dir); derr == nil {
-		d.Sync() //nolint:errcheck // Best effort: the rename is done.
-		d.Close()
-	}
-	return nil
+	return atomicfile.Write(path, data, 0o600)
 }

@@ -32,9 +32,10 @@ and runs docker buildx build with the kit frontend of the Kit
 Specification. The frontend builds the content recipe, checks the kit and
 adds the descriptor to the image. A set (kind: set) gets the kits that it
 names and becomes one workload or mixin kit. Then build copies the kit out
-to this computer and sends it to the kit store of the daemon. At the end it
-removes the builder sandbox. The builder sandbox uses the network policy of
-the host, so the policy must allow Docker Hub (for the frontend) and the
+to this computer and sends it to the kit store of the daemon. The daemon
+keeps the builder sandbox with the build cache for the next build of DIR
+(see sandpit template cache). The builder sandbox uses the network policy
+of the host, so the policy must allow Docker Hub (for the frontend) and the
 registries of the images that the kit uses.
 
 Without -t, the kit gets the reference sandpit.invalid/kit/NAME:HASH. HASH
@@ -65,10 +66,10 @@ Examples:
 
 Flags:
       --arg stringArray   build argument of the kit NAME=VALUE (repeatable)
-      --base string       template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default (default "ghcr.io/itbm-labs/sandpit/base:1")
+      --base string       template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim)
       --keep              keep the builder sandbox after the build, to look for errors
       --layout string     also write the kit as an OCI layout to the folder OUT on this computer
-      --no-cache          build again, also when the kit store has the kit of an earlier build
+      --no-cache          build again with no build cache, also when the kit store has the kit of an earlier build
   -t, --tag string        reference of the kit, for example my-kit:1 (default sandpit.invalid/kit/NAME:HASH)
 
 == sandpit kit grant ==
@@ -184,9 +185,6 @@ Selection shows the kit state of a sandbox: its kits with the names of
 their arguments, the kit phase, the capability requests that the daemon
 selected and skipped, and the permissions of the sandbox. A skipped request
 shows the reason. The argument values never show.
-
-Flags:
-      --json   print the kit state as JSON (the same as --format json)
 
 == sandpit kit volumes ==
 Use: volumes

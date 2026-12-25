@@ -18,6 +18,9 @@ type Spec struct {
 	// Locked is true for a sink of the organisation policy. The user
 	// cannot change or remove such a sink.
 	Locked bool
+	// Problem tells why the sink cannot run, or is empty. The manager
+	// disables such a sink.
+	Problem string
 }
 
 // equal tells if two specs give the same sink. It compares all fields, so
@@ -28,7 +31,8 @@ func (s Spec) equal(o Spec) bool { return reflect.DeepEqual(s, o) }
 // policy (org), for Manager.Apply. The sinks of the organisation come
 // first and are locked. A user sink with the name of an organisation sink
 // is not in the result: the organisation sink replaces it. Specs returns
-// the names of the user sinks that it removed.
+// the names of the user sinks that it removed. A user sink with an error
+// (config.SinkProblems) has a Problem.
 func Specs(user, org []config.EventSink) (specs []Spec, replaced []string) {
 	names := make(map[string]bool, len(org))
 	for _, e := range org {
@@ -38,13 +42,16 @@ func Specs(user, org []config.EventSink) (specs []Spec, replaced []string) {
 		names[e.Name] = true
 		specs = append(specs, Spec{EventSink: e, Locked: true})
 	}
-	for _, e := range user {
-		if names[e.Name] {
+	problems := config.SinkProblems(user)
+	for i, e := range user {
+		sp := Spec{EventSink: e}
+		if err := problems[i]; err != nil {
+			sp.Problem = err.Error()
+		} else if names[e.Name] {
 			replaced = append(replaced, e.Name)
 			continue
 		}
-		names[e.Name] = true
-		specs = append(specs, Spec{EventSink: e})
+		specs = append(specs, sp)
 	}
 	return specs, replaced
 }
@@ -60,6 +67,7 @@ var eventTypes = []string{
 	events.TypeAlert,
 	events.TypeOperation,
 	events.TypePortState,
+	events.TypePortListen,
 	events.TypeSSHSignature,
 	events.TypeReview,
 	events.TypeOAuthBrowser,
@@ -155,7 +163,7 @@ var approvalShape = fields("id", "kind", "sandbox", "host", "ip", "port", "path_
 var shapes = map[string]shape{
 	events.TypeSandboxState: fields("id", "name", "state", "error"),
 	events.TypeNetworkDecision: fields("time", "sandbox", "host", "ip", "port", "path_type", "decision", "rule_id", "reason", "kind",
-		"bytes_sent", "bytes_received", "duration_ms", "method", "path", "status", "mcp_server", "mcp_tool", "mcp_method"),
+		"bytes_sent", "bytes_received", "duration_ms", "method", "path", "status", "count", "since", "mcp_server", "mcp_tool", "mcp_method"),
 	events.TypeApprovalRequested: approvalShape,
 	events.TypeApprovalResolved:  approvalShape,
 	events.TypeAlert:             fields("kind", "message").with("details", field{kind: dict}),
@@ -164,6 +172,7 @@ var shapes = map[string]shape{
 		with("sandbox", field{kind: object, shape: fields("id", "name", "agent", "mode", "backend", "state", "error")}).
 		with("template", field{kind: object, shape: fields("id", "ref", "digest")}),
 	events.TypePortState:           fields("sandbox", "host_ip", "host_port", "guest_port", "protocol", "state", "error"),
+	events.TypePortListen:          fields("sandbox", "guest_port", "state", "process", "agent"),
 	events.TypeSSHSignature:        fields("sandbox", "fingerprint", "comment", "purpose", "decision", "scope"),
 	events.TypeReview:              fields("sandbox", "action", "applied", "discarded", "refused", "conflicts"),
 	events.TypeOAuthBrowser:        fields("sandbox", "decision", "reason", "host", "path", "login", "redirect_port"),

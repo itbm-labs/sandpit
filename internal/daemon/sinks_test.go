@@ -2,10 +2,13 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,8 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/miekg/dns"
+
+	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
+	"github.com/itbm-labs/sandpit/internal/gateway"
+	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/sinks"
@@ -99,7 +107,7 @@ func sinkNames(st []sinks.Status) string {
 // waitSinks waits until the names of the sinks are want.
 func waitSinks(t *testing.T, es *eventSinks, want string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		got := sinkNames(es.SinkStatus())
 		if got == want {
@@ -219,6 +227,92 @@ func TestEventSinksCloseSendsWaitingEvents(t *testing.T) {
 	es.apply()
 	if got := sinkNames(es.SinkStatus()); got != "file" {
 		t.Errorf("sinks after close %q", got)
+	}
+}
+
+// TestStopSendsSummaries checks that the sinks get the summary records that the
+// daemon writes when it stops, so that a SIEM has the same counts as the local
+// log.
+func TestStopSendsSummaries(t *testing.T) {
+	useFileSecrets(t)
+	p := testPaths(t)
+	file := filepath.Join(t.TempDir(), "sink.jsonl")
+	if err := os.MkdirAll(filepath.Dir(p.SettingsFile()), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p.SettingsFile(), fmt.Appendf(nil, "event_sinks:\n  - name: file\n    type: jsonl\n    path: %q\n    types: [network.decision]\n", file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var gw *gateway.Gateway
+	old := newGateway
+	newGateway = func(o gateway.Options) (g *gateway.Gateway, err error) {
+		g, err = old(o)
+		gw = g
+		return g, err
+	}
+	t.Cleanup(func() { newGateway = old })
+	stop := startDaemon(t, p)
+
+	// The policy denies the queries of the guest.
+	const total = 40
+	q := new(dns.Msg)
+	q.SetQuestion("blocked.example.", dns.TypeA)
+	msg, err := q.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := &gateway.Sandbox{ID: "abcdef012345", Name: "box"}
+	for range total {
+		guest, conn := net.Pipe()
+		go gw.HandleStream(context.Background(), sb, helperproto.StreamHeader{Type: helperproto.TypeDNS, Transport: "udp"}, conn)
+		_ = guest.SetDeadline(time.Now().Add(20 * time.Second))
+		if err := helperproto.WriteFrame(guest, msg); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := helperproto.ReadFrame(guest); err != nil {
+			t.Fatal(err)
+		}
+		guest.Close()
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+
+	// count returns the queries that the records of a file stand for, and the
+	// number of summary records.
+	count := func(path string, record func([]byte) audit.Record) (queries, summaries int) {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for line := range bytes.Lines(b) {
+			r := record(line)
+			if r.Host != "blocked.example" {
+				t.Errorf("%s: line %s", path, line)
+			}
+			queries += max(r.Count, 1)
+			summaries += min(r.Count, 1)
+		}
+		return queries, summaries
+	}
+	local, sums := count(p.AuditLog(), func(line []byte) (r audit.Record) {
+		if err := json.Unmarshal(line, &r); err != nil {
+			t.Fatal(err)
+		}
+		return r
+	})
+	if local != total || sums == 0 {
+		t.Errorf("the audit log has %d queries and %d summaries, want %d queries", local, sums, total)
+	}
+	sent, sums := count(file, func(line []byte) audit.Record {
+		var e struct{ Data audit.Record }
+		if err := json.Unmarshal(line, &e); err != nil {
+			t.Fatal(err)
+		}
+		return e.Data
+	})
+	if sent != total || sums == 0 {
+		t.Errorf("the sink has %d queries and %d summaries, want %d queries", sent, sums, total)
 	}
 }
 

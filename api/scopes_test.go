@@ -13,7 +13,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 
-	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/api/spec"
 )
 
 // scopeExtension is the OpenAPI extension that gives the token scope of
@@ -34,28 +34,33 @@ var wantScopes = map[string][]string{
 		"listKits", "inspectKit", "listKitGrants", "listHostMounts", "listVolumes", "getSandboxKit",
 		"getRemoteAccess", "listMcpServers", "getMcpServer", "getSandboxMcp", "getSandboxSSH",
 		"getOrgPolicy", "getPolicyLogOCSF", "listEventSinks", "listSecretHelpers", "listDriverPlugins",
-		"getSandboxDisplay",
+		"getSandboxDisplay", "listGuardAlerts", "listPolicyConnections", "listPolicyGroups", "listAgents", "getAgent",
 		"getUsage", "getSandboxBudget",
 	},
 	"run": {
-		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "createExec", "attachExec",
+		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "restartSandbox", "updateSandbox", "checkSandboxClone", "getSandboxLogs", "pruneTemplates", "createExec", "attachExec",
 		"getFiles", "putFiles", "getSandboxPatch", "postSandboxPatch", "applySandboxChanges",
 		"publishPort", "unpublishPort", "cancelOperation", "pullTemplate", "saveTemplate",
 		"deleteTemplate",
 		"pullKit", "removeKit", "removeHostMount", "removeVolume", "recreateSandbox", "importTemplate",
 		"connectSandboxSSH",
-		"connectSandboxDisplay",
+		"connectSandboxDisplay", "renewLease", "releaseBuilder", "checkModel",
+		"checkSandboxGuards", "getGuardAlert",
 		"listHistory", "removeHistory", "getHistoryTranscript", "getHistoryFiles", "restoreHistory",
 		"putSandboxBudget", "deleteSandboxBudget",
 	},
 	"admin": {
-		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret",
+		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret", "verifySecret",
 		"startSecretLogin", "submitOperationCode", "answerApproval", "clearMirror",
-		"updateDaemonSettings", "shutdownDaemon",
+		"updateDaemonSettings", "shutdownDaemon", "reloadDaemon",
+		"listSettings", "changeSettings", "setLogLevel",
 		"putKitGrant", "deleteKitGrant", "listTokens", "createToken", "deleteToken", "createTLSClient",
 		"getSandboxExportManifest", "exportSandbox", "checkSandboxImport", "importSandbox",
 		"putMcpServer", "deleteMcpServer", "approveMcpServer", "startMcpLogin", "deleteMcpLogin",
 		"reloadOrgPolicy", "putEventSinkCredential", "putSecretHelper", "listSecretHelperKeys",
+		"getDaemonProfile", "clearBuildCache", "exportTemplate", "pushTemplate",
+		"addAgent", "removeAgent", "updateAgent",
+		"restoreGuardAlert", "acceptGuardAlert", "deleteGuardAlert",
 	},
 }
 
@@ -66,14 +71,14 @@ type scopedOp struct {
 
 // readOnlyBodies are the operations that send a request body but change
 // no state.
-var readOnlyBodies = []string{"checkPolicy", "inspectKit"}
+var readOnlyBodies = []string{"checkPolicy", "inspectKit", "checkModel"}
 
-// scopedOps reads the operations from the spec that pkg/api embeds, the
+// scopedOps reads the operations from the spec of package spec, the
 // same spec that the server uses. The list is sorted by path, then by
 // method.
 func scopedOps(t *testing.T) []scopedOp {
 	t.Helper()
-	doc, err := api.GetSwagger()
+	doc, err := spec.GetSpec()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -155,9 +160,9 @@ func TestEveryOperationHasScope(t *testing.T) {
 	}
 }
 
-// TestEmbeddedScopes checks that the spec that pkg/api embeds has the
+// TestEmbeddedScopes checks that the spec of package spec has the
 // operations and the scopes of api/openapi.yaml. A difference means that
-// pkg/api/api.gen.go is out of date: run make generate.
+// pkg/api/spec/spec.gen.go is out of date: run make generate.
 func TestEmbeddedScopes(t *testing.T) {
 	doc, err := openapi3.NewLoader().LoadFromData(OpenAPI)
 	if err != nil {
@@ -165,17 +170,17 @@ func TestEmbeddedScopes(t *testing.T) {
 	}
 	file, embedded := opsOf(t, doc), scopedOps(t)
 	if !slices.Equal(file, embedded) {
-		t.Errorf("the spec in pkg/api differs from api/openapi.yaml: run make generate\nfile:     %v\nembedded: %v", file, embedded)
+		t.Errorf("the spec in pkg/api/spec differs from api/openapi.yaml: run make generate\nfile:     %v\nembedded: %v", file, embedded)
 	}
 }
 
 // TestScopesOfChanges checks some rules that the scope table must keep:
-// each change of the policy, the secrets, the tokens or the daemon
-// settings needs admin, and a read operation never changes state.
+// each change of the policy, the secrets, the tokens, the agents or the
+// daemon settings needs admin, and a read operation never changes state.
 func TestScopesOfChanges(t *testing.T) {
 	for _, op := range scopedOps(t) {
 		change := op.method != "GET" && op.method != "HEAD" && !slices.Contains(readOnlyBodies, op.id)
-		for _, prefix := range []string{"/v1/policy", "/v1/secrets", "/v1/tokens", "/v1/system/settings", "/v1/system/shutdown", "/v1/system/remote", "/v1/mcp"} {
+		for _, prefix := range []string{"/v1/policy", "/v1/secrets", "/v1/tokens", "/v1/system/settings", "/v1/system/shutdown", "/v1/system/remote", "/v1/mcp", "/v1/agents"} {
 			if change && strings.HasPrefix(op.path, prefix) && op.scope != "admin" {
 				t.Errorf("%s (%s %s) changes state under %s, so it needs admin, not %s", op.id, op.method, op.path, prefix, op.scope)
 			}

@@ -8,14 +8,14 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
-	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
@@ -29,6 +29,8 @@ type envUpFlags struct {
 	yes      bool
 	dryRun   bool
 	recreate bool
+	// allowSensitive accepts the home folder and the folders with keys.
+	allowSensitive bool
 }
 
 // envDownFlags are the flags of "sandpit env down".
@@ -67,6 +69,10 @@ these entries.
 Up looks for sandpit.yaml in the current folder, then in each parent
 folder. The search stops after the first folder that has .git, or at your
 home folder. Give another file with -f FILE.
+
+A file sandpit.local.yaml next to sandpit.yaml holds your own values, for
+example other host ports. Up and down merge it with sandpit.yaml. Do not
+add this file to version control.
 
 An agent in a sandbox can change the file. So up shows the plan and asks
 before it applies a file that is new, or that changed after you accepted
@@ -107,6 +113,7 @@ The output has one row for each entry: KEY, NAME, STATE and ACTION.`,
 		RunE: func(cmd *cobra.Command, args []string) error { return a.envUp(cmd, args, o) },
 	}
 	fs := cmd.Flags()
+	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted")
 	fs.StringVarP(&o.file, "file", "f", "", "path of the environment file (default: sandpit.yaml in this folder or in a parent folder)")
 	fs.BoolVar(&o.yes, "yes", false, "accept the plan and answer yes to each question; up still asks for secret values")
 	fs.BoolVar(&o.dryRun, "dry-run", false, "show the plan and change nothing")
@@ -169,9 +176,15 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	}
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
+	a.warnTrackedLocal(ctx, f)
 	plan, err := envfile.NewPlan(ctx, c, f, keys)
 	if err != nil {
 		return envError(err)
+	}
+	for _, it := range plan.Items {
+		if err := a.checkBaseTemplate(ctx, c, str(it.Request.Template)); err != nil {
+			return err
+		}
 	}
 	store, err := a.envTrustStore()
 	if err != nil {
@@ -215,11 +228,20 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 				return err
 			}
 			if !ok {
-				return &cmdError{msg: "cancelled"}
+				return errDeclined
 			}
 		}
 		if err := store.Trust(f.Path, plan.Digest); err != nil {
 			return &sandpitError{msg: "cannot write the trust store: " + err.Error()}
+		}
+	}
+	// Before the first change, so that a refused folder changes nothing.
+	for _, it := range plan.Creates(o.recreate) {
+		if o.allowSensitive {
+			it.Request.AllowSensitiveFolders = ptr(true)
+		}
+		if err := a.allowSensitive(ctx, c, &it.Request); err != nil {
+			return err
 		}
 	}
 	out := &envOutput{a: a}
@@ -228,8 +250,8 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 		Output:   out,
 		Recreate: o.recreate,
 		Yes:      o.yes,
-		BeforeCreate: func(ctx context.Context, req api.SandboxCreate) error {
-			return a.ensureOfficial(ctx, c, req)
+		CreateError: func(ctx context.Context, err error) error {
+			return a.officialError(ctx, c, err)
 		},
 	})
 	out.flush()
@@ -268,7 +290,7 @@ func (a *app) envDown(cmd *cobra.Command, keys []string, o envDownFlags) error {
 	out.flush()
 	switch {
 	case errors.Is(err, envfile.ErrDeclined):
-		return &cmdError{msg: "cancelled"}
+		return errDeclined
 	case errors.Is(err, envfile.ErrNeedInput):
 		return &sandpitError{msg: err.Error(), hint: "Run: " + envCommand("down", f, o.file != "", keys, "--rm --yes", false)}
 	}
@@ -322,6 +344,19 @@ func (a *app) loadEnvFile(cmd *cobra.Command, file string, keys []string) (*envf
 		}
 	}
 	return f, nil
+}
+
+// warnTrackedLocal shows a warning when Git tracks the local file of f. The
+// values of one person are not for the other persons of the project.
+func (a *app) warnTrackedLocal(ctx context.Context, f *envfile.File) {
+	if f.Local == "" {
+		return
+	}
+	// With no git and with no work tree, there is nothing to tell.
+	if tracked, err := workspace.IsTracked(ctx, f.Local); err == nil && tracked {
+		a.warnf("Git tracks %s, a file for your own values. Run: git rm --cached %s. Then add %s to .gitignore.",
+			clean(f.Local), shellquote.Word(f.Local), envfile.LocalFileName)
+	}
 }
 
 // envError returns an error of NewPlan. An error of the daemon keeps its
@@ -379,10 +414,10 @@ func (p envPrompter) Secret(ctx context.Context, prompt string) (string, error) 
 	return string(bytes.TrimSpace(b)), nil
 }
 
-// askYesNo asks a yes or no question on stderr and reads the answer from
-// stdin. The read runs in a goroutine, so that Ctrl-C stops the wait.
-func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
-	fmt.Fprintf(a.errOut, "%s [y/N] ", clean(question))
+// readAnswer is readLine for a context of signalContext. The read runs in a
+// goroutine, so that Ctrl-C stops the wait. The error is then the one of the
+// context.
+func (a *app) readAnswer(ctx context.Context) (string, error) {
 	type result struct {
 		ans string
 		err error
@@ -392,18 +427,27 @@ func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
 		ans, err := a.readLine()
 		ch <- result{ans, err}
 	}()
-	var r result
 	select {
-	case r = <-ch:
+	case r := <-ch:
+		return r.ans, r.err
 	case <-ctx.Done():
-		fmt.Fprintln(a.errOut)
-		return false, ctx.Err()
+		return "", ctx.Err()
 	}
-	if r.err != nil {
+}
+
+// askYesNo asks a yes or no question on stderr and reads the answer from
+// stdin.
+func (a *app) askYesNo(ctx context.Context, question string) (bool, error) {
+	fmt.Fprintf(a.errOut, "%s [y/N] ", clean(question))
+	ans, err := a.readAnswer(ctx)
+	if err != nil {
 		fmt.Fprintln(a.errOut)
-		return false, &cmdError{msg: "no answer: " + r.err.Error()}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return false, &cmdError{msg: "no answer: " + err.Error()}
 	}
-	switch strings.ToLower(r.ans) {
+	switch strings.ToLower(ans) {
 	case "y", "yes":
 		return true, nil
 	}
@@ -451,6 +495,15 @@ func (a *app) readNoEcho(ctx context.Context, prompt string) ([]byte, error) {
 		return nil, &cmdError{msg: "read the secret: " + r.err.Error()}
 	}
 	return r.b, nil
+}
+
+// readKey is readNoEcho for a command that does not handle Ctrl-C itself.
+// Ctrl-C and SIGTERM give context.Canceled, and so the exit code of the
+// signal, after the terminal has its echo again.
+func (a *app) readKey(ctx context.Context, prompt string) ([]byte, error) {
+	ctx, stop := a.signalContext(ctx)
+	defer stop()
+	return a.readNoEcho(ctx, prompt)
 }
 
 // envOutput shows the progress of env up and env down on stderr. The
@@ -566,7 +619,11 @@ func planAction(it *envfile.Item, recreate bool) string {
 // printEnvPlan writes the plan of a file for the user.
 func (a *app) printEnvPlan(w io.Writer, p *envfile.Plan, trust string, recreate bool) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Plan for %s (%s):\n", clean(p.File.Path), trustText(trust))
+	file := clean(p.File.Path)
+	if p.File.Local != "" {
+		file += " with your local file " + clean(p.File.Local)
+	}
+	fmt.Fprintf(&b, "Plan for %s (%s):\n", file, trustText(trust))
 	marked := false
 	for _, it := range p.Items {
 		b.WriteString("\n")
@@ -624,6 +681,8 @@ func (a *app) printEnvPlan(w io.Writer, p *envfile.Plan, trust string, recreate 
 type envPlanJSON struct {
 	// File is the absolute path of the environment file.
 	File string `json:"file"`
+	// LocalFile is the absolute path of the local file that the CLI merged.
+	LocalFile string `json:"local_file,omitempty"`
 	// Trust is new, changed, trusted or unknown.
 	Trust string `json:"trust"`
 	// Digest is the digest that the trust store keeps for the file.
@@ -674,14 +733,16 @@ type envDriftJSON struct {
 
 // envSecretPlanJSON is a custom secret that up defines. It has no value.
 type envSecretPlanJSON struct {
-	Name   string `json:"name"`
-	Host   string `json:"host"`
-	Reason string `json:"reason"`
+	Name string `json:"name"`
+	// Host is the first of Hosts.
+	Host   string   `json:"host"`
+	Hosts  []string `json:"hosts"`
+	Reason string   `json:"reason"`
 }
 
 // envPlanJSONOf returns the JSON form of a plan.
 func envPlanJSONOf(p *envfile.Plan, trust string, recreate bool) envPlanJSON {
-	out := envPlanJSON{File: p.File.Path, Trust: trust, Digest: p.Digest, Items: []envPlanItemJSON{}}
+	out := envPlanJSON{File: p.File.Path, LocalFile: p.File.Local, Trust: trust, Digest: p.Digest, Items: []envPlanItemJSON{}}
 	for _, it := range p.Items {
 		j := envPlanItemJSON{
 			Key:            it.Key,
@@ -703,7 +764,11 @@ func envPlanJSONOf(p *envfile.Plan, trust string, recreate bool) envPlanJSON {
 			j.Drift = append(j.Drift, envDriftJSON{Field: d.Field, File: d.File, Sandbox: d.Sandbox})
 		}
 		for _, sc := range it.Secrets {
-			j.Secrets = append(j.Secrets, envSecretPlanJSON{Name: sc.Name, Host: sc.Spec.Host, Reason: sc.Reason})
+			sj := envSecretPlanJSON{Name: sc.Name, Hosts: sc.Hosts(), Reason: sc.Reason}
+			if len(sj.Hosts) > 0 {
+				sj.Host = sj.Hosts[0]
+			}
+			j.Secrets = append(j.Secrets, sj)
 		}
 		for _, name := range it.RemoveMCP {
 			j.MCP = append(j.MCP, envMCPPlanJSON{Name: name, Action: "remove"})
@@ -750,17 +815,6 @@ func (a *app) printEnvResult(f *envfile.File, res *envfile.Result) error {
 	return t.flush()
 }
 
-// shellSafe matches a word that a shell does not change.
-var shellSafe = regexp.MustCompile(`^[A-Za-z0-9_./:@%+=,-]+$`)
-
-// shellWord returns s as one word for a POSIX shell.
-func shellWord(s string) string {
-	if shellSafe.MatchString(s) {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
 // envCommand returns the command line of env up or env down with the
 // extra flags, for a hint. It has -f FILE when the user gave a file.
 func envCommand(verb string, f *envfile.File, withFile bool, keys []string, extra string, recreate bool) string {
@@ -769,10 +823,10 @@ func envCommand(verb string, f *envfile.File, withFile bool, keys []string, extr
 		parts = append(parts, "--recreate")
 	}
 	if withFile {
-		parts = append(parts, "-f", shellWord(f.Path))
+		parts = append(parts, "-f", shellquote.Word(f.Path))
 	}
 	for _, k := range keys {
-		parts = append(parts, shellWord(k))
+		parts = append(parts, shellquote.Word(k))
 	}
 	return strings.Join(parts, " ")
 }

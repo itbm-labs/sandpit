@@ -83,32 +83,51 @@ func (s *server) PutSecretHelper(w http.ResponseWriter, r *http.Request, scope s
 		return
 	}
 	ref.Scope, ref.Name = sc, name
+	entry, err := s.setHelper(hs, ref, custom)
+	if err != nil {
+		s.writeError(w, r, err)
+		return
+	}
+	// The log has the helper, never the key.
+	s.log.Info("secret helper set", "scope", sc, "name", name, "helper", ref.Helper, "cache", ref.CacheTTL.String())
+	status, warnings := s.checkHelper(entry, custom)
+	out := s.helperSecret(entry)
+	if status != nil {
+		out.Status = status
+	}
+	out.Sandboxes = apiCredentialSandboxes(s.pushCredential(r.Context(), sandbox.CredentialChange{Scope: sc, Name: name, Custom: custom}))
+	if len(warnings) > 0 {
+		out.Warnings = &warnings
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// setHelper checks the reference against the secret and the definitions, and
+// saves it.
+func (s *server) setHelper(hs secrets.HelperLister, ref secrets.HelperRef, custom bool) (secrets.Entry, error) {
 	// The lock keeps the definition of a custom secret while the
 	// reference changes, as for a value.
 	s.customMu.Lock()
 	defer s.customMu.Unlock()
 	if custom {
-		if _, ok := s.opts.CustomSecrets.Get(sc, name); !ok {
-			s.writeError(w, r, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name", name, sc).
-				withHint(setCustomHelperHint(sc, name, ref.Helper)))
-			return
+		if e := refuseAccount(ref.Scope); e != nil {
+			return secrets.Entry{}, e
 		}
-	} else if e := s.refuseOAuthRecord(hs, sc, name); e != nil {
-		s.writeError(w, r, e)
-		return
+		if _, ok := s.opts.CustomSecrets.Get(ref.Scope, ref.Name); !ok {
+			return secrets.Entry{}, invalid("%s is not a built-in credential service, and the scope %s has no custom secret with this name", ref.Name, ref.Scope).
+				withHint(setCustomHelperHint(ref.Scope, ref.Name, ref.Helper))
+		}
+	} else if e := s.refuseOAuthRecord(hs, ref.Scope, ref.Name); e != nil {
+		return secrets.Entry{}, e
 	}
-	if e := s.helperLimit(hs, sc, name); e != nil {
-		s.writeError(w, r, e)
-		return
+	if e := s.helperLimit(hs, ref.Scope, ref.Name); e != nil {
+		return secrets.Entry{}, e
 	}
 	entry, err := hs.SetHelper(ref)
 	if err != nil {
-		s.writeError(w, r, helperAPIError(err))
-		return
+		return secrets.Entry{}, helperAPIError(err)
 	}
-	// The log has the helper, never the key.
-	s.log.Info("secret helper set", "scope", sc, "name", name, "helper", ref.Helper, "cache", ref.CacheTTL.String())
-	writeJSON(w, http.StatusOK, s.helperSecret(entry))
+	return entry, nil
 }
 
 // helperRefOf checks the body of PUT /v1/secrets/{scope}/{name}/helper and
@@ -140,13 +159,9 @@ func setCustomHelperHint(scope, name, helper string) string {
 	return "Define the custom secret with: sandpit secret set-custom " + name + " --host HOST --helper " + helper + " --key KEY" + scopeFlag(scope)
 }
 
-// scopeFlag returns the --sandbox option of a CLI hint for a scope, or "".
-func scopeFlag(scope string) string {
-	if scope == secrets.ScopeGlobal {
-		return ""
-	}
-	return " --sandbox " + scope
-}
+// scopeFlag returns the --sandbox or --account option of a CLI hint for a
+// scope, or "".
+func scopeFlag(scope string) string { return secrets.ScopeFlag(scope) }
 
 // refuseOAuthRecord returns a conflict when the secret of a service is an
 // OAuth login, or nil. The removal of a login revokes the tokens at the
@@ -175,14 +190,13 @@ func (s *server) refuseOAuthRecord(hs secrets.HelperLister, scope, name string) 
 // helperSecret returns the API model of a helper secret, as apiSecret
 // does. It does not read the value, so that no helper runs.
 func (s *server) helperSecret(e secrets.Entry) api.Secret {
-	out := api.Secret{Scope: e.Scope, Name: e.Name, Kind: secretKindCustom}
+	out := api.Secret{Scope: e.Scope, Name: e.Name, Kind: secretKindCustom, Status: s.secretStatus(e)}
 	if svc, ok := credentials.LookupService(e.Name); ok {
 		out.Kind = secretKindService
 		out.Hosts = slicePtr(svc.Hosts)
 		out.Env = slicePtr(svc.EnvVars)
 	} else if c, ok := s.opts.CustomSecrets.Get(e.Scope, e.Name); ok {
-		out.Hosts = &[]string{c.Host}
-		out.Env = slicePtr(c.Env)
+		fillCustom(&out, c)
 		if c.UpdatedAt.After(e.UpdatedAt) {
 			e.UpdatedAt = c.UpdatedAt
 		}

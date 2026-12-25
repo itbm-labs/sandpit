@@ -27,6 +27,7 @@ var eventTypes = []string{
 	events.TypeAlert,
 	events.TypeOperation,
 	events.TypePortState,
+	events.TypePortListen,
 	events.TypeSSHSignature,
 	events.TypeReview,
 	events.TypeOAuthBrowser,
@@ -143,7 +144,9 @@ var alertSeverity = map[string]int{
 	events.AlertOrgPolicy:        severityHigh,
 	events.AlertGitHookRestored:  severityMedium,
 	events.AlertGitConfig:        severityMedium,
+	events.AlertHostFile:         severityMedium,
 	events.AlertDiskLimit:        severityMedium,
+	events.AlertMemoryLimit:      severityMedium,
 }
 
 // alertTitles are the finding titles of the alert kinds. Another kind
@@ -152,9 +155,12 @@ var alertTitles = map[string]string{
 	events.AlertCredentialMisuse: "Credential misuse",
 	events.AlertGitHookRestored:  "Git hook restored",
 	events.AlertGitConfig:        "Git configuration",
+	events.AlertHostFile:         "Workspace file that runs on the host",
 	events.AlertHardLink:         "Hard link in the workspace",
 	events.AlertNetworkFolder:    "Network folder",
 	events.AlertDiskLimit:        "Disk limit",
+	events.AlertDiskUsage:        "Disk use near the limit",
+	events.AlertMemoryLimit:      "Memory limit",
 	events.AlertOAuthNeedsLogin:  "OAuth login needed",
 	events.AlertOrgPolicy:        "Organisation policy",
 	events.AlertEventSink:        "Event sink failure",
@@ -163,6 +169,9 @@ var alertTitles = map[string]string{
 	events.AlertAuthBlocked:      "Authentication blocked",
 	events.AlertCredentialRate:   "Credential rate limit",
 	events.AlertUsageBudget:      "Usage budget",
+
+	events.AlertCredentialRejected: "Credential refused by a server",
+	events.AlertOwnCredential:      "Credential that is not from the gateway",
 }
 
 // Limits of the details of an alert.

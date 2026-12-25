@@ -85,7 +85,7 @@ func (s *store) importImage(ctx context.Context, o ImportOptions, progress func(
 	}
 
 	emit("importing " + shown)
-	img, err := src.image(ctx)
+	img, err := src.image(s.remoteOptions(ctx)...)
 	if err != nil {
 		return nil, fmt.Errorf("import %s: %w", shown, err)
 	}

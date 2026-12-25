@@ -17,6 +17,8 @@ import (
 	"testing"
 
 	"github.com/google/go-containerregistry/pkg/v1/layout"
+
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 )
 
 // file is a file of a test layout.
@@ -200,13 +202,15 @@ func TestStageTar(t *testing.T) {
 		t.Fatalf("layers = %d, %v", len(layers), err)
 	}
 	for _, f := range l.files {
-		fi, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(f.name)))
+		p := filepath.Join(dir, filepath.FromSlash(f.name))
+		fi, err := os.Lstat(p)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !fi.Mode().IsRegular() || fi.Mode().Perm() != 0o600 {
+		if !fi.Mode().IsRegular() {
 			t.Errorf("%s: mode %v", f.name, fi.Mode())
 		}
+		hosttest.CheckMode(t, p, 0o600)
 	}
 }
 
@@ -565,8 +569,8 @@ func TestStageTarTruncatedAndCancelled(t *testing.T) {
 }
 
 func TestQuote(t *testing.T) {
-	got := quote("a\x1b[31m‮" + strings.Repeat("x", 300))
-	if strings.ContainsAny(got, "\x1b‮") || len(got) > maxShown+8 {
+	got := quote("a\x1b[31m\u202e" + strings.Repeat("x", 300))
+	if strings.ContainsAny(got, "\x1b\u202e") || len(got) > maxShown+8 {
 		t.Fatalf("quote = %q", got)
 	}
 }

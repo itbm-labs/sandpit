@@ -1,4 +1,5 @@
 diff --git a/a.go b/a.go
+index 036b411d72d7610c361efdb2f03d7cda995e8196..53dbfb5dabd3d03c9049eb747bc1daa6ff170cd8 100644
 --- a/a.go
 +++ b/a.go
 @@ -1,6 +1,6 @@

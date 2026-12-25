@@ -107,7 +107,7 @@ func (v *usageView) update(msg tea.Msg) tea.Cmd {
 		if msg.v != v || msg.seq != v.seq || v.e.ctx.Err() != nil {
 			return nil
 		}
-		if client.IsNoEndpoint(msg.err) {
+		if client.IsUnknownCall(msg.err) {
 			msg.err = errors.New("this version of the daemon counts no tokens. Update the daemon, and start it again")
 		}
 		v.last = &msg

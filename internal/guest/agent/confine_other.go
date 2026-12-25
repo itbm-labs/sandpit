@@ -27,6 +27,13 @@ func (r *reaper) forkExecWorkload(path string, argv []string, attr *syscall.Proc
 }
 
 // forkExecKit starts the process of a kit hook.
-func (a *agent) forkExecKit(path string, argv []string, attr *syscall.ProcAttr, onExit func(syscall.WaitStatus)) (int, error) {
-	return a.reaper.forkExec(path, argv, attr, onExit)
+func (a *agent) forkExecKit(path string, argv []string, attr *syscall.ProcAttr, onExit func(syscall.WaitStatus)) (pid int, err error) {
+	err = a.gate.run(func() (err error) {
+		pid, err = a.reaper.forkExec(path, argv, attr, onExit)
+		return err
+	})
+	return pid, err
 }
+
+// confineHolder returns 0: there is no holder.
+func (r *reaper) confineHolder() int { return 0 }

@@ -62,14 +62,27 @@ WebSocket:
   providers that use the same format;
 - the Gemini API of Google.
 
-Sometimes the numbers are missing. The text below the table tells you when:
+These are the numbers that you get for each agent:
+
+| Agent | Counted |
+| --- | --- |
+| `claude`, `codex`, `gemini`, `copilot` | Yes |
+| `opencode`, `docker-agent`, `goose`, `pi` | Yes, for each model provider with one of the APIs above. Amazon Bedrock has no numbers. |
+| `grok` | Yes, with an API key of xAI in Sandpit. |
+| `antigravity` | Yes, with an API key of Google in Sandpit. With a Google login, the login stays in the sandbox and Sandpit does not read the traffic. |
+| `droid` | Only the answers in the format of one of the APIs above. Sandpit does not know if Factory uses another format. |
+| `cursor` | No. Cursor has an API of its own. |
+| `kiro` | No. Sandpit counts only the requests. |
+
+Sometimes the numbers are missing. The text below the table of `sandpit
+usage` tells you when:
 
 - **Sandpit does not hold the credential.** When you sign in to an agent in
   the sandbox with your own key, the gateway does not decrypt the traffic.
   Give the credential to Sandpit with `sandpit secret set`. See
   [Credentials](credentials.md).
 - **The provider gives no numbers that Sandpit can read.** These are Amazon
-  Bedrock and Kiro.
+  Bedrock, Kiro and Cursor.
 - **An answer did not end.** When the agent or an error stops an answer, the
   last numbers are missing. An agent can also ask an API for no numbers. The
   real use is then higher.
@@ -85,9 +98,7 @@ provider for the real cost.
 - **A model with no price** shows `no price`, or `+ ?` after the cost of the
   other models.
 
-Sandpit has a price table with a date in the file
-[`internal/usage/prices.yaml`](../internal/usage/prices.yaml). In this
-version, the table is empty. Set the prices of your models in
+Sandpit has no built-in prices: you give the prices of your models in
 `settings.yaml`, in US dollars for one million tokens:
 
 ```yaml

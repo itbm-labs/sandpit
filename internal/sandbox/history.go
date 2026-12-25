@@ -18,7 +18,9 @@ import (
 // The conversations of the agents on the host (package history).
 //
 // The manager copies the conversations of a sandbox to the store before a
-// stop and before a forced remove, while the guest agent still answers. It
+// stop and before a forced remove, while the guest agent still answers. In
+// clone mode and in review mode, the processes of the sandbox ended already
+// (checkAtStop). A stop at the disk limit copies nothing. The manager
 // reads one fixed folder with guestproto.OpFilesGet, so an earlier guest
 // agent works too. The store checks each name and each size, because the
 // stream is untrusted.
@@ -130,8 +132,12 @@ func (m *manager) saveHistory(ctx context.Context, e *entry) *HistoryState {
 	if !m.hasHistory(sb) {
 		return nil
 	}
-	rt, xerr := m.guestRuntime(e)
-	if xerr != nil {
+	m.mu.Lock()
+	rt := e.rt
+	m.mu.Unlock()
+	// checkAtStop sets the state StateStopping, and the guest agent still
+	// serves the files.
+	if rt == nil || !guestServes(sb) && sb.State != StateStopping {
 		return sb.History // the agent did not run after the last stop
 	}
 	ctx, cancel := context.WithTimeout(ctx, historyTimeout)

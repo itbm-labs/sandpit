@@ -61,7 +61,7 @@ func TestRemovePrunesDanglingTemplate(t *testing.T) {
 }
 
 // The composed image of the kits goes when the last sandbox that uses it
-// goes. The kit stays. While a recreate runs, the images stay.
+// goes. The kit stays. While a recreate or an import runs, the images stay.
 func TestRemovePrunesKitImage(t *testing.T) {
 	te := newTestEnv(t)
 	ref := writeGrantKitLayout(t)
@@ -83,18 +83,22 @@ func TestRemovePrunesKitImage(t *testing.T) {
 		t.Fatalf("the image went while a sandbox uses it: %v", err)
 	}
 
-	// A recreate holds the images.
-	te.mi.opMu.Lock()
-	te.mi.ops["op-recreate"] = &Operation{ID: "op-recreate", Kind: OpRecreate, State: OpRunning}
-	te.mi.opMu.Unlock()
-	te.mustOp(te.m.Remove(bg, b.Name, false))
-	te.mi.pruneTemplates()
-	if _, err := te.tpl.Get(img.Digest); err != nil {
-		t.Fatalf("the image went while a recreate runs: %v", err)
+	// A recreate and an import hold the images.
+	setOp := func(kind string, state OpState) {
+		te.mi.opMu.Lock()
+		defer te.mi.opMu.Unlock()
+		te.mi.ops["op-image"] = &Operation{ID: "op-image", Kind: kind, State: state}
 	}
-	te.mi.opMu.Lock()
-	te.mi.ops["op-recreate"].State = OpSucceeded
-	te.mi.opMu.Unlock()
+	setOp(OpRecreate, OpRunning)
+	te.mustOp(te.m.Remove(bg, b.Name, false))
+	for _, kind := range []string{OpRecreate, OpSandboxImport} {
+		setOp(kind, OpRunning)
+		te.mi.pruneTemplates()
+		if _, err := te.tpl.Get(img.Digest); err != nil {
+			t.Fatalf("the image went while %s runs: %v", kind, err)
+		}
+	}
+	setOp(OpSandboxImport, OpSucceeded)
 
 	te.mi.pruneTemplates()
 	if _, err := te.tpl.Get(img.Digest); !errors.Is(err, templates.ErrNotFound) {
@@ -175,5 +179,49 @@ func TestLinkedExtraMount(t *testing.T) {
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Mounts: []backend.Mount{{Source: link, Destination: link}}})
 	if len(sb.Mounts) != 2 || sb.Mounts[1] != (backend.Mount{Source: real, Destination: link}) {
 		t.Fatalf("mounts %+v", sb.Mounts)
+	}
+}
+
+// TestPruneTemplates checks the prune that the user asks for.
+func TestPruneTemplates(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "prune")})
+	used := sb.Template.Digest
+
+	// The tag moves. No sandbox uses the new template.
+	moveShellTag(t, te)
+	free := te.mustOp(te.m.PullTemplate(bg, sb.Template.Ref)).Template.Digest
+	res, err := te.m.PruneTemplates(bg, TemplatePrune{})
+	if err != nil || len(res.Templates) != 0 {
+		t.Fatalf("prune = %+v, %v", res, err)
+	}
+	dry, err := te.m.PruneTemplates(bg, TemplatePrune{All: true, DryRun: true})
+	if err != nil || len(dry.Templates) != 1 || dry.Templates[0].Digest != free || dry.FreedBytes <= 0 {
+		t.Fatalf("dry run = %+v, %v", dry, err)
+	}
+
+	// A create can use a template before the sandbox records it.
+	e, xerr := te.mi.lookup(sb.ID)
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	te.mi.update(e, func(s *Sandbox) { s.State = StateCreating })
+	_, err = te.m.PruneTemplates(bg, TemplatePrune{All: true})
+	wantCode(t, err, CodeConflict)
+	te.mi.update(e, func(s *Sandbox) { s.State = StateRunning })
+
+	res, err = te.m.PruneTemplates(bg, TemplatePrune{All: true})
+	if err != nil || len(res.Templates) != 1 || res.Templates[0].Digest != free || res.FreedBytes != dry.FreedBytes {
+		t.Errorf("prune = %+v, %v, dry run %+v", res, err, dry)
+	}
+	if _, err := te.tpl.Get(used); err != nil {
+		t.Errorf("the template of the sandbox: %v", err)
+	}
+	if n, ok := te.m.TemplateLeftovers(); n != 0 || !ok {
+		t.Errorf("%d leftover bytes, %v", n, ok)
+	}
+	_, usage := te.m.DiskUsage(bg)
+	if len(usage) != 1 || usage[0].State != StateRunning || usage[0].Limit != sb.Resources.DiskBytes || usage[0].LastUsedAt.IsZero() {
+		t.Errorf("disk usage %+v", usage)
 	}
 }

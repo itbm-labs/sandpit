@@ -7,18 +7,18 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # Kiro CLI has no npm package. The build downloads the release archive for
 # Linux with glibc ("headless" variant) from the Kiro download host and
 # checks its SHA-256.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -66,13 +66,11 @@ RUN set -eux; \
 # The build checks, with no network, that Kiro CLI reads the values from
 # this file, so that a change of the format in a new version stops the
 # build.
-RUN install -d -m 0755 /etc/kiro-cli \
- && printf '%s\n' \
-      '{' \
-      '  "app.disableAutoupdates": true,' \
-      '  "telemetry.enabled": false' \
-      '}' > /etc/kiro-cli/defaults.json \
- && chmod 0644 /etc/kiro-cli/defaults.json
+#
+# COPY also gives its mode to a folder that it makes. The agent user cannot
+# open a folder with the mode 0644, so the folder comes first.
+RUN install -d -m 0755 /etc/kiro-cli
+COPY --chmod=0644 defaults.json /etc/kiro-cli/defaults.json
 RUN --network=none set -eux; \
     tmp="$(mktemp -d)"; \
     export HOME="${tmp}" KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json; \
@@ -84,6 +82,7 @@ RUN --network=none set -eux; \
 # allowed (--trust-all-tools). The rules are the hosts of the kiro
 # service. The sign-in and telemetry hosts are not in the rules.
 LABEL io.sandpit.agent.name="kiro" \
+      io.sandpit.agent.version="${KIRO_CLI_VERSION}" \
       io.sandpit.agent.command='["kiro-cli","chat","--trust-all-tools"]' \
       io.sandpit.agent.services='["kiro","github"]' \
       io.sandpit.agent.rules='["q.us-east-1.amazonaws.com:443","q.eu-central-1.amazonaws.com:443","runtime.us-east-1.kiro.dev:443","runtime.eu-central-1.kiro.dev:443","management.us-east-1.kiro.dev:443","management.eu-central-1.kiro.dev:443"]' \

@@ -181,8 +181,14 @@ type ServiceOptions struct {
 	// not see the stops of the sandboxes, and only the check every minute
 	// drops the state of a sandbox that stopped.
 	Bus *events.Bus
+	// Changed is called after a change of a definition of the scope: "global"
+	// or a sandbox name. It must not block. Nil does nothing.
+	Changed func(scope string)
 	// Logger gets the log lines of the Service. Nil means no log.
 	Logger *slog.Logger
+	// UserAgent tells if name is an agent of the user (package agentdef),
+	// for the agent list of a server. Nil means that the user has none.
+	UserAgent func(name string) bool
 }
 
 // Service is the MCP gateway of the daemon. Its methods are safe for
@@ -277,6 +283,11 @@ func (s *Service) Close() error {
 	return s.broker.Close()
 }
 
+// FlushRecords writes the records, and sends the alerts, that the Service only
+// counted until now because of the limits of a sandbox. Call it after Close,
+// when the connections of the sandboxes ended.
+func (s *Service) FlushRecords() { s.audit.Flush() }
+
 // Handler implements gateway.MCPHandler. It returns the handler of the
 // broker for the sandbox, or nil (a deny) for a sandbox with no MCP
 // gateway or no MCP token.
@@ -346,7 +357,7 @@ func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
 	if err := mcpdef.Validate(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
-	if err := checkNames(srv); err != nil {
+	if err := s.checkNames(srv); err != nil {
 		return mcpdef.Server{}, err
 	}
 	var oldImage string
@@ -358,20 +369,34 @@ func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition saved", "definition", out)
+	s.changed(out.Scope)
 	if out.Transport == mcpdef.TransportStdio && out.Image != "" && out.Image != oldImage {
 		s.pull(out)
 	}
 	return out, nil
 }
 
+// changed calls ServiceOptions.Changed.
+func (s *Service) changed(scope string) {
+	if s.opts.Changed != nil {
+		s.opts.Changed(scope)
+	}
+}
+
+// Serves tells if the gateway has a server that an agent in a sandbox can
+// use: a definition that is approved and enabled.
+func (s *Service) Serves(sandboxName, agent string) bool {
+	return len(s.defs.ForSandbox(sandboxName, agent)) > 0
+}
+
 // checkNames checks the names that mcpdef checks only for their syntax:
-// each agent must be an agent of Sandpit, and the image must be a template
-// reference.
-func checkNames(srv mcpdef.Server) error {
+// each agent must be an agent of Sandpit or of the user, and the image must
+// be a template reference.
+func (s *Service) checkNames(srv mcpdef.Server) error {
 	for _, a := range srv.Agents {
-		if _, ok := agents.Lookup(a); !ok {
+		if _, ok := agents.Lookup(a); !ok && (s.opts.UserAgent == nil || !s.opts.UserAgent(a)) {
 			return &mcpdef.FieldError{Field: "agents",
-				Msg: fmt.Sprintf("the agent %s is not known: use the name of an agent of Sandpit, for example claude or codex", strconv.Quote(cleanText(a, 64)))}
+				Msg: fmt.Sprintf("the agent %s is not known: use the name of an agent, for example claude or codex (sandpit agent ls shows them)", strconv.Quote(cleanText(a, 64)))}
 		}
 	}
 	if srv.Image != "" {
@@ -434,6 +459,7 @@ func (s *Service) Approve(scope, name string) (mcpdef.Server, error) {
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition approved", "definition", out)
+	s.changed(out.Scope)
 	return out, nil
 }
 
@@ -450,6 +476,7 @@ func (s *Service) Remove(ctx context.Context, scope, name string) (mcpdef.Server
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition removed", "definition", old)
+	s.changed(old.Scope)
 	s.removeHelpers(ctx, old.Key())
 	s.removeLogin(ctx, old)
 	return old, nil
@@ -498,7 +525,13 @@ func (s *Service) Count() int { return s.defs.Count() }
 
 // Reload reads the file of the definitions again. With an error, the old
 // definitions stay.
-func (s *Service) Reload() error { return s.defs.Reload() }
+func (s *Service) Reload() error {
+	if err := s.defs.Reload(); err != nil {
+		return err
+	}
+	s.changed(mcpdef.ScopeGlobal)
+	return nil
+}
 
 // AuthStates returns the auth state of each definition of list, in the
 // same order: AuthNone, AuthSecret, AuthMissing, or a state of the OAuth
@@ -849,6 +882,8 @@ func (s *Service) startHelperProcess(ctx context.Context, helper string, argv []
 // the error of the start. A conflict or a "not found" error when the
 // sandbox does not run or is gone gives the state stopped. A conflict when
 // the sandbox runs (the helper changes or stops) gives the state starting.
+// A sandbox that starts counts as running: the hooks of its kits can use
+// the server.
 // These are not failures of the server, so they do not count for the wait
 // before the next start. A "not found" error when the sandbox runs (for
 // example, the image of the server is not found) is a failure: the server
@@ -862,7 +897,7 @@ func (s *Service) helperError(parent string, err error) error {
 	switch se.Code {
 	case sandbox.CodeConflict, sandbox.CodeNotFound:
 		cur, lerr := s.opts.Sandboxes.Lookup(parent)
-		if lerr != nil || cur == nil || cur.State != sandbox.StateRunning {
+		if lerr != nil || cur == nil || cur.State != sandbox.StateRunning && cur.State != sandbox.StateStarting {
 			return &gatewayError{state: StateStopped, msg: msg}
 		}
 		if se.Code == sandbox.CodeConflict {

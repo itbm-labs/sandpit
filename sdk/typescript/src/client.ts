@@ -15,10 +15,14 @@ import {
 import { RequestError, errorFromAnswer, errorFromOperation } from "./errors.js";
 import type { operations as Operations, paths } from "./generated/schema.js";
 import type {
+  AgentAdd,
+  AgentInfo,
+  AgentUpdate,
   Approval,
   ApprovalAnswer,
   Budget,
   BudgetStatus,
+  BuildCacheClear,
   CustomSecretSpec,
   DaemonSettings,
   DaemonSettingsUpdate,
@@ -29,6 +33,8 @@ import type {
   Exec,
   ExecCreate,
   Health,
+  GuardAlert,
+  GuardChange,
   HistoryEntry,
   HostMount,
   Kit,
@@ -36,19 +42,25 @@ import type {
   KitGrantRequest,
   KitInspectRequest,
   KitInspection,
+  LogLevel,
   McpLoginRequest,
   McpServer,
   McpServerSpec,
+  ModelCheck,
+  ModelCheckResult,
+  NetworkConnection,
   NetworkRecord,
   Operation,
   OrgPolicy,
   Policy,
   PolicyCheckRequest,
   PolicyCheckResult,
+  PolicyGroup,
   PolicyRule,
   PolicyRuleCreate,
   PolicyUpdate,
   Port,
+  ReloadResult,
   RemoteAccess,
   ReviewApply,
   ReviewApplyResult,
@@ -62,17 +74,24 @@ import type {
   SandboxImportCheck,
   SandboxImportPlan,
   SandboxKit,
+  SandboxLogSource,
   SandboxMcp,
   SandboxRecreate,
+  SandboxUpdate,
   Secret,
   SecretHelper,
   SecretHelperKey,
   SecretHelperRef,
   SecretLoginRequest,
+  SecretVerification,
   Service,
+  SettingsChange,
+  SettingsChangeResult,
+  SettingsList,
   SSHEndpoint,
   SystemInfo,
   Template,
+  TemplatePruneResult,
   TemplateSave,
   TLSClientBundle,
   TLSClientCreate,
@@ -100,6 +119,7 @@ import {
   transportError,
   withQuery,
 } from "./http.js";
+import { LogStream } from "./logs.js";
 import type { PathEnv } from "./paths.js";
 import { goQuote, trimSpace } from "./text.js";
 import { checkTLSOptions, checkToken, readTLSBundle, tlsOptionsFromBundle, type TLSOptions } from "./tls.js";
@@ -132,6 +152,11 @@ export const DEFAULT_MAX_PATCH_BYTES = 64 * 1024 * 1024;
 // The number of attempts of a request with an Idempotency-Key when the
 // connection breaks, as in the Go SDK.
 const maxAttempts = 3;
+
+// OPERATION_WAIT is the time that one request of wait waits for a change of
+// the operation, in seconds. It is shorter than the idle time after which
+// many proxies close a connection (60 s).
+const OPERATION_WAIT = 30;
 
 /** The options of Sandpit.connect. */
 export interface SandpitOptions {
@@ -219,6 +244,8 @@ export type ListPolicyRulesParams = Query<"listPolicyRules">;
 export type DeletePolicyRulesParams = Query<"deletePolicyRules">;
 /** The filters of policyLog. */
 export type PolicyLogParams = Query<"getPolicyLog">;
+/** The filter of policyConnections. */
+export type PolicyConnectionsParams = Query<"listPolicyConnections">;
 /** The filters of listHostMounts. */
 export type ListHostMountsParams = Query<"listHostMounts">;
 /** The filters of listHistory. */
@@ -227,8 +254,23 @@ export type ListHistoryParams = Query<"listHistory">;
 export type UsageParams = Query<"getUsage">;
 /** The filters of listVolumes. */
 export type ListVolumesParams = Query<"listVolumes">;
+/** The filters of listGuardAlerts. */
+export type ListGuardAlertsParams = Query<"listGuardAlerts">;
 /** The filters of listMCPServers. */
 export type ListMCPServersParams = Query<"listMcpServers">;
+/** The parameters of listAgents. */
+export type ListAgentsParams = Query<"listAgents">;
+
+/** The options of startSandbox. */
+export interface StartSandboxOptions extends IdempotentCallOptions {
+  /**
+   * False starts the sandbox with no agent session. createExec with agent then
+   * starts the agent, for example with resume or agent_args. The default is
+   * true. A daemon with no agent-run in the features of systemInfo starts the
+   * agent too.
+   */
+  startAgent?: boolean;
+}
 
 /** The options of stopSandbox. */
 export interface StopSandboxOptions extends IdempotentCallOptions {
@@ -236,10 +278,43 @@ export interface StopSandboxOptions extends IdempotentCallOptions {
   timeout?: number;
 }
 
+/** The options of updateAgent. */
+export interface UpdateAgentOptions extends IdempotentCallOptions {
+  /** "pinned", "latest" or a version number. With no value, the agent gets the newest version. */
+  version?: string;
+}
+
+/** The options of restartSandbox. */
+export type RestartSandboxOptions = StopSandboxOptions;
+
+/** The options of sandboxLogs. */
+export interface SandboxLogsOptions extends CallOptions {
+  /** Give only the entries of this source: "agent" or "helper". The default is both. */
+  source?: SandboxLogSource;
+  /** Give only the last entries, this number of each source. The default is all entries. */
+  tail?: number;
+  /** Wait for new entries until the sandbox stops. */
+  follow?: boolean;
+}
+
+/** The options of pruneTemplates. */
+export interface PruneTemplatesOptions extends CallOptions {
+  /** Also remove each template that no sandbox uses. */
+  all?: boolean;
+  /** Remove nothing, and return what the call would remove. */
+  dryRun?: boolean;
+}
+
 /** The options of removeSandbox. */
 export interface RemoveSandboxOptions extends CallOptions {
   /** Also remove a sandbox that runs. */
   force?: boolean;
+  /**
+   * Also remove the Git worktree that is the workspace, and its branch when
+   * Sandpit made it. The daemon refuses this when work is lost, also with
+   * force. An older daemon ignores the option.
+   */
+  worktree?: boolean;
 }
 
 /** The options of unpublishPort. */
@@ -273,6 +348,10 @@ export interface DiffOptions extends CallOptions {
   paths?: string[];
   /** Count the added and deleted lines of each text file. */
   stat?: boolean;
+  /** Also list the changes in the .git folders. */
+  git?: boolean;
+  /** Also list the changes of the paths that .gitignore ignores. */
+  ignored?: boolean;
 }
 
 /** The options of sandboxPatch. */
@@ -281,6 +360,10 @@ export interface PatchOptions extends CallOptions {
   paths?: string[];
   /** The number of context lines around each change, from 0 to 100. The default of the daemon is 3. */
   context?: number;
+  /** Put the content of the binary files in the patch, as git diff --binary does. */
+  binary?: boolean;
+  /** Also show the changes of the paths that .gitignore ignores. */
+  ignored?: boolean;
   /**
    * The digests of the changes that you saw, from the ReviewDiff of
    * sandboxDiff. With items, the call uses POST, and the daemon gives a
@@ -313,6 +396,20 @@ export interface ExportSandboxOptions extends CallOptions {
   disk?: Query<"exportSandbox">["disk"];
 }
 
+/** The options of releaseBuilder. */
+export interface ReleaseBuilderOptions extends CallOptions {
+  /** Keep the builder as an ordinary sandbox. */
+  keep?: boolean;
+}
+
+/** The options of daemonProfile. */
+export interface DaemonProfileOptions extends CallOptions {
+  /** The data of the profile: "cpu" (the default), "heap" or "goroutine". */
+  kind?: Query<"getDaemonProfile">["kind"];
+  /** The time of a CPU profile in seconds, 1 to 120. The default is 30. */
+  seconds?: number;
+}
+
 /** The options of importSandbox. An option that you do not set takes the value of the manifest. */
 export interface ImportSandboxOptions extends CallOptions {
   /** The name of the new sandbox. */
@@ -323,6 +420,11 @@ export interface ImportSandboxOptions extends CallOptions {
   backend?: string;
   /** Leave out the extra mounts of the sandbox. */
   dropMounts?: boolean;
+  /**
+   * Accept a workspace or a mount that is the home folder of the user, that
+   * holds it, or that has keys or logins.
+   */
+  allowSensitiveFolders?: boolean;
   /** Start the sandbox after the import. */
   start?: boolean;
 }
@@ -394,6 +496,7 @@ export class Sandpit {
   readonly #origin: string;
   readonly #pollMin: number;
   readonly #pollMax: number;
+  readonly #operationWait: number;
   readonly #maxResponseBytes: number;
 
   private constructor(h: DaemonHost, dispatcher: Dispatcher, token: string, o: SandpitOptions) {
@@ -420,6 +523,9 @@ export class Sandpit {
     }
     this.#pollMin = pollMin;
     this.#pollMax = pollMax;
+    // An ssh:// host has 4 connections, and a request that waits would keep
+    // one of them from the other calls.
+    this.#operationWait = h.kind === "ssh" ? 0 : OPERATION_WAIT;
     this.#maxResponseBytes = o.maxResponseBytes && o.maxResponseBytes > 0 ? o.maxResponseBytes : DEFAULT_MAX_RESPONSE_BYTES;
     this.api = createClient<paths>({
       baseUrl: this.baseUrl,
@@ -653,12 +759,12 @@ export class Sandpit {
   }
 
   /** startSandbox starts the operation that starts a stopped sandbox. */
-  async startSandbox(id: string, o: IdempotentCallOptions = {}): Promise<Operation> {
+  async startSandbox(id: string, o: StartSandboxOptions = {}): Promise<Operation> {
     return this.#retry(o, (key) =>
       this.#json(
         202,
         this.api.POST("/v1/sandboxes/{id}/start", {
-          params: { path: { id }, header: { "Idempotency-Key": key } },
+          params: { path: { id }, header: { "Idempotency-Key": key }, query: { start_agent: o.startAgent } },
           signal: o.signal,
         }),
       ),
@@ -678,15 +784,85 @@ export class Sandpit {
     );
   }
 
+  /**
+   * restartSandbox starts the operation that stops a sandbox, if it runs,
+   * and starts it again. The disk stays. The new run has the settings that
+   * wait in pending (see updateSandbox).
+   */
+  async restartSandbox(id: string, o: RestartSandboxOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/sandboxes/{id}/restart", {
+          params: { path: { id }, header: { "Idempotency-Key": key }, query: { timeout: o.timeout } },
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /**
+   * updateSandbox changes the settings of a sandbox, and returns the
+   * sandbox. A setting that is not in req does not change. The restart
+   * policy, the idle timeout and auto_remove apply at once. The other
+   * settings apply at the next start: a sandbox that runs shows them in
+   * pending until it stops or starts again.
+   */
+  async updateSandbox(id: string, req: SandboxUpdate, o: CallOptions = {}): Promise<Sandbox> {
+    return this.#json(
+      200,
+      this.api.PATCH("/v1/sandboxes/{id}", { params: { path: { id } }, body: req, signal: o.signal }),
+    );
+  }
+
+  /**
+   * sandboxLogs returns the output of the agent session and the log of the
+   * helper process of a sandbox, sorted by time. The daemon keeps the logs
+   * after the sandbox stops. Read the entries with for await. With follow,
+   * the stream waits for new entries until the sandbox stops, you call
+   * close, or the signal aborts. Sandpit.close also ends it.
+   *
+   * The messages are untrusted data of the sandbox. The daemon removes the
+   * control characters from them.
+   */
+  async sandboxLogs(id: string, o: SandboxLogsOptions = {}): Promise<LogStream> {
+    const q = new URLSearchParams();
+    if (o.source) {
+      q.set("source", o.source);
+    }
+    if (o.tail !== undefined) {
+      q.set("tail", String(o.tail));
+    }
+    if (o.follow) {
+      q.set("follow", "true");
+    }
+    // close ends the stream with the signal.
+    const stop = this.#stopStreams.signal;
+    const signal = o.signal ? AbortSignal.any([o.signal, stop]) : stop;
+    const res = await this.fetch(withQuery(`/v1/sandboxes/${encodeURIComponent(id)}/logs`, q), {
+      headers: { accept: "application/x-ndjson" },
+      signal,
+    });
+    return new LogStream(await okStream(res, signal), signal);
+  }
+
   /** removeSandbox starts the operation that removes a sandbox and its disk. */
   async removeSandbox(id: string, o: RemoveSandboxOptions = {}): Promise<Operation> {
-    return this.#json(
-      202,
-      this.api.DELETE("/v1/sandboxes/{id}", {
-        params: { path: { id }, query: { force: o.force ?? false } },
-        signal: o.signal,
-      }),
-    );
+    const query: Query<"deleteSandbox"> = { force: o.force ?? false };
+    if (o.worktree) {
+      query.worktree = true;
+    }
+    return this.#json(202, this.api.DELETE("/v1/sandboxes/{id}", { params: { path: { id }, query }, signal: o.signal }));
+  }
+
+  /**
+   * checkSandboxClone counts the commits and the files that only the clone
+   * of a sandbox in clone mode has, and returns the sandbox. The daemon
+   * first gets the commits into the host repository, unless the setting
+   * clone.auto_fetch is off.
+   */
+  async checkSandboxClone(id: string, o: CallOptions = {}): Promise<Sandbox> {
+    return this.#json(200, this.api.POST("/v1/sandboxes/{id}/clone/check", { params: { path: { id } }, signal: o.signal }));
   }
 
   /**
@@ -704,6 +880,34 @@ export class Sandpit {
           signal: o.signal,
         }),
       ),
+    );
+  }
+
+  /**
+   * renewLease starts the lease time of a builder sandbox again. leaseId is
+   * the ID that the client gave in the create request (builder.lease_id).
+   * When the lease ended, the call gives a SandpitError with the code
+   * conflict.
+   */
+  async renewLease(id: string, leaseId: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(
+      this.api.POST("/v1/sandboxes/{id}/lease", { params: { path: { id } }, body: { lease_id: leaseId }, signal: o.signal }),
+    );
+  }
+
+  /**
+   * releaseBuilder ends the lease of a builder sandbox at the end of a
+   * build. With keep, the builder becomes an ordinary sandbox. You do not
+   * have to wait for the end of the operation.
+   */
+  async releaseBuilder(id: string, leaseId: string, o: ReleaseBuilderOptions = {}): Promise<Operation> {
+    return this.#json(
+      202,
+      this.api.POST("/v1/sandboxes/{id}/release", {
+        params: { path: { id } },
+        body: { lease_id: leaseId, keep: o.keep ?? false },
+        signal: o.signal,
+      }),
     );
   }
 
@@ -784,6 +988,9 @@ export class Sandpit {
     if (o.dropMounts) {
       q.set("drop_mounts", "true");
     }
+    if (o.allowSensitiveFolders) {
+      q.set("allow_sensitive_folders", "true");
+    }
     if (o.start) {
       q.set("start", "true");
     }
@@ -811,7 +1018,11 @@ export class Sandpit {
     );
   }
 
-  /** createExec makes a command session in a sandbox. */
+  /**
+   * createExec makes a command session in a sandbox. With agent, it gives the
+   * agent session and starts the agent when it does not run: resume continues
+   * the last conversation, and prompt runs one task with no terminal.
+   */
   async createExec(sandbox: string, req: ExecCreate, o: IdempotentCallOptions = {}): Promise<Exec> {
     return this.#retry(o, (key) =>
       this.#json(
@@ -861,9 +1072,12 @@ export class Sandpit {
     );
   }
 
-  // Review mode. The paths, link targets and patches come from the guest.
+  // Review and clone mode. The paths, link targets and patches come from the guest.
 
-  /** sandboxDiff lists the changes of a sandbox in review mode. */
+  /**
+   * sandboxDiff lists the changes of a sandbox in review or clone mode. In
+   * clone mode, the answer has the field clone.
+   */
   async sandboxDiff(sandbox: string, o: DiffOptions = {}): Promise<ReviewDiff> {
     const query: Query<"getSandboxDiff"> = {};
     if (o.paths && o.paths.length > 0) {
@@ -872,6 +1086,12 @@ export class Sandpit {
     if (o.stat) {
       query.stat = true;
     }
+    if (o.git) {
+      query.git = true;
+    }
+    if (o.ignored) {
+      query.ignored = true;
+    }
     return this.#json(
       200,
       this.api.GET("/v1/sandboxes/{id}/diff", { params: { path: { id: sandbox }, query }, signal: o.signal }),
@@ -879,7 +1099,7 @@ export class Sandpit {
   }
 
   /**
-   * sandboxPatch returns the changes of a sandbox in review mode as a
+   * sandboxPatch returns the changes of a sandbox in review or clone mode as a
    * patch in the format of git diff. The patch comes from the guest:
    * escape the control characters before you show it on a terminal. When
    * a large patch fails after the start, the daemon breaks the
@@ -897,6 +1117,12 @@ export class Sandpit {
       if (o.context !== undefined) {
         body.context = o.context;
       }
+      if (o.binary) {
+        body.binary = true;
+      }
+      if (o.ignored) {
+        body.ignored = true;
+      }
       res = await this.fetch(base, {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -910,6 +1136,12 @@ export class Sandpit {
       }
       if (o.context !== undefined) {
         q.set("context", String(o.context));
+      }
+      if (o.binary) {
+        q.set("binary", "true");
+      }
+      if (o.ignored) {
+        q.set("ignored", "true");
       }
       const qs = q.toString();
       res = await this.fetch(qs === "" ? base : `${base}?${qs}`, { signal: o.signal });
@@ -978,19 +1210,29 @@ export class Sandpit {
   }
 
   /**
-   * wait polls a long operation until it succeeds or fails, and returns
-   * the final operation. The interval starts at 50 ms and grows to 1 s
-   * (see the pollInterval option). For a failed operation, it throws a
-   * SandpitError with the code and the message of the operation error,
-   * and the operation in `operation`.
+   * wait waits until a long operation succeeds or fails, and returns the
+   * final operation. The daemon answers each request when the operation
+   * changes. With an ssh:// host, and with an older daemon, wait polls the
+   * operation: the interval starts at 50 ms and grows to 1 s (see the
+   * pollInterval option). For a failed operation, it throws a SandpitError
+   * with the code and the message of the operation error, and the operation
+   * in `operation`.
    */
   async wait(opId: string, o: WaitOptions = {}): Promise<Operation> {
     let delay = this.#pollMin;
+    let revision = 0;
     let lastState = "";
     let lastProgress = "";
     let first = true;
     for (;;) {
-      const op = await this.getOperation(opId, { signal: o.signal });
+      const start = performance.now();
+      const op = await this.#json(
+        200,
+        this.api.GET("/v1/operations/{id}", {
+          params: { path: { id: opId }, query: { wait: this.#operationWait, revision } },
+          signal: o.signal,
+        }),
+      );
       const progress = op.progress ?? "";
       if (o.onProgress && (first || op.state !== lastState || progress !== lastProgress)) {
         o.onProgress(op);
@@ -1004,6 +1246,17 @@ export class Sandpit {
       if (op.state === "failed") {
         throw errorFromOperation(op);
       }
+      // An answer with nothing new comes at the end of the wait. When it
+      // comes sooner, the daemon stops: do not send requests in a loop.
+      if (
+        this.#operationWait > 0 &&
+        op.revision !== undefined &&
+        (op.revision !== revision || performance.now() - start >= delay)
+      ) {
+        revision = op.revision;
+        continue;
+      }
+      // An older daemon answers at once, and its operation has no revision.
       await sleep(delay, o.signal);
       delay = Math.min(Math.floor((delay * 3) / 2), this.#pollMax);
     }
@@ -1037,6 +1290,14 @@ export class Sandpit {
   }
 
   /**
+   * policyGroups lists the groups of hosts of common tools. A rule with the
+   * kind "group" allows the hosts of its groups.
+   */
+  async policyGroups(o: CallOptions = {}): Promise<PolicyGroup[]> {
+    return this.#json(200, this.api.GET("/v1/policy/groups", { signal: o.signal }));
+  }
+
+  /**
    * deletePolicyRules removes one rule (params.id), or all user rules of a
    * sandbox (params.sandbox), or all global user rules (no value).
    */
@@ -1052,6 +1313,15 @@ export class Sandpit {
   /** policyLog gets network decision records, newest last. */
   async policyLog(params: PolicyLogParams = {}, o: CallOptions = {}): Promise<NetworkRecord[]> {
     return this.#json(200, this.api.GET("/v1/policy/log", { params: { query: params }, signal: o.signal }));
+  }
+
+  /**
+   * policyConnections lists the open connections of a sandbox, or of all
+   * sandboxes, oldest first. The policy log has a connection only after its
+   * end.
+   */
+  async policyConnections(params: PolicyConnectionsParams = {}, o: CallOptions = {}): Promise<NetworkConnection[]> {
+    return this.#json(200, this.api.GET("/v1/policy/connections", { params: { query: params }, signal: o.signal }));
   }
 
   /**
@@ -1083,9 +1353,9 @@ export class Sandpit {
   }
 
   /**
-   * putSecret sets a secret. scope is "global" or a sandbox name. name is
-   * a built-in service, or a custom secret with a definition. The daemon
-   * keeps the value in the keychain.
+   * putSecret sets a secret. scope is "global", a sandbox name, or
+   * "account_NAME" for an account. name is a built-in service, or a custom
+   * secret with a definition. The daemon keeps the value in the keychain.
    */
   async putSecret(scope: string, name: string, value: string, o: CallOptions = {}): Promise<Secret> {
     return this.#json(
@@ -1095,8 +1365,9 @@ export class Sandpit {
   }
 
   /**
-   * putCustomSecret sets a custom secret and its definition: the one host
-   * that gets the value, and the guest variables that get the placeholder.
+   * putCustomSecret sets a custom secret and its definition: the hosts that
+   * get the value, the places of a request where it goes, and the guest
+   * variables that get the placeholder.
    */
   async putCustomSecret(
     scope: string,
@@ -1112,6 +1383,38 @@ export class Sandpit {
         body: { value, custom: spec },
         signal: o.signal,
       }),
+    );
+  }
+
+  /**
+   * redefineCustomSecret changes the definition of a custom secret and keeps
+   * its value. A part that spec does not have stays as it is. A new host
+   * gets the value that the secret has.
+   */
+  async redefineCustomSecret(
+    scope: string,
+    name: string,
+    spec: CustomSecretSpec,
+    o: CallOptions = {},
+  ): Promise<Secret> {
+    return this.#json(
+      200,
+      this.api.PUT("/v1/secrets/{scope}/{name}", {
+        params: { path: { scope, name } },
+        body: { value: "", keep_value: true, custom: spec },
+        signal: o.signal,
+      }),
+    );
+  }
+
+  /**
+   * verifySecret asks the server of a built-in service if it accepts the
+   * stored secret. The daemon sends one request that costs nothing.
+   */
+  async verifySecret(scope: string, name: string, o: CallOptions = {}): Promise<SecretVerification> {
+    return this.#json(
+      200,
+      this.api.POST("/v1/secrets/{scope}/{name}/verify", { params: { path: { scope, name } }, signal: o.signal }),
     );
   }
 
@@ -1252,9 +1555,57 @@ export class Sandpit {
     );
   }
 
+  /**
+   * exportTemplate returns a template as a tar stream, which is an OCI image
+   * layout and also a Docker archive. id is an ID, a digest or a reference.
+   * The daemon first looks for secrets in the image, and gives a
+   * SandpitError with the code conflict when it finds one. An error in the
+   * middle breaks the connection, and the read of the stream fails. Cancel
+   * the stream if you do not read it to the end.
+   */
+  async exportTemplate(id: string, o: CallOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const res = await this.fetch(`/v1/templates/${encodeURIComponent(id)}/archive`, { signal: o.signal });
+    return okStream(res, o.signal);
+  }
+
+  /**
+   * pushTemplate starts the operation that copies a template to a registry,
+   * with the registry logins of the host user. template is an ID, a digest
+   * or a reference, and destination is the reference in the registry. The
+   * daemon first looks for secrets in the image, as in exportTemplate.
+   */
+  async pushTemplate(template: string, destination: string, o: IdempotentCallOptions = {}): Promise<Operation> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/templates/push", {
+          params: { header: { "Idempotency-Key": key } },
+          body: { template, destination },
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
   /** deleteTemplate removes a template that no sandbox uses. id is an ID, a digest or a reference. */
   async deleteTemplate(id: string, o: CallOptions = {}): Promise<void> {
     return this.#empty(this.api.DELETE("/v1/templates/{id}", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * pruneTemplates removes the templates that have no reference any more
+   * and the files that a stopped pull left. With all, it also removes each
+   * template that no sandbox uses. While a pull or a create runs, it gives
+   * a SandpitError with the code conflict.
+   */
+  async pruneTemplates(o: PruneTemplatesOptions = {}): Promise<TemplatePruneResult> {
+    return this.#json(
+      200,
+      this.api.POST("/v1/templates/prune", {
+        body: { all: o.all ?? false, dry_run: o.dryRun ?? false },
+        signal: o.signal,
+      }),
+    );
   }
 
   // The daemon.
@@ -1274,9 +1625,33 @@ export class Sandpit {
     return this.#json(200, this.api.GET("/v1/system/df", { signal: o.signal }));
   }
 
+  /**
+   * daemonProfile records a performance profile of the daemon, in the
+   * format of the Go tool pprof. A CPU profile takes the time of the option
+   * seconds. Only a client of the local socket can get a profile. The
+   * profile has no secrets. Cancel the stream if you do not read it to the
+   * end.
+   */
+  async daemonProfile(o: DaemonProfileOptions = {}): Promise<ReadableStream<Uint8Array>> {
+    const q = new URLSearchParams();
+    if (o.kind) {
+      q.set("kind", o.kind);
+    }
+    if (o.seconds !== undefined) {
+      q.set("seconds", String(o.seconds));
+    }
+    const res = await this.fetch(withQuery("/v1/system/profile", q), { signal: o.signal });
+    return okStream(res, o.signal);
+  }
+
   /** clearMirror removes all data from the cache of the registry mirror, and returns the number of bytes that it removed. */
   async clearMirror(o: CallOptions = {}): Promise<number> {
     return (await this.#json(200, this.api.DELETE("/v1/system/mirror", { signal: o.signal }))).freed_bytes;
+  }
+
+  /** clearBuildCache removes the builder sandboxes that keep the build cache and that no build uses. */
+  async clearBuildCache(o: CallOptions = {}): Promise<BuildCacheClear> {
+    return this.#json(200, this.api.DELETE("/v1/system/build-cache", { signal: o.signal }));
   }
 
   /** daemonSettings gets the default backend and resources of new sandboxes. */
@@ -1287,6 +1662,42 @@ export class Sandpit {
   /** updateDaemonSettings changes the default backend or resources of new sandboxes. */
   async updateDaemonSettings(u: DaemonSettingsUpdate, o: CallOptions = {}): Promise<DaemonSettings> {
     return this.#json(200, this.api.PUT("/v1/system/settings", { body: u, signal: o.signal }));
+  }
+
+  /**
+   * settings gets the keys of the settings file of the daemon with their
+   * values. It needs a token with the scope admin. No value has a password or
+   * a token.
+   */
+  async settings(o: CallOptions = {}): Promise<SettingsList> {
+    return this.#json(200, this.api.GET("/v1/system/settings/keys", { signal: o.signal }));
+  }
+
+  /**
+   * changeSettings sets or removes keys of the settings file in one step. The
+   * daemon then reads its files again: an error of that is in reload.
+   */
+  async changeSettings(c: SettingsChange, o: CallOptions = {}): Promise<SettingsChangeResult> {
+    return this.#json(200, this.api.PATCH("/v1/system/settings/keys", { body: c, signal: o.signal }));
+  }
+
+  /** setLogLevel changes the level of the daemon log until the daemon stops. */
+  async setLogLevel(level: LogLevel, o: CallOptions = {}): Promise<void> {
+    await this.#json(200, this.api.PUT("/v1/system/log-level", { body: { level }, signal: o.signal }));
+  }
+
+  /**
+   * reloadDaemon makes the daemon read the settings and the policy again. A
+   * part with an error keeps its old state, and does not reject the promise:
+   * check ok and parts of the result.
+   */
+  async reloadDaemon(o: IdempotentCallOptions = {}): Promise<ReloadResult> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        200,
+        this.api.POST("/v1/system/reload", { params: { header: { "Idempotency-Key": key } }, signal: o.signal }),
+      ),
+    );
   }
 
   /** shutdownDaemon tells the daemon to stop. The sandboxes keep running. */
@@ -1335,6 +1746,61 @@ export class Sandpit {
   /** driverPlugins lists the driver plug-ins of the daemon. */
   async driverPlugins(o: CallOptions = {}): Promise<DriverPlugin[]> {
     return (await this.#json(200, this.api.GET("/v1/system/plugins", { signal: o.signal }))).items;
+  }
+
+  // Agents.
+
+  /**
+   * listAgents lists the built-in agents and the agents of the user, with
+   * the version that a new sandbox gets.
+   * With check: true, the daemon first asks the vendors for the newest
+   * versions, which can take up to one minute.
+   */
+  async listAgents(params: ListAgentsParams = {}, o: CallOptions = {}): Promise<AgentInfo[]> {
+    return this.#json(200, this.api.GET("/v1/agents", { params: { query: params }, signal: o.signal }));
+  }
+
+  /**
+   * updateAgent starts the operation that gives new sandboxes another
+   * version of an agent. o.version selects the version.
+   */
+  async updateAgent(name: string, o: UpdateAgentOptions = {}): Promise<Operation> {
+    const body: AgentUpdate = o.version === undefined ? {} : { version: o.version };
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/agents/{name}/update", {
+          params: { path: { name }, header: { "Idempotency-Key": key } },
+          body,
+          signal: o.signal,
+        }),
+      ),
+    );
+  }
+
+  /** agent gets one agent. definition is the text of the agent file of the user. */
+  async agent(name: string, o: CallOptions = {}): Promise<AgentInfo> {
+    return this.#json(200, this.api.GET("/v1/agents/{name}", { params: { path: { name } }, signal: o.signal }));
+  }
+
+  /** addAgent adds an agent from the text of an agent file. */
+  async addAgent(req: AgentAdd, o: IdempotentCallOptions = {}): Promise<AgentInfo> {
+    return this.#retry(o, (key) =>
+      this.#json(
+        201,
+        this.api.POST("/v1/agents", { params: { header: { "Idempotency-Key": key } }, body: req, signal: o.signal }),
+      ),
+    );
+  }
+
+  /** removeAgent removes the agent file of an agent. */
+  async removeAgent(name: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/agents/{name}", { params: { path: { name } }, signal: o.signal }));
+  }
+
+  /** checkModel checks the model server of a new sandbox. With list, it gets the models of the server. */
+  async checkModel(req: ModelCheck, o: CallOptions = {}): Promise<ModelCheckResult> {
+    return this.#json(200, this.api.POST("/v1/models/check", { body: req, signal: o.signal }));
   }
 
   // Kits, kit grants, host mounts and volumes.
@@ -1492,6 +1958,46 @@ export class Sandpit {
   /** deleteSandboxBudget removes the budget of a sandbox itself. The budget of the settings applies again. */
   async deleteSandboxBudget(id: string, o: CallOptions = {}): Promise<BudgetStatus> {
     return this.#json(200, this.api.DELETE("/v1/sandboxes/{id}/budget", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  // The alerts of the workspace guards.
+
+  /**
+   * checkSandboxGuards compares the files of the workspace that run programs
+   * on the host with the start of the session. It returns the open alerts of
+   * the sandbox that no earlier call returned.
+   */
+  async checkSandboxGuards(id: string, o: CallOptions = {}): Promise<GuardAlert[]> {
+    return this.#json(200, this.api.POST("/v1/sandboxes/{id}/guard/check", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** listGuardAlerts lists the alerts of the workspace guards, the newest first. */
+  async listGuardAlerts(params: ListGuardAlertsParams = {}, o: CallOptions = {}): Promise<GuardAlert[]> {
+    return this.#json(200, this.api.GET("/v1/guard/alerts", { params: { query: params }, signal: o.signal }));
+  }
+
+  /** guardAlert gives an alert with its change. The text comes from the sandbox. */
+  async guardAlert(id: string, o: CallOptions = {}): Promise<GuardChange> {
+    return this.#json(200, this.api.GET("/v1/guard/alerts/{id}", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /**
+   * restoreGuardAlert puts the copy of an alert back: a Git hook or a Git
+   * config value that Sandpit removed, or a file as it was at the start of
+   * the session. A hook runs on the host, so look at the change first.
+   */
+  async restoreGuardAlert(id: string, o: CallOptions = {}): Promise<GuardAlert> {
+    return this.#json(200, this.api.POST("/v1/guard/alerts/{id}/restore", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** acceptGuardAlert closes an alert, and changes no file. */
+  async acceptGuardAlert(id: string, o: CallOptions = {}): Promise<GuardAlert> {
+    return this.#json(200, this.api.POST("/v1/guard/alerts/{id}/accept", { params: { path: { id } }, signal: o.signal }));
+  }
+
+  /** deleteGuardAlert deletes an alert and its copy. */
+  async deleteGuardAlert(id: string, o: CallOptions = {}): Promise<void> {
+    return this.#empty(this.api.DELETE("/v1/guard/alerts/{id}", { params: { path: { id } }, signal: o.signal }));
   }
 
   // API tokens.

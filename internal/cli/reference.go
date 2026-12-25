@@ -138,19 +138,26 @@ func writeFlags(w *bufio.Writer, fs *pflag.FlagSet) {
 		if f.Hidden || f.Name == "help" {
 			return
 		}
-		name := "--" + f.Name
-		if f.Shorthand != "" {
-			name = "-" + f.Shorthand + ", " + name
-		}
-		if t := f.Value.Type(); t != "bool" {
-			name += " " + flagTypeName(t)
-		}
-		desc := sentence(f.Usage)
-		if d := f.DefValue; d != "" && d != "false" && d != "[]" && d != "0" && d != "0s" {
-			desc += fmt.Sprintf(" The default is `%s`.", d)
-		}
+		name, desc := flagHelp(f)
 		fmt.Fprintf(w, "| `%s` | %s |\n", name, strings.ReplaceAll(desc, "|", `\|`))
 	})
+}
+
+// flagHelp returns the name of an option with its value, for example
+// "-o, --output STRING", and its description.
+func flagHelp(f *pflag.Flag) (name, desc string) {
+	name = "--" + f.Name
+	if f.Shorthand != "" {
+		name = "-" + f.Shorthand + ", " + name
+	}
+	if t := f.Value.Type(); t != "bool" {
+		name += " " + flagTypeName(t)
+	}
+	desc = sentence(f.Usage)
+	if d := f.DefValue; d != "" && d != "false" && d != "[]" && d != "0" && d != "0s" {
+		desc += fmt.Sprintf(" The default is `%s`.", d)
+	}
+	return name, desc
 }
 
 func flagTypeName(t string) string {

@@ -25,6 +25,9 @@
 //   - For "dns", the helper writes one frame with the DNS message, and the
 //     daemon writes one frame with the answer, then closes the stream. An
 //     empty answer frame means "drop the query".
+//   - With FeatureDropReport, the helper opens a stream of the type "drop"
+//     for packets of the guest that it dropped: UDP other than DNS, and
+//     ICMP echo requests. The stream has only the header.
 //   - The daemon opens a "control" stream for each control request. It
 //     writes one ControlRequest frame and reads one ControlResponse frame.
 //
@@ -51,6 +54,7 @@ const (
 	TypeTCP     = "tcp"
 	TypeDNS     = "dns"
 	TypeControl = "control"
+	TypeDrop    = "drop"
 )
 
 // Hello is the first frame from the helper.
@@ -91,6 +95,8 @@ const (
 	// resets a stream 5 minutes after the first close (StreamCloseTimeout),
 	// also while data still flows.
 	FeatureHalfClose = "half-close"
+	// FeatureDropReport: the daemon takes streams of the type TypeDrop.
+	FeatureDropReport = "drop-report"
 	// FeatureVM: the helper starts the guest as a microVM, not as a gVisor
 	// sandbox. The helper is the VMM.
 	FeatureVM = "vm"
@@ -103,8 +109,12 @@ type StreamHeader struct {
 	Src netip.AddrPort `json:"src"`
 	// Dst is the destination that the guest asked for.
 	Dst netip.AddrPort `json:"dst"`
-	// Transport is "udp" or "tcp" for a DNS query.
+	// Transport is "udp" or "tcp" for a DNS query, and "udp" or "icmp" for
+	// dropped packets.
 	Transport string `json:"transport,omitempty"`
+	// Count is the number of dropped packets since the last report for the
+	// destination, for TypeDrop.
+	Count uint64 `json:"count,omitempty"`
 }
 
 // Control operations.
@@ -159,7 +169,25 @@ type ControlResponse struct {
 	// CPUSource tells how the helper measured CPUNanos: CPUSourceCgroup,
 	// CPUSourceProc or CPUSourceRusage.
 	CPUSource string `json:"cpu_source,omitempty"`
+	// MemoryKills is the number of processes of the sandbox that the kernel
+	// of the host killed because of the memory since the sandbox started,
+	// for OpStats of the gVisor helper. MemoryKilledAt is the time of the
+	// last one in Unix milliseconds, and MemoryKillReason is
+	// MemoryKillLimit or MemoryKillHost. An older helper does not send
+	// them.
+	MemoryKills      int64  `json:"memory_kills,omitempty"`
+	MemoryKilledAt   int64  `json:"memory_killed_at,omitempty"`
+	MemoryKillReason string `json:"memory_kill_reason,omitempty"`
 }
+
+// Reasons of ControlResponse.MemoryKillReason. They are the same as in the
+// file that tells why a sandbox stopped (vmmconf.StopInfo).
+const (
+	// MemoryKillLimit: the sandbox reached its own memory limit.
+	MemoryKillLimit = "memory-limit"
+	// MemoryKillHost: the host had no free memory.
+	MemoryKillHost = "host-memory"
+)
 
 // Sources of ControlResponse.MemoryBytes.
 const (
@@ -206,6 +234,9 @@ func Client(conn net.Conn) (*Session, Hello, error) { return client(conn) }
 // Server starts the helper side on conn: it writes hello, reads HelloAck and
 // starts yamux as server.
 func Server(conn net.Conn, hello Hello) (*Session, error) { return server(conn, hello) }
+
+// PeerHas tells if the other side of the session has the feature.
+func (s *Session) PeerHas(feature string) bool { return hasFeature(s.impl.peer, feature) }
 
 // Accept waits for the next stream that the peer opens, and reads its header.
 func (s *Session) Accept() (StreamHeader, net.Conn, error) { return s.impl.accept() }

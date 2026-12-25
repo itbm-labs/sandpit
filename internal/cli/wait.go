@@ -68,8 +68,9 @@ stderr each time the agent waits for you.
 Some agents do not tell Sandpit when they finish. Sandpit then uses the
 silence of the terminal output as a guess, and the state is idle.
 
-The exit code is 0 when the agent got to the state, 1 when the agent failed
-or the sandbox stopped, and 124 when the time of --timeout is over.`,
+The exit code is 0 when the agent got to the state, 1 when the agent failed,
+ended or did not start, or when the sandbox does not run or stopped, 124 when
+the time of --timeout is over, and 125 for a Sandpit error.`,
 		Example: `  sandpit run --detach claude ~/src/api -- "Fix the failing tests"
   sandpit wait claude-api && git -C ~/src/api diff
   sandpit wait claude-api --for input,finished --timeout 30m`,
@@ -257,7 +258,7 @@ func (w *agentWait) read(ctx context.Context) error {
 		case ctx.Err() != nil:
 			return ctx.Err()
 		case client.IsNotFound(err):
-			return &cmdError{msg: fmt.Sprintf("the sandbox %s was removed before its agent %s", w.name, w.verb())}
+			return &stopError{code: exitFailed, msg: fmt.Sprintf("the sandbox %s was removed before its agent %s", w.name, w.verb())}
 		case !errors.As(err, &un):
 			return err
 		}
@@ -289,14 +290,15 @@ func (w *agentWait) read(ctx context.Context) error {
 		return nil
 	}
 	if s := sb.AgentSession; s == nil || !s.Running && s.ExitCode == nil {
-		return &cmdError{
+		return &stopError{
+			code: exitFailed,
 			msg:  fmt.Sprintf("the agent of the sandbox %s did not start", w.name),
 			hint: "Start it with: sandpit attach " + w.name,
 		}
 	}
 	return &cmdError{
 		msg:  fmt.Sprintf("the daemon does not know what the agent of the sandbox %s does", w.name),
-		hint: fmt.Sprintf("An older version of Sandpit started the daemon or the sandbox. Run sandpit daemon stop, sandpit daemon start, sandpit stop %s and sandpit start %s.", w.name, w.name),
+		hint: fmt.Sprintf("An older version of Sandpit started the daemon or the sandbox. Run %s, sandpit stop %s and sandpit start %s.", restartCommand, w.name, w.name),
 	}
 }
 
@@ -337,7 +339,7 @@ func (w *agentWait) check() (done bool, err error) {
 			return true, nil
 		}
 		if ended {
-			return false, &cmdError{msg: fmt.Sprintf("the agent of the sandbox %s ended before it waited for you", w.name), hint: "Start it again with: sandpit attach " + w.name}
+			return false, &stopError{code: exitFailed, msg: fmt.Sprintf("the agent of the sandbox %s ended before it waited for you", w.name), hint: "Start it again with: sandpit attach " + w.name}
 		}
 	case api.AgentStateFailed:
 		if !w.finished && !ended {
@@ -347,7 +349,7 @@ func (w *agentWait) check() (done bool, err error) {
 		if m := str(st.Message); m != "" {
 			msg += ": " + oneLine(m)
 		}
-		return false, &cmdError{msg: msg, hint: "See the session with: sandpit attach " + w.name}
+		return false, &stopError{code: exitFailed, msg: msg, hint: "See the session with: sandpit attach " + w.name}
 	case api.AgentStateIdle:
 		return w.finished && (w.busy || time.Since(w.changed) >= waitTimes.idle), nil
 	}
@@ -378,7 +380,7 @@ func (w *agentWait) verb() string {
 // notRunning is the error for a sandbox that does not run. during tells
 // that the sandbox ran at the start of the wait.
 func (w *agentWait) notRunning(sb *api.Sandbox, during bool) error {
-	e := &cmdError{msg: fmt.Sprintf("the sandbox %s does not run (state %s)", sb.Name, sb.State), hint: "Start it with: sandpit start " + sb.Name}
+	e := &stopError{code: exitFailed, msg: fmt.Sprintf("the sandbox %s does not run (state %s)", sb.Name, sb.State), hint: "Start it with: sandpit start " + sb.Name}
 	if during {
 		e.msg = fmt.Sprintf("the sandbox %s stopped before its agent %s", sb.Name, w.verb())
 	}
@@ -394,7 +396,7 @@ func (w *agentWait) timeoutError(key string, d time.Duration) error {
 	if name == "" {
 		name = key
 	}
-	e := &cmdError{code: exitWaitTimeout, msg: fmt.Sprintf("the agent of the sandbox %s did not get to the state in %s", name, d)}
+	e := &stopError{code: exitWaitTimeout, msg: fmt.Sprintf("the agent of the sandbox %s did not get to the state in %s", name, d)}
 	if w.st != nil {
 		if text := agentstate.State(w.st.State).Label(); text != "" {
 			e.msg += "; it is now: " + text

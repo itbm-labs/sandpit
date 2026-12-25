@@ -8,7 +8,7 @@ import json
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from sandpit import (
+from sandpit_sdk import (
     Code,
     ForeignDaemonError,
     RequestError,
@@ -30,8 +30,8 @@ from sandpit import (
     status_for_code,
     trim_space,
 )
-from sandpit.errors import error_from_body
-from sandpit.models import Operation
+from sandpit_sdk.errors import error_from_body
+from sandpit_sdk.models import Operation
 
 _BIDI = {0x061C, 0x200E, 0x200F, 0x2028, 0x2029, 0x202A, 0x202B, 0x202C, 0x202D, 0x202E, 0x2066, 0x2067, 0x2068, 0x2069}
 

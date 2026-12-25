@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -294,6 +295,24 @@ func (f *Filter) selected(keys []*agent.Key) []*agent.Key {
 		}
 	}
 	return out
+}
+
+// Selects tells if an entry of the keys of a sandbox selects one of the keys
+// of an agent, with the rules of the filter: a SHA256 fingerprint, the path of
+// a public key file or the exact comment of a key. The path must be absolute.
+func Selects(sel string, keys []Key) bool {
+	var fps []string
+	if strings.HasPrefix(sel, "SHA256:") {
+		fps = append(fps, strings.TrimRight(sel, "="))
+	}
+	if filepath.IsAbs(sel) {
+		for _, b := range keyFile(filepath.Clean(sel)) {
+			fps = append(fps, fingerprint(b), keyFingerprint(b))
+		}
+	}
+	return slices.ContainsFunc(keys, func(k Key) bool {
+		return sel != "" && k.Comment == sel || slices.Contains(fps, k.Fingerprint)
+	})
 }
 
 // matchFingerprint tells if the fingerprint of blob, or of the key of a

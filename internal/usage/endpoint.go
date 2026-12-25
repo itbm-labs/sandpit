@@ -60,7 +60,7 @@ var providers = []provider{
 	{name: "openai", hosts: []string{"api.openai.com"}},
 	{name: "openai", hosts: []string{"chatgpt.com"}, subscription: true},
 	{name: "google", hosts: []string{"generativelanguage.googleapis.com", "aiplatform.googleapis.com", "*-aiplatform.googleapis.com"}},
-	{name: "google", hosts: []string{"cloudcode-pa.googleapis.com"}, subscription: true},
+	{name: "google", hosts: []string{"cloudcode-pa.googleapis.com", "daily-cloudcode-pa.googleapis.com"}, subscription: true},
 	{name: "copilot", hosts: []string{"*.githubcopilot.com"}, subscription: true},
 	{name: "groq", hosts: []string{"api.groq.com"}},
 	{name: "mistral", hosts: []string{"api.mistral.ai"}},

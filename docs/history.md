@@ -25,17 +25,17 @@ conversations to a history on your computer first.
    $ sandpit run claude --continue
    ```
 
-The new sandbox gets the last conversation of this agent in this folder.
-The agent opens it and continues.
+The new sandbox gets the last conversation of this agent in this folder from
+the history. The agent opens it and continues.
 
 - When the history has no conversation for the folder, the agent starts a
-  new one.
-- When a sandbox of the folder exists, it has its own conversations.
-  `--continue` then changes nothing. Use the command of the agent, for
-  example `/resume` in Claude Code.
-- `--continue` needs a workspace folder, and it does not work with
-  `--worktree`. For another sandbox, use
-  [`sandpit history restore`](#copy-a-conversation-to-a-sandbox).
+  new one, and a line tells you so.
+- When a sandbox of the folder exists, `--continue` does not use the
+  history: the agent goes on with its last conversation in this sandbox. See
+  [Continue the last conversation](agents.md#continue-the-last-conversation).
+- A sandbox with no workspace folder, a new Git worktree and a sandbox with
+  [kits](kits.md) get no conversation from the history. Use
+  [`sandpit history restore`](#copy-a-conversation-to-a-sandbox) for them.
 
 ## List and read conversations
 
@@ -70,8 +70,10 @@ $ sandpit history restore 3f9a2c41d0be claude-my-app
 ```
 
 The sandbox must have the same agent. The command starts a stopped sandbox.
-It never replaces a conversation of the sandbox. Then open the conversation
-with the command of the agent, for example `/resume`.
+It never replaces a conversation of the sandbox. Then end the agent and
+continue the last conversation with `sandpit run claude --name claude-my-app
+--continue`, or select the conversation with the command of the agent, for
+example `/resume`.
 
 ## Which conversations Sandpit keeps
 
@@ -81,11 +83,16 @@ with the command of the agent, for example `/resume`.
 | `codex` | Yes | Yes | `.codex/sessions/` |
 | `gemini` | Yes | No | `.gemini/tmp/PROJECT/chats/` |
 | `copilot` | Yes | No | `.copilot/session-state/` |
-| Other agents | No | No | |
+| `opencode`, `kiro`, `docker-agent`, `goose` | No | No | A database |
+| `antigravity`, `cursor`, `droid`, `grok`, `pi` | No | No | The format is not checked |
+| Your own agents, `shell` | No | No | |
 
-- OpenCode, Kiro and Docker Agent keep all their conversations in one
+- OpenCode, Kiro, Docker Agent and Goose keep all their conversations in one
   database. A copy of a database that a program changes can be damaged, so
   Sandpit does not copy it.
+- For Antigravity CLI, Cursor CLI, Factory Droid, Grok Build and Pi, Sandpit
+  does not know the format of the files. These conversations stay only on
+  the disk of the sandbox, and `sandpit rm` removes them.
 - Sandpit does not keep the conversations of a sandbox with
   [kits](kits.md), because a kit selects the agent and its folders.
 - Sandpit copies only the files of the conversations. It does not copy the
@@ -135,7 +142,13 @@ When a limit is the reason, change it first.
 The history is on by default. Without it, you lose each conversation with
 its sandbox, and you find that out too late. The history does not send data
 to another computer: it holds only what the disk of the sandbox held
-before.
+before. The files have the mode 0600, so only your user can read them, but
+they are not encrypted. To turn the history off, set `history.keep` to
+`false`:
+
+```console
+$ sandpit settings set history.keep false
+```
 
 These keys of `settings.yaml` control it:
 
@@ -180,7 +193,8 @@ the IDs, use `--dry-run`.
 While the sandbox of a conversation exists, its next stop copies the
 conversation again.
 
-`sandpit reset` and `sandpit prune` do not remove conversations.
+`sandpit reset` and `sandpit prune` do not remove conversations. `sandpit
+uninstall` and `sandpit reset --all` remove the complete history.
 
 ## Secrets in conversations
 
@@ -189,7 +203,7 @@ of your files, and the output of commands. So it can have secrets, for
 example the content of an `.env` file or a password that you typed.
 
 - The history is in the data folder of Sandpit, `<data>/history/`. Only
-  your user can read it. The files are not encrypted.
+  your user can read it (file mode 0600). The files are not encrypted.
 - Sandpit does not search the conversations for secrets, and it does not
   change them.
 - The sandbox never has the real value of a secret that the

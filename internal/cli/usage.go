@@ -85,7 +85,7 @@ Sandpit counts in whole hours and keeps the numbers for 400 days.`,
 // noUsageError explains the error of a daemon that does not know the usage
 // endpoints.
 func noUsageError(err error) error {
-	if client.IsNoEndpoint(err) {
+	if client.IsUnknownCall(err) {
 		return &cmdError{msg: "this version of the daemon counts no tokens", hint: "Update the daemon, and start it again."}
 	}
 	return err
@@ -192,7 +192,8 @@ over usage.budget in settings.yaml, which applies to each other sandbox.`,
   sandpit usage budget claude-my-app --tokens 20M --period day
   sandpit usage budget claude-my-app --cost 10 --action block
   sandpit usage budget claude-my-app --none`,
-		Args: exactArgs(1, "one sandbox NAME"),
+		Args:              exactArgs(1, "one sandbox NAME"),
+		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			fs := cmd.Flags()
 			change := fs.Changed("tokens") || fs.Changed("cost") || fs.Changed("period") || fs.Changed("action")

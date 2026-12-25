@@ -35,6 +35,30 @@ func TestValidateUpstreamProxy(t *testing.T) {
 	}
 }
 
+// A reload changes upstream_proxy_resolves, which is off by default.
+func TestUpstreamProxyResolves(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	if err := os.WriteFile(p, []byte("network:\n  upstream_proxy: http://proxy.example.com:3128\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l.Get().Network.UpstreamProxyResolves {
+		t.Fatal("the setting is on by default")
+	}
+	if err := os.WriteFile(p, []byte("network:\n  upstream_proxy: http://proxy.example.com:3128\n  upstream_proxy_resolves: true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if !l.Get().Network.UpstreamProxyResolves {
+		t.Fatal("the reload did not set upstream_proxy_resolves")
+	}
+}
+
 // A reload with a bad upstream_proxy keeps the old settings, as a start
 // refuses them.
 func TestReloadKeepsOldSettingsForBadProxy(t *testing.T) {
@@ -246,8 +270,8 @@ func TestSetDefaults(t *testing.T) {
 	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("file mode %v, %v", fi.Mode(), err)
 	}
-	if _, err := os.Stat(p + ".tmp"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the temporary file stays: %v", err)
+	if l, _ := filepath.Glob(p + ".*"); len(l) != 0 {
+		t.Errorf("the temporary file stays: %v", l)
 	}
 
 	// An empty backend and nil resources keep the keys. SetDefaults does
@@ -553,6 +577,40 @@ func TestUpdateFileRefusesBadResult(t *testing.T) {
 
 // A reload at the same time as SetDefaults never puts back the settings
 // of the file before SetDefaults.
+// A user can keep settings.yaml in another folder, and make a link to it.
+// A change through the daemon keeps the link and changes the real file.
+func TestSetDefaultsKeepsLink(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "dotfiles", "settings.yaml")
+	if err := os.Mkdir(filepath.Dir(real), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(real, []byte("# mine\nbackend: gvisor\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "settings.yaml")
+	if err := os.Symlink(real, p); err != nil {
+		t.Skip("cannot make a symbolic link: ", err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetDefaults("libkrun", nil); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link is gone: %v, %v", fi, err)
+	}
+	data, err := os.ReadFile(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(data); !strings.Contains(got, "backend: libkrun") || !strings.Contains(got, "# mine") {
+		t.Errorf("the real file has %q", got)
+	}
+}
+
 func TestReloadAndSetDefaultsRace(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.yaml")
 	if err := os.WriteFile(p, []byte("backend: gvisor\nresources:\n  cpus: 1\n"), 0o600); err != nil {
@@ -637,6 +695,33 @@ func TestSetMCPGateway(t *testing.T) {
 	}
 }
 
+// SetAgentConfig writes agent_config, keeps the other keys, and refuses a
+// value that Load would refuse.
+func TestSetAgentConfig(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	if err := os.WriteFile(p, []byte("backend: gvisor # pinned\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{AgentConfigShare, AgentConfigOff} {
+		if err := l.SetAgentConfig(v); err != nil {
+			t.Fatal(err)
+		}
+		s, data := loadFile(t, p)
+		if l.Get().AgentConfig != v || s.AgentConfig != v || !strings.Contains(data, "# pinned") {
+			t.Errorf("%s: %q, the file has %q", v, l.Get().AgentConfig, data)
+		}
+	}
+	for _, v := range []string{"", "yes"} {
+		if err := l.SetAgentConfig(v); err == nil || l.Get().AgentConfig != AgentConfigOff {
+			t.Errorf("%q: %v, now %q", v, err, l.Get().AgentConfig)
+		}
+	}
+}
+
 // SetMCPGateway does not change a file with an error.
 func TestSetMCPGatewayBadFile(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.yaml")
@@ -680,7 +765,6 @@ func TestReloadRemoteMCPSinkKeys(t *testing.T) {
 		t.Fatalf("after reload: %+v", got)
 	}
 	for _, bad := range []string{
-		"event_sinks:\n  - {name: c, type: kafka}\n",
 		"credentials:\n  rate_limits:\n    anthropic: 20/d\n",
 		"remote:\n  tls:\n    listen: nowhere\n",
 		"drivers:\n  plugins:\n    - {name: gvisor, path: /p, sha256: " + strings.Repeat("ab", 32) + "}\n",
@@ -695,5 +779,22 @@ func TestReloadRemoteMCPSinkKeys(t *testing.T) {
 		if got := l.Get(); len(got.EventSinks) != 1 || got.EventSinks[0].Name != "b" || got.Credentials.RateLimits["anthropic"].N != 20 {
 			t.Fatalf("%q: a bad reload changed the settings: %+v", bad, got)
 		}
+	}
+	// A bad event sink does not stop the reload of the other settings, and
+	// it does not stop a change of a setting. The change keeps the sink.
+	if err := os.WriteFile(p, []byte("event_sinks:\n  - {name: c, type: kafka}\n  - {name: d, queue: x}\ncredentials:\n  rate_limits:\n    anthropic: 30/m\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetApprovals(true, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Get(); got.Credentials.RateLimits["anthropic"].N != 30 || !got.Approvals.Enabled || len(got.EventSinks) != 2 || got.EventSinks[0].Type != "kafka" || got.EventSinks[1].LoadError == "" {
+		t.Fatalf("after a reload with a bad sink: %+v", got)
+	}
+	if b, err := os.ReadFile(p); err != nil || !strings.Contains(string(b), "queue: x") {
+		t.Errorf("the file lost the bad sink: %v\n%s", err, b)
 	}
 }

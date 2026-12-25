@@ -492,6 +492,10 @@ func (e *engine) kitAllow(st *state, k *kitLayer, req *Request, t *target, forms
 	}
 	r := k.findHTTPAllow(dt, req, forms)
 	if r == nil {
+		// A group rule of the user can allow more requests to the host.
+		if d, ok := st.boundedAllow(req, t, forms); ok {
+			return k.markHTTP(dt, d), true
+		}
 		return Decision{
 			Action:    Deny,
 			RuleID:    RuleHTTPNarrowed,
@@ -536,5 +540,5 @@ func (e *engine) kitDefault(st *state, k *kitLayer, req *Request, t *target) Dec
 	if approvals {
 		reason += " The user is not asked during the install phase of the kits."
 	}
-	return Decision{Action: Deny, RuleID: RuleKitDefaultDeny, Reason: reason}
+	return Decision{Action: Deny, RuleID: RuleKitDefaultDeny, Reason: withGroupHint(reason, t, req)}
 }

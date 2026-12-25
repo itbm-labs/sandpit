@@ -17,9 +17,19 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
-// shortStall makes guestWriteStall short.
+const (
+	// readStall is the stall time for a guest that reads. It is long, so
+	// that a busy host does not look like a guest that takes no data.
+	readStall = 2 * time.Second
+	// slowRead is the pause of a slow guest after each read of 32 KiB. A
+	// guest that reads 4 MiB needs longer than readStall.
+	slowRead = 20 * time.Millisecond
+)
+
+// shortStall sets guestWriteStall for a test. Call it before newHarness.
 func shortStall(t *testing.T, d time.Duration) {
 	old := guestWriteStall
 	guestWriteStall = d
@@ -114,14 +124,14 @@ func TestGuestWriteStall(t *testing.T) {
 // TestGuestReadsSlowly checks that a guest that reads, slowly, is not
 // stopped by guestWriteStall.
 func TestGuestReadsSlowly(t *testing.T) {
-	shortStall(t, 500*time.Millisecond)
+	shortStall(t, readStall)
 	h := newHarness(t, testPolicy)
 	const size = 4 << 20
 	h.upstreamTLS(ipAllowed, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(bytes.Repeat([]byte("z"), size))
 	}), "allowed.example")
 	c := h.open("192.168.127.1:3128")
-	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(waittest.Limit))
 	if _, err := io.WriteString(c, "GET https://allowed.example/slow HTTP/1.1\r\nHost: allowed.example\r\nConnection: close\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +148,14 @@ func TestGuestReadsSlowly(t *testing.T) {
 		if err != nil {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(slowRead)
 	}
+	took := time.Since(start)
 	if n != size {
-		t.Fatalf("the guest read %d bytes in %s, want %d", n, time.Since(start), size)
+		t.Fatalf("the guest read %d bytes in %s, want %d", n, took, size)
+	}
+	if took <= readStall {
+		t.Fatalf("the guest read all data in %s, which is less than the stall time %s", took, readStall)
 	}
 }
 
@@ -151,73 +165,83 @@ func TestGuestReadsSlowly(t *testing.T) {
 // timer ended each half-closed stream after 5 minutes, also while data
 // still flowed).
 func TestSpliceHalfClosedStall(t *testing.T) {
-	shortSniff(t)
-	shortStall(t, 500*time.Millisecond)
-	h := newHarness(t, testPolicy)
-	h.res.set("ssh.example", ipSSH)
-	if _, ok := h.guestLookup("ssh.example"); !ok {
-		t.Fatal("lookup")
-	}
 	const size = 4 << 20
-	upEnd := make(chan error, 2)
-	rawServer(t, h, ipSSH+":22", func(c *net.TCPConn) {
-		// Read the request to its end, then send data.
-		req, err := io.ReadAll(c)
-		if err != nil {
-			upEnd <- err
-			return
+	// start starts a gateway with an upstream that reads the request to its
+	// end, then sends data. end gets the result of the upstream.
+	start := func(t *testing.T, stall time.Duration, send func(c *net.TCPConn) error) (conn net.Conn, end chan error) {
+		t.Helper()
+		shortStall(t, stall)
+		h := newHarness(t, testPolicy)
+		h.res.set("ssh.example", ipSSH)
+		if _, ok := h.guestLookup("ssh.example"); !ok {
+			t.Fatal("lookup")
 		}
-		if strings.HasPrefix(string(req), "SSH-2.0-a") {
-			_, err = c.Write(bytes.Repeat([]byte("d"), size))
+		end = make(chan error, 1)
+		rawServer(t, h, ipSSH+":22", func(c *net.TCPConn) {
+			_, err := io.ReadAll(c)
+			if err == nil {
+				err = send(c)
+			}
+			end <- err
+		})
+		conn = h.open(ipSSH + ":22")
+		_ = conn.SetDeadline(time.Now().Add(waittest.Limit))
+		_, _ = io.WriteString(conn, "SSH-2.0-a\r\n")
+		conn.Close() // The write side only.
+		return conn, end
+	}
+
+	// The guest gets all data, also after the stall time.
+	t.Run("reads", func(t *testing.T) {
+		began := time.Now()
+		conn, end := start(t, readStall, func(c *net.TCPConn) error {
+			_, err := c.Write(bytes.Repeat([]byte("d"), size))
 			_ = c.CloseWrite()
-			upEnd <- err
-			return
+			return err
+		})
+		var n int64
+		buf := make([]byte, 32<<10)
+		for {
+			m, err := conn.Read(buf)
+			n += int64(m)
+			if err != nil {
+				break
+			}
+			time.Sleep(slowRead)
 		}
-		// Up to 1 GiB, far more than the windows and the socket
-		// buffers, until a write fails.
-		chunk := bytes.Repeat([]byte("e"), 1<<20)
-		for i := 0; i < 1024 && err == nil; i++ {
-			_, err = c.Write(chunk)
+		if n != size {
+			t.Fatalf("the half-closed guest read %d bytes, want %d", n, size)
 		}
-		upEnd <- err
+		if err := <-end; err != nil {
+			t.Fatalf("upstream: %v", err)
+		}
+		if d := time.Since(began); d <= readStall {
+			t.Fatalf("the guest read all data in %s, which is less than the stall time %s", d, readStall)
+		}
 	})
 
-	// A guest that half-closes and reads: it gets all data, also after
-	// the stall time.
-	conn := h.open(ipSSH + ":22")
-	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
-	_, _ = io.WriteString(conn, "SSH-2.0-a\r\n")
-	conn.Close() // The write side only.
-	var n int64
-	buf := make([]byte, 32<<10)
-	for {
-		m, err := conn.Read(buf)
-		n += int64(m)
-		if err != nil {
-			break
+	// The gateway ends the connection, and the upstream write fails.
+	t.Run("takes no data", func(t *testing.T) {
+		_, end := start(t, 500*time.Millisecond, func(c *net.TCPConn) error {
+			// Up to 1 GiB, far more than the windows and the socket
+			// buffers, until a write fails.
+			chunk := bytes.Repeat([]byte("e"), 1<<20)
+			for range 1024 {
+				if _, err := c.Write(chunk); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		select {
+		case err := <-end:
+			if err == nil {
+				t.Fatal("the upstream wrote all data to a guest that takes none")
+			}
+		case <-time.After(waittest.Limit):
+			t.Fatal("the gateway did not end the stalled connection")
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	if n != size {
-		t.Fatalf("the half-closed guest read %d bytes, want %d", n, size)
-	}
-	if err := <-upEnd; err != nil {
-		t.Fatalf("upstream: %v", err)
-	}
-
-	// A guest that half-closes and takes no data: the gateway ends the
-	// connection, and the upstream write fails.
-	conn = h.open(ipSSH + ":22")
-	_, _ = io.WriteString(conn, "SSH-2.0-b\r\n")
-	conn.Close()
-	select {
-	case err := <-upEnd:
-		if err == nil {
-			t.Fatal("the upstream wrote all data to a guest that takes none")
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the gateway did not end the stalled connection")
-	}
+	})
 }
 
 // TestClosedStreamsHoldPlaces checks that a stream that the gateway closed

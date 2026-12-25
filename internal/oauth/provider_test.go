@@ -41,6 +41,7 @@ func TestBuiltinProviders(t *testing.T) {
 				"user:sessions:claude_code", "user:mcp_servers", "user:file_upload",
 				"user:plugins", "user:privacy_consents:write",
 			},
+			GuestScopes: []string{"org:desktop_config", "user:projects:read", "user:projects:write"},
 			RefreshScopes: []string{
 				"user:profile", "user:inference", "user:sessions:claude_code",
 				"user:mcp_servers", "user:file_upload", "user:plugins",
@@ -497,7 +498,7 @@ func TestPlaceholderForms(t *testing.T) {
 	if got := placeholder("pfx-"); !strings.HasPrefix(got, "pfx-"+PlaceholderMark) {
 		t.Errorf("placeholder with no %%s = %q", got)
 	}
-	if placeholder("%s") == placeholder("%s") {
+	if a, b := placeholder("%s"), placeholder("%s"); a == b {
 		t.Error("two placeholders are the same")
 	}
 }

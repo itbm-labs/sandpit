@@ -37,7 +37,9 @@ const (
 	maxEnvName    = 128
 	maxCustomEnv  = 32
 	maxPrefix     = 32
-	maxCustomHost = 253 + len(":65535")
+	maxCustomHost = 253 + len("**.") + len(":65535")
+	// maxCustomHosts is the largest number of hosts of a custom secret.
+	maxCustomHosts = 32
 )
 
 var (
@@ -81,7 +83,7 @@ func (v *validator) add(field, format string, args ...any) {
 	if len(v.errs) >= maxErrors {
 		return
 	}
-	v.errs = append(v.errs, &Error{File: v.f.Path, Pos: v.f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)})
+	v.errs = append(v.errs, newError(v.f.Path, v.f.posOf(field), field, format, args...))
 }
 
 // posOf returns the position of a field. For a field that the file does
@@ -258,6 +260,7 @@ func (v *validator) spec(s *Spec, field string) {
 			v.add(field+".display", "%s", err.Error())
 		}
 	}
+	v.model(s, field+".model")
 	if len(s.Setup) > MaxSetupLines {
 		v.add(field+".setup", "the entry has %d setup lines; the limit is %d", len(s.Setup), MaxSetupLines)
 	}
@@ -330,10 +333,13 @@ func (v *validator) mounts(s *Spec, field string) {
 		switch {
 		case m.Target == "":
 			v.add(sub+".target", "the mount has no target")
-		case !strings.HasPrefix(m.Target, "/"):
-			v.add(sub+".target", "the target %s must be an absolute guest path", quote(m.Target, 128))
+		case !strings.HasPrefix(m.Target, "/") && !strings.HasPrefix(m.Target, "~/"):
+			v.add(sub+".target", "the target %s must be an absolute guest path, or start with ~/ for the home folder of the sandbox", quote(m.Target, 128))
 		case v.text(sub+".target", m.Target, maxText, false):
-			t := path.Clean(m.Target)
+			t := cleanTarget(m.Target)
+			if t == "~/" {
+				v.add(sub+".target", "a mount cannot cover the home folder of the sandbox")
+			}
 			if targets[t] {
 				v.add(sub+".target", "another mount has the target %s", quote(t, 128))
 			}
@@ -360,9 +366,10 @@ func (v *validator) shadows(s *Spec, field string) {
 		if !v.text(sub, sh, maxText, false) {
 			continue
 		}
+		sh = strings.TrimSuffix(sh, ":file")
 		clean := path.Clean(filepath.ToSlash(sh))
 		if sh == "" || clean == "." || strings.HasPrefix(clean, "/") || clean == ".." || strings.HasPrefix(clean, "../") {
-			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules", quote(sh, 128))
+			v.add(sub, "the shadow %s must be a path in the workspace, for example node_modules or .env", quote(sh, 128))
 		}
 	}
 }
@@ -431,13 +438,10 @@ func (v *validator) env(s *Spec, field string) {
 }
 
 func (v *validator) ports(s *Spec, field string) {
-	if len(s.Ports) > portfwd.MaxMappings {
-		v.add(field, "the entry has %d ports; the limit is %d", len(s.Ports), portfwd.MaxMappings)
-	}
-	var seen []portfwd.Mapping
+	var seen []portfwd.Spec
 	for i, p := range s.Ports {
 		sub := index(field, i)
-		spec, err := portfwd.ParseSpec(p)
+		specs, err := portfwd.ParseSpec(p)
 		if err != nil {
 			var pe *portfwd.Error
 			if errors.As(err, &pe) && pe.Hint != "" {
@@ -447,15 +451,38 @@ func (v *validator) ports(s *Spec, field string) {
 			}
 			continue
 		}
-		m := spec.Mapping()
-		for _, o := range seen {
-			if o.Overlaps(m) {
-				v.add(sub, "the port %s overlaps the port %s", m.HostAddr(), o.HostAddr())
+		for _, spec := range specs {
+			if msg := portClash(seen, spec); msg != "" {
+				v.add(sub, "%s", msg)
 				break
 			}
 		}
-		seen = append(seen, m)
+		seen = append(seen, specs...)
 	}
+	if len(seen) > portfwd.MaxMappings {
+		v.add(field, "the entry has %d ports; the limit is %d", len(seen), portfwd.MaxMappings)
+	}
+}
+
+// portClash tells why p cannot be in the same entry as the ports of seen.
+// It returns "" when it can. Two ports with a host port must not overlap.
+// A port with a free host port must be the only port of its guest port and
+// host address, because the daemon gives such a port the host port that
+// the guest port already has.
+func portClash(seen []portfwd.Spec, p portfwd.Spec) string {
+	m := p.Mapping()
+	for _, o := range seen {
+		om := o.Mapping()
+		switch {
+		case p.HostPort != 0 && o.HostPort != 0:
+			if om.Overlaps(m) {
+				return fmt.Sprintf("the port %s overlaps the port %s", m.HostAddr(), om.HostAddr())
+			}
+		case om.HostIP == m.HostIP && om.GuestPort == m.GuestPort:
+			return fmt.Sprintf("the entry has the guest port %d two times, and one of them has no host port", m.GuestPort)
+		}
+	}
+	return ""
 }
 
 func (v *validator) hosts(field string, hosts []string) {
@@ -466,6 +493,29 @@ func (v *validator) hosts(field string, hosts []string) {
 		}
 		if _, err := policy.ParsePattern(h); err != nil {
 			v.add(sub, "bad host pattern %s: %s", quote(h, 128), cleanText(err.Error(), 256))
+		}
+	}
+}
+
+// loopback refuses the hosts of an allow rule that no rule can open, as the
+// daemon does.
+func (v *validator) loopback(field string, hosts []string) {
+	for i, h := range hosts {
+		if err := policy.CheckLoopbackHost(h); err != nil {
+			v.add(index(field, i), "%s", cleanText(err.Error(), 256))
+		}
+	}
+}
+
+// groups checks the names of groups of hosts.
+func (v *validator) groups(field string, names []string) {
+	for i, n := range names {
+		sub := index(field, i)
+		if !v.text(sub, n, maxShortText, false) {
+			continue
+		}
+		if err := policy.CheckGroups([]string{n}); err != nil {
+			v.add(sub, "%s", cleanText(err.Error(), 256))
 		}
 	}
 }
@@ -552,12 +602,14 @@ func rulePathError(p string) string {
 
 func (v *validator) network(s *Spec, field string) {
 	n := s.Network
-	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP); total > MaxRules {
+	if total := len(n.Allow) + len(n.Deny) + len(n.HTTP) + len(n.Groups); total > MaxRules {
 		v.add(field, "the entry has %d network rules; the limit is %d", total, MaxRules)
 		return
 	}
 	v.hosts(field+".allow", n.Allow)
+	v.loopback(field+".allow", n.Allow)
 	v.hosts(field+".deny", n.Deny)
+	v.groups(field+".groups", n.Groups)
 	v.ruleConflicts(n, field)
 	for i, r := range n.HTTP {
 		sub := index(field+".http", i)
@@ -571,6 +623,9 @@ func (v *validator) network(s *Spec, field string) {
 			v.add(sub+".hosts", "an HTTP rule can have at most %d hosts", maxHTTPHosts)
 		default:
 			v.hosts(sub+".hosts", r.Hosts)
+			if r.Decision != "deny" {
+				v.loopback(sub+".hosts", r.Hosts)
+			}
 		}
 		if len(r.Methods) > maxMethods {
 			v.add(sub+".methods", "an HTTP rule can have at most %d methods", maxMethods)
@@ -636,13 +691,22 @@ func (v *validator) secrets(s *Spec, field string) {
 				quote(name, 64))
 			continue
 		}
-		switch {
-		case c.Host == "":
+		if len(c.AllHosts()) == 0 {
 			v.add(sub+".host", "the custom secret has no host")
-		case len(c.Host) > maxCustomHost || strings.ContainsAny(c.Host, "*/ \t@?#") || strings.Contains(c.Host, "://"):
-			v.add(sub+".host", "the host %s must be one host name or IP address, with an optional :port", quote(c.Host, 128))
-		default:
-			v.text(sub+".host", c.Host, maxShortText, false)
+		}
+		if len(c.AllHosts()) > maxCustomHosts {
+			v.add(sub+".hosts", "a custom secret can have at most %d hosts", maxCustomHosts)
+		}
+		if c.Host != "" {
+			v.customHost(sub+".host", c.Host)
+		}
+		for i, h := range c.Hosts {
+			v.customHost(index(sub+".hosts", i), h)
+		}
+		for i, p := range c.In {
+			if p != "header" && p != "query" && p != "body" {
+				v.add(index(sub+".in", i), "the place %s must be header, query or body", quote(p, 64))
+			}
 		}
 		if len(c.Env) > maxCustomEnv {
 			v.add(sub+".env", "a custom secret can have at most %d guest variables", maxCustomEnv)
@@ -665,6 +729,23 @@ func (v *validator) secrets(s *Spec, field string) {
 			v.add(sub+".prefix", "the prefix must have 0 to %d letters, digits, '.', '_', '~' and '-'", maxPrefix)
 		}
 	}
+}
+
+// customHost checks a host of a custom secret. The daemon does the complete
+// check of a wildcard.
+func (v *validator) customHost(field, host string) {
+	name := host
+	for _, w := range []string{"**.", "*."} {
+		if rest, ok := strings.CutPrefix(host, w); ok {
+			name = rest
+			break
+		}
+	}
+	if name == "" || len(host) > maxCustomHost || strings.HasPrefix(name, ".") || strings.ContainsAny(name, "*/ \t@?#") || strings.Contains(name, "://") {
+		v.add(field, "the host %s must be one host name or one IP address, with an optional :port. A wildcard must be the first label: *.example.com or **.example.com", quote(host, 128))
+		return
+	}
+	v.text(field, host, maxShortText, false)
 }
 
 func (v *validator) sshAgent(s *Spec, field string) {

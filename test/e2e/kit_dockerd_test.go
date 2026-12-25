@@ -161,49 +161,63 @@ func restart(t *testing.T, d *Daemon, name string) {
 	d.WaitState(t, name, api.SandboxStateRunning, stateTimeout)
 }
 
+// dockerdKits makes kits with a dockerd wrapper and sandboxes from them.
+type dockerdKits struct {
+	d *Daemon
+	// base is the image of the template with Docker Engine.
+	base v1.Image
+}
+
+// newDockerdKits starts a daemon and makes the base image.
+func newDockerdKits(t *testing.T) dockerdKits {
+	t.Helper()
+	d := NewDaemon(t)
+	return dockerdKits{d: d, base: dockerTemplateImage(t, d)}
+}
+
+// kit makes a kit with the program dockerd and the capabilities, and grants
+// it.
+func (k dockerdKits) kit(ctx context.Context, t *testing.T, version, dockerd string, caps ...spec.Capability) []api.KitRefArgs {
+	t.Helper()
+	files := []layerFile{
+		{name: "usr/", mode: 0o755, dir: true},
+		{name: "usr/local/", mode: 0o755, dir: true},
+		{name: "usr/local/sbin/", mode: 0o755, dir: true},
+		{name: "usr/local/sbin/dockerd", mode: 0o755, content: dockerd},
+		{name: "etc/", mode: 0o755, dir: true},
+		{name: "etc/docker/", mode: 0o755, dir: true},
+		{name: "etc/docker/daemon.json", mode: 0o644, content: kitDockerdConfig},
+	}
+	refs := []api.KitRefArgs{{Ref: newDockerdKit(t, k.base, e2eKit{version: version, caps: caps}, files)}}
+	if _, err := k.d.Client().PutKitGrant(ctx, api.KitGrantRequest{Kits: refs}); err != nil {
+		t.Fatalf("PutKitGrant: %v", err)
+	}
+	return refs
+}
+
+// create makes a running sandbox from the kits and returns its name.
+func (k dockerdKits) create(ctx context.Context, t *testing.T, refs []api.KitRefArgs) string {
+	t.Helper()
+	name := UniqueName("kitdk")
+	if err := createKitSandbox(ctx, t, k.d, name, "", true, refs...); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	k.d.WaitState(t, name, api.SandboxStateRunning, stateTimeout)
+	return name
+}
+
 // TestKitDockerd checks dockerd@1: the engine answers before the startup
 // hooks at each boot, dockerd gets no argument and reads the daemon.json
 // of the image, the workload is elevated and can use the socket that the
 // guest gives to its user, the Docker storage stays over a stop, a start
-// and a recreate, it is private to the sandbox and goes with rm, autoStart
-// false starts no engine, a kit without dockerd@1 gets no engine, and a
-// start fails with the time limit when the engine does not answer.
+// and a recreate, and it is private to the sandbox and goes with rm.
 func TestKitDockerd(t *testing.T) {
-	d := NewDaemon(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 2*kitTestTimeout)
+	k := newDockerdKits(t)
+	d := k.d
+	ctx, cancel := context.WithTimeout(context.Background(), kitTestTimeout)
 	defer cancel()
-	c := d.Client()
-	base := dockerTemplateImage(t, d)
 	gvisor := Backend() == backendGVisor
 
-	files := func(dockerd string) []layerFile {
-		return []layerFile{
-			{name: "usr/", mode: 0o755, dir: true},
-			{name: "usr/local/", mode: 0o755, dir: true},
-			{name: "usr/local/sbin/", mode: 0o755, dir: true},
-			{name: "usr/local/sbin/dockerd", mode: 0o755, content: dockerd},
-			{name: "etc/", mode: 0o755, dir: true},
-			{name: "etc/docker/", mode: 0o755, dir: true},
-			{name: "etc/docker/daemon.json", mode: 0o644, content: kitDockerdConfig},
-		}
-	}
-	newKit := func(t *testing.T, version string, dockerd string, caps ...spec.Capability) []api.KitRefArgs {
-		t.Helper()
-		refs := []api.KitRefArgs{{Ref: newDockerdKit(t, base, e2eKit{version: version, caps: caps}, files(dockerd))}}
-		if _, err := c.PutKitGrant(ctx, api.KitGrantRequest{Kits: refs}); err != nil {
-			t.Fatalf("PutKitGrant: %v", err)
-		}
-		return refs
-	}
-	create := func(t *testing.T, refs []api.KitRefArgs) string {
-		t.Helper()
-		name := UniqueName("kitdk")
-		if err := createKitSandbox(ctx, t, d, name, "", true, refs...); err != nil {
-			t.Fatalf("create: %v", err)
-		}
-		d.WaitState(t, name, api.SandboxStateRunning, stateTimeout)
-		return name
-	}
 	// enginePID returns the PID of the running engine, as root.
 	enginePID := func(t *testing.T, name string) string {
 		t.Helper()
@@ -216,8 +230,8 @@ func TestKitDockerd(t *testing.T) {
 		return strings.Fields(d.Sh(t, name, "docker volume ls -q"))
 	}
 
-	auto := newKit(t, "1.0.0", kitDockerdWrapper, dockerdRequest(t, nil), rootHook(t, kitDockerdBootHook))
-	name := create(t, auto)
+	auto := k.kit(ctx, t, "1.0.0", kitDockerdWrapper, dockerdRequest(t, nil), rootHook(t, kitDockerdBootHook))
+	name := k.create(ctx, t, auto)
 
 	t.Run("engine", func(t *testing.T) {
 		pid := enginePID(t, name)
@@ -297,7 +311,7 @@ func TestKitDockerd(t *testing.T) {
 	})
 
 	t.Run("private", func(t *testing.T) {
-		other := create(t, auto)
+		other := k.create(ctx, t, auto)
 		if v := volumes(t, other); slices.Contains(v, "kit-e2e-volume") {
 			t.Errorf("another sandbox has the volume of the first one: %q", v)
 		}
@@ -317,11 +331,24 @@ func TestKitDockerd(t *testing.T) {
 			t.Errorf("the new sandbox with the same name has the old volume: %q", v)
 		}
 	})
+}
+
+// TestKitDockerdNoEngine checks the kits with no engine: autoStart false
+// starts no engine and keeps the storage, a kit without dockerd@1 gets no
+// engine, and a start fails with the time limit when the engine does not
+// answer. It is not a part of TestKitDockerd, because each of the two starts
+// about ten VMs, and a Mac of GitHub stops after some more (see "The
+// end-to-end tests on a Mac" in docs/dev/testing.md).
+func TestKitDockerdNoEngine(t *testing.T) {
+	k := newDockerdKits(t)
+	d := k.d
+	ctx, cancel := context.WithTimeout(context.Background(), kitTestTimeout)
+	defer cancel()
 
 	t.Run("manual", func(t *testing.T) {
 		off := false
-		refs := newKit(t, "1.1.0", kitDockerdWrapper, dockerdRequest(t, &off), rootHook(t, kitDockerdTokenHook+"\n"+kitDockerdBootHook))
-		name := create(t, refs)
+		refs := k.kit(ctx, t, "1.1.0", kitDockerdWrapper, dockerdRequest(t, &off), rootHook(t, kitDockerdTokenHook+"\n"+kitDockerdBootHook))
+		name := k.create(ctx, t, refs)
 		check := func(when string) string {
 			t.Helper()
 			if argv := guestLines(t, d, name, "/var/tmp/kit-e2e-docker/argv"); len(argv) != 0 {
@@ -347,8 +374,8 @@ func TestKitDockerd(t *testing.T) {
 	})
 
 	t.Run("absent without dockerd@1", func(t *testing.T) {
-		refs := newKit(t, "1.2.0", kitDockerdWrapper, rootHook(t, kitDockerdBootHook))
-		name := create(t, refs)
+		refs := k.kit(ctx, t, "1.2.0", kitDockerdWrapper, rootHook(t, kitDockerdBootHook))
+		name := k.create(ctx, t, refs)
 		for boot := 1; boot <= 2; boot++ {
 			if boot == 2 {
 				restart(t, d, name)
@@ -366,7 +393,7 @@ func TestKitDockerd(t *testing.T) {
 	})
 
 	t.Run("no answer", func(t *testing.T) {
-		refs := newKit(t, "1.3.0", kitDockerdSilent, dockerdRequest(t, nil))
+		refs := k.kit(ctx, t, "1.3.0", kitDockerdSilent, dockerdRequest(t, nil))
 		name := UniqueName("kitdk")
 		err := createKitSandbox(ctx, t, d, name, "", true, refs...)
 		if err == nil {

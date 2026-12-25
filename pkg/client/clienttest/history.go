@@ -62,6 +62,13 @@ func (s *Server) Restored(id string) []string {
 	return nil
 }
 
+// hasConversation tells if the agent of the sandbox id has an earlier
+// conversation: from the field Conversation, or from a restore. The caller
+// holds s.mu.
+func (s *Server) hasConversation(id string) bool {
+	return s.Conversation || slices.ContainsFunc(s.history, func(c fakeConversation) bool { return slices.Contains(c.restored, id) })
+}
+
 // findHistory returns the index of the conversation id, or writes an error.
 // The caller holds s.mu.
 func (s *Server) findHistory(w http.ResponseWriter, id string) (int, bool) {

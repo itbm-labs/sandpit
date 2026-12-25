@@ -16,27 +16,36 @@ same.
 
 ## Before you start
 
-1. Install Sandpit. See [Install](install.md).
-2. Make sure that the daemon runs:
+1. Install Sandpit. There is no release yet, so build it from source on
+   Linux. See [Install from source](install.md#install-from-source).
+2. Prepare your computer:
 
    ```console
-   $ systemctl --user status sandpitd
+   $ sandpit setup
    ```
 
-3. Check the host:
+   Setup starts the daemon, looks for problems of the host, asks for the
+   network preset, imports your API keys and prepares an agent. At the end,
+   it shows the command to run in the folder of your project. See
+   [Set up Sandpit](install.md#set-up-sandpit).
+
+3. Optional: look at all checks of the host:
 
    ```console
    $ sandpit doctor
    ```
 
-   The `backend` lines show the backends that work on the host. With the
-   default setting `backend: auto`, each new sandbox is a microVM when the
-   line `backend libkrun` shows `available`. Else, new sandboxes use
-   gVisor. On Windows, see
+   The last line tells what new sandboxes are, for example
+   `Ready: new sandboxes are microVMs (libkrun).` With the default setting
+   `backend: auto`, each new sandbox is a microVM when the libkrun backend
+   works. Else, new sandboxes use gVisor. On Windows, see
    [Use Sandpit in PowerShell on Windows](#use-sandpit-in-powershell-on-windows).
    See [Backend](concepts.md#backend).
 
 ## Put your API key in the keychain
+
+If `sandpit setup` imported your key or logged you in, go to
+[Start the agent in your project](#start-the-agent-in-your-project).
 
 1. Run this command:
 
@@ -52,11 +61,12 @@ key. It sees a placeholder, such as `sk-ant-sandpit-...`, in
 `ANTHROPIC_API_KEY`. The gateway writes the real key into each request to
 `api.anthropic.com`. See [Credentials](credentials.md).
 
-If the key is already in a variable of your shell, you can copy it into the
-keychain one time:
+If the key is already in a variable of your shell or in a file of an agent,
+Sandpit can find it. This command shows the names of the keys that it finds,
+and asks before it copies each one into the keychain:
 
 ```console
-$ sandpit secret import-env ANTHROPIC_API_KEY
+$ sandpit secret import
 ```
 
 ## Log in with your account in place of an API key
@@ -82,10 +92,14 @@ placeholder tokens.
 | --- | --- | --- |
 | Claude Code | A Claude account | `sandpit secret login anthropic` |
 | Codex | A ChatGPT account | `sandpit secret login openai` |
-| Gemini CLI | A Google account | `sandpit secret login google` |
+| Gemini CLI | A Google account with a Gemini Code Assist Standard or Enterprise licence | `sandpit secret login google` |
 
 - A login replaces the secret of the service in the same scope, also an
   API key.
+- Gemini CLI does not work with the free plan of Google, Google AI Pro or
+  Google AI Ultra. With such an account, set a paid API key:
+  `sandpit secret set google`. See
+  [Google accounts and Gemini CLI](credentials.md#google-accounts-and-gemini-cli).
 - In an SSH session, or on Linux with no display, the CLI shows a URL.
   Open the URL in a browser on any computer. For `anthropic` and `google`,
   paste the code of the page when the CLI asks for it. For `openai`, type
@@ -118,21 +132,33 @@ sandboxes. See [OAuth logins](credentials.md#oauth-logins).
 
 The command does these steps:
 
-1. The first time, it builds the official Claude Code template on your
-   computer. It pulls the published base template `ghcr.io/itbm-labs/sandpit/base:1`,
-   and adds Claude Code in a builder sandbox. This happens once for each
-   Sandpit version and can take some minutes. See
+1. When the host has no credential for the agent, it asks you to log in or
+   to set a key. See
+   [A new sandbox with no credential](credentials.md#a-new-sandbox-with-no-credential).
+2. When you have your own instructions, skills or commands for Claude Code
+   on the host, for example `~/.claude/CLAUDE.md`, it asks one time if the
+   sandboxes can have a read-only copy. See
+   [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+3. The first time, the daemon makes the official Claude Code template on
+   your computer. It downloads the published base template `docker`, and adds
+   Claude Code from the npm registry: about 440 MB in total for x86-64. This
+   happens once for each Sandpit version. See
    [Agent templates on first use](templates.md#agent-templates-on-first-use).
-2. It makes the sandbox `claude-my-app` for this folder and this agent.
-3. It mounts `~/src/my-app` in the sandbox at the same path.
-4. It starts Claude Code in that folder and attaches your terminal.
+   To use the newest version of an agent, see
+   [Agent versions](templates.md#agent-versions).
+4. It makes the sandbox `claude-my-app` for this folder and this agent.
+5. It mounts `~/src/my-app` in the sandbox at the same path.
+6. It starts Claude Code in that folder and attaches your terminal. The first
+   screen of Claude Code is its input prompt: type your task.
 
-The base template is a large download: 1.47 GB for x86-64, and 5.72 GB on
-the disk when it is unpacked. It has Docker Engine, Git, GitHub CLI,
-Node.js, Python, Go, PHP, Ruby, Java, Rust, the database servers
-PostgreSQL, MariaDB and Valkey (a fork of Redis), SQLite, and Playwright
-with Chromium. See
-[Contents of the base template](templates.md#contents-of-the-base-template).
+The sandbox has Git, GitHub CLI, Node.js, Python and its own private Docker
+Engine: `docker build`, `docker run` and `docker compose` work with no
+option. See [Docker in the sandbox](concepts.md#docker-in-the-sandbox).
+
+When your project needs more, use `sandpit run claude --template full`. This
+sandbox also has Go, PHP, Ruby, Java, Rust, database servers and a browser. It
+is a large download. For a smaller download, see
+[Base templates](templates.md#base-templates).
 
 Claude Code runs with no permission prompts, because the sandbox is the
 isolation boundary. The agent can change the files in `~/src/my-app`. Use
@@ -140,9 +166,15 @@ Git to review and undo its changes. To examine the changes before they
 reach your files, use review mode. See
 [Review the changes before they reach your files](#review-the-changes-before-they-reach-your-files).
 
+To cancel the create of the sandbox, press Ctrl-C before the agent starts.
+The daemon then removes the new sandbox.
+
 To detach your terminal, press Ctrl-P, then Ctrl-Q. The agent continues to
-run. When the agent exits, `sandpit run` stops with the exit code of the
-agent.
+run. To attach again, use the same `sandpit run claude` in the same folder.
+
+When the agent ends, for example with `/exit` in Claude Code, `sandpit run`
+returns the exit code of the agent. The sandbox still runs. The last line
+shows the command that stops it.
 
 While the agent works, you can do other work. When the agent waits for you
 or finishes, Sandpit shows a notification. `sandpit ls` shows what each
@@ -171,6 +203,10 @@ If the agent needs a host that the policy blocks, add a rule.
    ```console
    $ sandpit policy allow network api.stripe.com --sandbox claude-my-app
    ```
+
+   To allow all hosts of a common tool, use a group, for example
+   `sandpit policy allow group playwright`. `sandpit policy groups` lists the
+   groups.
 
 2. Check the decision for a URL:
 
@@ -204,16 +240,22 @@ The shell runs as the `agent` user, in the same sandbox as the agent. The
    $ sandpit ls --all
    ```
 
-3. Start the agent again. Run the command in the same folder:
+3. Start the agent again, and go on with your last conversation. Run the
+   command in the same folder:
 
    ```console
    $ cd ~/src/my-app
-   $ sandpit run claude
+   $ sandpit run claude --continue
    ```
+
+   With no `--continue`, the agent starts a new conversation.
 
 `sandpit run` uses the existing sandbox for this folder and this agent. The
 sandbox keeps its disk: the packages that you installed and the files
 outside the workspace stay.
+
+`sandpit attach` and `sandpit exec` also start a sandbox that does not
+run.
 
 ## Remove the sandbox
 
@@ -240,14 +282,20 @@ To remove the conversations too, use `sandpit rm --forget-history`. See
 | Task | Command |
 | --- | --- |
 | Start Codex | `sandpit secret set openai` or `sandpit secret login openai`, then `sandpit run codex` |
-| Start Gemini CLI | `sandpit secret set google` or `sandpit secret login google`, then `sandpit run gemini` |
+| Start Gemini CLI | `sandpit secret set google` with a paid API key, or `sandpit secret login google` with a [Gemini Code Assist licence](credentials.md#google-accounts-and-gemini-cli), then `sandpit run gemini` |
+| Start the Antigravity CLI, for a personal Google account | `sandpit run antigravity`, then log in from the CLI (see [Antigravity](agents.md#antigravity)) |
 | Start Copilot CLI | `sandpit secret set copilot`, then `sandpit run copilot` |
 | Start OpenCode | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run opencode` |
 | Start Kiro CLI | `sandpit secret set kiro`, `sandpit policy allow network prod.download.cli.kiro.dev:443` for the first build, then `sandpit run kiro` |
 | Start Docker Agent | Set the secret of a model provider, for example `sandpit secret set openai`, then `sandpit run docker-agent` |
+| Start Pi or Goose | Set the secret of a model provider, for example `sandpit secret set anthropic`, then `sandpit run pi` or `sandpit run goose` |
+| Start Cursor CLI, Grok Build or Factory Droid | `sandpit secret set cursor`, then `sandpit run cursor`; `sandpit secret set xai`, then `sandpit run grok`; `sandpit secret set factory`, then `sandpit run droid` (see [Agents](agents.md)) |
 | Start a shell with no agent | `sandpit run shell` |
 | Start in the background | `sandpit run claude --detach`, then `sandpit attach claude-my-app` |
-| Give arguments to the agent | `sandpit run claude -- --continue` |
+| Continue the last conversation | `sandpit run claude --continue` |
+| Give the agent one task with no terminal | `sandpit run claude --prompt "fix the failing test"` |
+| Give arguments to the agent, for this run only | `sandpit run claude -- --verbose` |
+| Give the sandbox your own instructions, skills and commands | `sandpit run claude --agent-config` |
 | Use another folder | `sandpit run claude ~/src/other-app` |
 | Use no host folder | `sandpit run claude --mode mountless` |
 | Keep the repository read-only, and fetch the commits of the agent | `sandpit run claude --mode clone`, then `git fetch sandpit-NAME` on the host (see [Clone mode](workspaces.md#clone-mode)) |
@@ -258,9 +306,11 @@ To remove the conversations too, use `sandpit rm --forget-history`. See
 | Watch all sandboxes in a terminal dashboard | `sandpit tui` (see [The terminal dashboard](tui.md)) |
 | Open the sandbox in VS Code or Cursor | `sandpit editor open claude-my-app` (see [Editors](editors.md)) |
 
-The options that change a sandbox, and the arguments after `--`, apply only
-when `sandpit run` makes a new sandbox. If the sandbox exists, the command
-shows a warning. Remove the sandbox first to change them.
+The options that change a sandbox apply only when `sandpit run` makes a new
+sandbox. If the sandbox exists, the command shows a warning. Remove the
+sandbox first to change them. `--continue`, `--prompt` and the arguments
+after `--` belong to one run, so they work with each sandbox. See
+[Agents](agents.md).
 
 ## Open a server of the sandbox on the host
 
@@ -271,8 +321,17 @@ example, publish the guest port 3000 on the host port 8080:
 $ sandpit port publish claude-my-app 8080:3000
 ```
 
-Then open `http://127.0.0.1:8080` on the host. See
-[Published ports](ports.md).
+Then open `http://127.0.0.1:8080` on the host. To publish the port when you
+make the sandbox, use `-p`:
+
+```console
+$ sandpit run claude -p 8080:3000
+```
+
+When a program in the sandbox listens on a port that is not published,
+`sandpit run` and `sandpit attach` show the port and the command that
+publishes it when they end. See
+[Ports that programs listen on](ports.md#ports-that-programs-listen-on).
 
 ## Review the changes before they reach your files
 
@@ -372,6 +431,9 @@ in the team can make the same sandboxes with one command.
 - The file holds no secret values. It can only name secrets. `env up`
   asks in the terminal for the value of each new custom secret of the
   file.
+- For your own values, for example another host port, write
+  `sandpit.local.yaml` next to the file. See
+  [Your own values](environment-files.md#your-own-values-in-sandpitlocalyaml).
 - `env up` asks again when the file changes. An agent in direct mode can
   change the file, so examine each new plan.
 - `sandpit env down --rm` removes the sandboxes and their disks.
@@ -384,7 +446,8 @@ A kit is an OCI image that adds tools, files, network rules, credentials
 and other capabilities to a sandbox. A sandbox gets the permissions of
 its kits only after you approve them. The examples use the kits
 `ghcr.io/acme/agent-kit:1` and `ghcr.io/acme/tools-kit:2`. Use the
-references of your own kits.
+references of your own kits. To write a kit, see
+[Your first kit](kits.md#your-first-kit).
 
 1. Show the capabilities and the permissions of the kits. Give the
    workload kit first. The command makes nothing:
@@ -402,12 +465,13 @@ references of your own kits.
 
 3. Examine the permissions that the command shows. Then answer:
 
-   - Type `y` to allow the permissions for this sandbox only.
-   - Type `a` to allow them and store a grant for these kits.
+   - Type `y` to allow the permissions. The command stores a grant for
+     these kits.
    - Press Enter to deny them. The command then makes no sandbox.
 
    After an allow, the command asks about each optional capability. Type
-   `y` to turn it on.
+   `y` to turn it on. With `approvals.enabled: true`, `y` allows the
+   permissions for this sandbox only, and `a` also stores a grant.
 
 4. Show the kits and the capabilities of the sandbox:
 
@@ -435,16 +499,11 @@ the server `build.example.com` and the user `me`.
 Do these steps on the server:
 
 1. Install Sandpit. See [Install](install.md).
-2. Start the daemon as a systemd user service:
+2. Prepare the server. This command starts the daemon as a systemd user
+   service, and keeps it running when you are not logged in:
 
    ```console
-   $ systemctl --user enable --now sandpitd
-   ```
-
-3. Keep the daemon running when you are not logged in:
-
-   ```console
-   $ loginctl enable-linger "$(id -un)"
+   $ sandpit setup --linger
    ```
 
 See [Prepare the server](remote.md#prepare-the-server) for the other
@@ -499,10 +558,10 @@ See [Remote daemons](remote.md).
 
 ## Use Sandpit in PowerShell on Windows
 
-The releases do not contain files for Windows yet. To build and install
-Sandpit on Windows, see [Windows](install.md#windows). Most steps on this
-page are the same in PowerShell. In the examples of this section, `>` is
-the PowerShell prompt.
+There is no package for Windows yet. To build and install Sandpit on
+Windows, see [Windows](install.md#windows). Most steps on this page are the
+same in PowerShell. In the examples of this section, `>` is the PowerShell
+prompt.
 
 1. Open PowerShell as your user. Do not use a terminal with administrator
    rights.
@@ -547,9 +606,8 @@ the PowerShell prompt.
   > sandpit secret import-env ANTHROPIC_API_KEY
   ```
 
-- Windows has no signal for a reload. After a change of `policy.yaml` or
-  `settings.yaml`, run `sandpit daemon stop`, then `sandpit daemon start`.
-  The sandboxes keep running.
+- After you change `policy.yaml` or `settings.yaml` in an editor, run
+  `sandpit daemon reload`. Windows has no signal for a reload.
 - To complete the commands with the Tab key, run this command, or add it
   to your PowerShell profile:
 

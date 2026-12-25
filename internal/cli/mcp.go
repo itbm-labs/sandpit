@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/mcpdef"
 	"github.com/itbm-labs/sandpit/internal/mcpserve"
+	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/tokens"
@@ -614,7 +615,7 @@ type mcpAddFlags struct {
 	env        []string
 	secrets    []string
 	allowHosts []string
-	cpus       int
+	cpus       cpuCount
 	memory     string
 	disk       string
 	// The flags of all servers.
@@ -708,7 +709,7 @@ exists, add stops. Give --replace to replace it.`,
 	fs.StringArrayVar(&f.env, "env", nil, "an environment variable NAME=VALUE of a local server that is not secret (repeatable)")
 	fs.StringArrayVar(&f.secrets, "secret", nil, "an environment variable VAR=SECRET of a local server that gets the placeholder of the secret (repeatable)")
 	fs.StringArrayVar(&f.allowHosts, "allow-host", nil, "a host that the helper sandbox of a local server can connect to (repeatable)")
-	fs.IntVar(&f.cpus, "cpus", 0, "the number of CPUs of the helper sandbox (default: the setting mcp.helper.resources)")
+	fs.Var(&f.cpus, "cpus", "the number of CPUs of the helper sandbox (default: the setting mcp.helper.resources)")
 	fs.StringVar(&f.memory, "memory", "", "the memory limit of the helper sandbox, for example 1GiB (default: the setting mcp.helper.resources)")
 	fs.StringVar(&f.disk, "disk", "", "the disk limit of the helper sandbox, for example 16GiB (default: the setting mcp.helper.resources)")
 	fs.StringArrayVar(&f.allowTools, "allow-tool", nil, "a glob pattern of the tools that agents can use (repeatable; default: all tools)")
@@ -874,11 +875,8 @@ func mcpLocalSpec(cmd *cobra.Command, f *mcpAddFlags, spec *api.McpServerSpec) e
 	}
 	var res api.Resources
 	set := false
-	if f.cpus < 0 {
-		return usagef(cmd, "--cpus must not be negative")
-	}
 	if f.cpus > 0 {
-		res.Cpus, set = &f.cpus, true
+		res.Cpus, set = ptr(int(f.cpus)), true
 	}
 	for _, sz := range []struct {
 		flag, val string
@@ -1004,8 +1002,33 @@ func (a *app) mcpAdd(cmd *cobra.Command, name string, spec api.McpServerSpec, f 
 	if old != nil && old.Source != nil && *old.Source == api.McpServerSourceEnv {
 		a.warnf("the definition came from an environment file. It now has the source user, so sandpit env down does not remove it.")
 	}
+	a.mcpNoSandbox(ctx, c, name, f.sandbox)
 	a.mcpNextSteps(srv, f.sandbox)
 	return nil
+}
+
+// mcpNoSandbox warns when no sandbox has the name of the scope: the
+// definition then applies to nothing. This is not an error, because a
+// definition can come before its sandbox.
+func (a *app) mcpNoSandbox(ctx context.Context, c *client.Client, name, sandbox string) {
+	if sandbox == "" {
+		return
+	}
+	list, err := c.ListSandboxes(ctx, nil)
+	if err != nil {
+		return
+	}
+	near := ""
+	for _, sb := range list {
+		if sb.Name == sandbox {
+			return
+		}
+		if len(sandbox) > 3 && nearest.Distance(sb.Name, sandbox) <= 2 {
+			near = " Did you mean " + clean(sb.Name) + "?"
+		}
+	}
+	a.warnf("no sandbox %s exists.%s The definition applies when you make a sandbox with this name. To remove the definition, run: sandpit mcp rm %s%s",
+		clean(sandbox), near, name, mcpScopeFlag(sandbox))
 }
 
 // mcpNextSteps tells the user what a definition needs before the gateway

@@ -1,11 +1,13 @@
 diff --git a/d/a b/d/a
 deleted file mode 100644
+index 78981922613b2afb6025042ff6bd878ac1994e85..0000000000000000000000000000000000000000
 --- a/d/a
 +++ /dev/null
 @@ -1,1 +0,0 @@
 -a
 diff --git a/d b/d
 new file mode 100644
+index 0000000000000000000000000000000000000000..f73f3093ff865c514c6c51f867e35f693487d0d3
 --- /dev/null
 +++ b/d
 @@ -0,0 +1,1 @@

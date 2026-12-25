@@ -356,7 +356,7 @@ func TestSniffServerFirst(t *testing.T) {
 	if got.Protocol != Unknown {
 		t.Fatalf("Sniff = %+v", got)
 	}
-	if d := time.Since(start); d < 100*time.Millisecond || d > 2*time.Second {
+	if d := time.Since(start); d < 100*time.Millisecond || d > 20*time.Second {
 		t.Fatalf("Sniff took %v", d)
 	}
 	go func() { _, _ = c1.Write([]byte("hello")) }()

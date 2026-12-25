@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"testing"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
@@ -111,9 +113,76 @@ func TestStatusFIFO(t *testing.T) {
 	}
 }
 
-// TestStartDoesNotFollowLogLink checks that Start makes a new vmm.log and
-// does not truncate or write the target of a link in its place.
-func TestStartDoesNotFollowLogLink(t *testing.T) {
+// TestStatusStopReason checks that Status of a stopped sandbox tells the
+// reason that the helper wrote, and that it does not trust the file.
+func TestStatusStopReason(t *testing.T) {
+	d := testDriver(t)
+	_, run, err := d.dirs(testID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(run, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	status := func() string {
+		t.Helper()
+		st, err := d.Status(context.Background(), testID)
+		if err != nil || st.State != backend.StateStopped {
+			t.Fatalf("Status = %+v, %v", st, err)
+		}
+		return st.StopReason
+	}
+	file := filepath.Join(run, vmmconf.StopFile)
+	if got := status(); got != "" {
+		t.Errorf("reason %q with no file", got)
+	}
+	for reason, want := range map[string]string{
+		vmmconf.StopMemoryLimit: backend.StopReasonMemoryLimit,
+		vmmconf.StopHostMemory:  backend.StopReasonHostMemory,
+		"another reason":        "",
+	} {
+		if err := (vmmconf.StopInfo{Reason: reason}).Write(run); err != nil {
+			t.Fatal(err)
+		}
+		if got := status(); got != want {
+			t.Errorf("reason %q for %q, want %q", got, reason, want)
+		}
+	}
+	// A helper that the guest took over can put another entry there.
+	victim := filepath.Join(t.TempDir(), "victim.json")
+	if err := os.WriteFile(victim, []byte(`{"reason":"memory-limit"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, put := range map[string]func() error{
+		"link":       func() error { return os.Symlink(victim, file) },
+		"FIFO":       func() error { return unix.Mkfifo(file, 0o600) },
+		"large file": func() error { return os.WriteFile(file, make([]byte, vmmconf.MaxStopFile+1), 0o600) },
+	} {
+		_ = os.Remove(file)
+		if err := put(); err != nil {
+			t.Fatal(err)
+		}
+		if got := status(); got != "" {
+			t.Errorf("reason %q from a %s", got, name)
+		}
+	}
+	// A stop that the user asks for removes the reason of an earlier run.
+	_ = os.Remove(file)
+	if err := (vmmconf.StopInfo{Reason: vmmconf.StopMemoryLimit}).Write(run); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Stop(context.Background(), testID, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(); got != "" {
+		t.Errorf("reason %q after Stop", got)
+	}
+}
+
+// scriptDriver returns a driver that starts the shell script in place of
+// sandpit-vmm, and a spec for it.
+func scriptDriver(t *testing.T, script string) (*driver, *backend.Spec) {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("Start with no root needs subordinate IDs")
 	}
@@ -128,9 +197,8 @@ func TestStartDoesNotFollowLogLink(t *testing.T) {
 	settings := config.Defaults()
 	settings.Runsc.Path = runsc
 	d.settings = func() config.Settings { return settings }
-	// A helper that writes to its output and stops at once.
 	vmm := filepath.Join(bin, "sandpit-vmm")
-	if err := os.WriteFile(vmm, []byte("#!/bin/sh\necho WRITTEN-BY-HELPER\nexit 1\n"), 0o755); err != nil {
+	if err := os.WriteFile(vmm, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	d.opts.VMMPath = vmm
@@ -139,6 +207,37 @@ func TestStartDoesNotFollowLogLink(t *testing.T) {
 	spec.Image.RootfsDir = t.TempDir()
 	spec.Mounts = nil
 	spec.Shadows = nil
+	old := startTimeout
+	startTimeout = 3 * time.Second
+	t.Cleanup(func() { startTimeout = old })
+	return d, spec
+}
+
+// TestStartWritesMTU checks that the TAP device gets the large MTU, and that
+// the Docker networks keep 1500.
+func TestStartWritesMTU(t *testing.T) {
+	copied := filepath.Join(t.TempDir(), "vmm.json")
+	d, spec := scriptDriver(t, "cp \"$3\" '"+copied+"'\nexit 1\n")
+	if err := d.Start(context.Background(), spec); err == nil {
+		t.Fatal("Start with a helper that stops worked")
+	}
+	cfg, err := vmmconf.Load(copied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MTU != netconf.TAPMTU {
+		t.Errorf("the MTU of the guest link is %d, want %d", cfg.MTU, netconf.TAPMTU)
+	}
+	if !slices.Contains(dockerArgs(), "--mtu=1500") {
+		t.Errorf("dockerd gets %v, want --mtu=1500", dockerArgs())
+	}
+}
+
+// TestStartDoesNotFollowLogLink checks that Start makes a new vmm.log and
+// does not truncate or write the target of a link in its place.
+func TestStartDoesNotFollowLogLink(t *testing.T) {
+	// A helper that writes to its output and stops at once.
+	d, spec := scriptDriver(t, "echo WRITTEN-BY-HELPER\nexit 1\n")
 	_, run, err := d.dirs(testID)
 	if err != nil {
 		t.Fatal(err)
@@ -153,9 +252,6 @@ func TestStartDoesNotFollowLogLink(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(run, vmmconf.LogFile)); err != nil {
 		t.Fatal(err)
 	}
-	old := startTimeout
-	startTimeout = 3 * time.Second
-	defer func() { startTimeout = old }()
 	if err := d.Start(context.Background(), spec); err == nil {
 		t.Fatal("Start with a helper that stops worked")
 	}

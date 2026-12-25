@@ -124,6 +124,9 @@ type ImportOptions struct {
 	Backend string
 	// DropMounts leaves out the extra mounts of the sandbox.
 	DropMounts bool
+	// AllowSensitive accepts a workspace or a mount that is the home folder
+	// of the user, that holds it, or that has keys or logins.
+	AllowSensitive bool
 	// Start starts the sandbox after the import.
 	Start bool
 }
@@ -146,6 +149,9 @@ func (c *Client) ImportSandbox(ctx context.Context, r io.Reader, o ImportOptions
 	}
 	if o.DropMounts {
 		params.DropMounts = &o.DropMounts
+	}
+	if o.AllowSensitive {
+		params.AllowSensitiveFolders = &o.AllowSensitive
 	}
 	if o.Start {
 		params.Start = &o.Start

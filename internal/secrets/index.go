@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"sync"
+	"time"
 )
 
 // indexVersion is the format version of the index file.
@@ -72,13 +73,6 @@ func (x *index) recordedBackend() string {
 	return x.backend
 }
 
-func (x *index) has(k key) bool {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	_, ok := x.entries[k]
-	return ok
-}
-
 func (x *index) list() []Entry {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -111,8 +105,14 @@ func (x *index) remove(k key, backend string) (bool, error) {
 	return had, x.saveLocked()
 }
 
+// maxWriteTime is the longest time between the two times of one change: Set
+// writes the secret file with the time before the write, and the index with
+// the time after it.
+const maxWriteTime = time.Minute
+
 // replace sets all entries, for example from the secret file. It writes
-// the file only if something changed.
+// the file only if something changed, so that the daemon also starts with a
+// full disk.
 func (x *index) replace(list []Entry, backend string) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -124,7 +124,7 @@ func (x *index) replace(list []Entry, backend string) error {
 	if same {
 		for k, e := range next {
 			old, ok := x.entries[k]
-			if !ok || !old.UpdatedAt.Equal(e.UpdatedAt) {
+			if d := old.UpdatedAt.Sub(e.UpdatedAt); !ok || d < 0 || d > maxWriteTime {
 				same = false
 				break
 			}

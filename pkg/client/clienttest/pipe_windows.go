@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net"
+	"strings"
 
 	"github.com/Microsoft/go-winio"
 
@@ -18,19 +19,39 @@ import (
 // closes the connection early, the client sometimes gets no end of the
 // stream and waits with no limit.
 func listenPipe(socket string) (net.Listener, string, error) {
-	sid, err := winsec.CurrentUserSID()
+	sum := sha256.Sum256([]byte(socket))
+	pipe := pipePrefix + "sandpit-clienttest-" + hex.EncodeToString(sum[:8])
+	ln, err := Listen(pipe)
 	if err != nil {
 		return nil, "", err
 	}
-	sum := sha256.Sum256([]byte(socket))
-	name := "sandpit-clienttest-" + hex.EncodeToString(sum[:8])
-	ln, err := winio.ListenPipe(`\\.\pipe\`+name, &winio.PipeConfig{
+	return ln, pipeHost(pipe), nil
+}
+
+// pipePrefix is the start of the path of each named pipe of this computer.
+const pipePrefix = `\\.\pipe\`
+
+// Listen listens on the socket of a daemon (paths.Socket). On Windows, that
+// is a named pipe. For another path, Listen makes a Unix socket.
+func Listen(socket string) (net.Listener, error) {
+	if !strings.HasPrefix(socket, pipePrefix) {
+		return net.Listen("unix", socket)
+	}
+	sid, err := winsec.CurrentUserSID()
+	if err != nil {
+		return nil, err
+	}
+	return winio.ListenPipe(socket, &winio.PipeConfig{
 		SecurityDescriptor: winsec.OwnerOnlySDDL(sid),
 		InputBufferSize:    64 << 10,
 		OutputBufferSize:   64 << 10,
 	})
-	if err != nil {
-		return nil, "", err
+}
+
+// pipeHost returns the host value of a named pipe, or "" for another path.
+func pipeHost(socket string) string {
+	if name, ok := strings.CutPrefix(socket, pipePrefix); ok {
+		return "npipe:////./pipe/" + name
 	}
-	return ln, "npipe:////./pipe/" + name, nil
+	return ""
 }

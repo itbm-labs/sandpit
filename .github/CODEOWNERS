@@ -1,0 +1,38 @@
+# GitHub asks the owners of a file to review each pull request that changes
+# it. The last pattern that matches a file wins. MAINTAINERS.md lists the
+# maintainers. TestCodeowners in test/repofiles checks that each pattern
+# matches a file.
+
+*                               @itbm
+
+# The security boundary. A change here needs the approval of the lead
+# maintainer, also when other areas get more owners.
+/internal/backend/              @itbm
+/internal/ca/                   @itbm
+/internal/credentials/          @itbm
+/internal/credhelper/           @itbm
+/internal/gateway/              @itbm
+/internal/helperproto/          @itbm
+/internal/oauth/                @itbm
+/internal/orgpolicy/            @itbm
+/internal/policy/               @itbm
+/internal/remotetls/            @itbm
+/internal/secrets/              @itbm
+/internal/sshagent/             @itbm
+/internal/tokens/               @itbm
+/internal/userns/               @itbm
+/internal/vmm/                  @itbm
+/internal/winjail/              @itbm
+/internal/winsec/               @itbm
+
+# The builds, the releases and the rules of the project.
+/.github/                       @itbm
+/.goreleaser.yaml               @itbm
+/packaging/                     @itbm
+/scripts/                       @itbm
+/templates/                     @itbm
+/LICENSE                        @itbm
+/NOTICE                         @itbm
+/SECURITY.md                    @itbm
+/GOVERNANCE.md                  @itbm
+/MAINTAINERS.md                 @itbm

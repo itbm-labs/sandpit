@@ -241,7 +241,7 @@ func readPlist(d *xml.Decoder, se xml.StartElement) (plistValue, error) {
 
 func TestLaunchdPlist(t *testing.T) {
 	daemon := "/Applications/Sandpit & Co <beta>.app/Contents/MacOS/sandpitd"
-	data, err := LaunchdPlist(LaunchdLabel, daemon, "/Users/me/.local/state/sandpit")
+	data, err := LaunchdPlist(LaunchdLabel, daemon, "/Users/me/.local/state/sandpit", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -263,6 +263,16 @@ func TestLaunchdPlist(t *testing.T) {
 	check("StandardOutPath", "string", "/Users/me/.local/state/sandpit/sandpitd.log")
 	check("StandardErrorPath", "string", "/Users/me/.local/state/sandpit/sandpitd.log")
 	check("WorkingDirectory", "string", "/")
+	if _, ok := p["LimitLoadToSessionType"]; ok {
+		t.Error("the agent of a graphical session has a session type")
+	}
+	data, err = LaunchdPlist(LaunchdLabel, daemon, "/Users/me/.local/state/sandpit", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := decodePlist(t, data)["LimitLoadToSessionType"]; v.kind != "string" || v.text != "Background" {
+		t.Errorf("LimitLoadToSessionType = %+v", v)
+	}
 	if args := p["ProgramArguments"].items; len(args) != 1 || args[0].text != daemon {
 		t.Errorf("ProgramArguments = %+v", p["ProgramArguments"])
 	}
@@ -285,7 +295,7 @@ func TestLaunchdPlist(t *testing.T) {
 		{LaunchdLabel, "/usr/local/bin/sand\u202epitd", "/tmp/log"},
 		{LaunchdLabel, "", "/tmp/log"},
 	} {
-		if _, err := LaunchdPlist(c.label, c.daemon, c.logDir); err == nil {
+		if _, err := LaunchdPlist(c.label, c.daemon, c.logDir, false); err == nil {
 			t.Errorf("LaunchdPlist(%q, %q, %q) gives no error", c.label, c.daemon, c.logDir)
 		}
 	}

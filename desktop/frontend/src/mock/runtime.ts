@@ -33,9 +33,19 @@ export function fnv32a(s: string): number {
   return h >>> 0;
 }
 
-/** registerMethod adds or replaces the mock of a bound method. */
-export function registerMethod(name: string, fn: Handler): void {
-  methods.set(fnv32a(name), { name, fn: fn as (...args: unknown[]) => unknown });
+/**
+ * registerMethod adds or replaces the mock of a bound method. It returns a
+ * function that puts the mock before it back.
+ */
+export function registerMethod(name: string, fn: Handler): () => void {
+  const id = fnv32a(name);
+  const before = methods.get(id);
+  methods.set(id, { name, fn: fn as (...args: unknown[]) => unknown });
+  return () => {
+    if (before) {
+      methods.set(id, before);
+    }
+  };
 }
 
 /** registeredMethods returns the IDs and names of the mocked methods. */

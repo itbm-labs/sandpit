@@ -19,8 +19,10 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // The secrets of the kit tests. No answer to the guest, log line or event
@@ -386,24 +388,26 @@ func newKitFixture(t *testing.T, interval time.Duration) *kitFixture {
 	t.Helper()
 	fx := &kitFixture{k: newKitServer(t), store: secrets.NewMemory(), logs: &logBuffer{}}
 	bus := events.NewBus(256)
-	ch, stop := bus.Subscribe(events.Filter{})
-	var mu sync.Mutex
+	sub := bus.SubscribeBuffered(events.Filter{}, 4096)
+	t.Cleanup(sub.Close)
 	var evs []string
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for e := range ch {
-			b, _ := json.Marshal(e)
-			mu.Lock()
-			evs = append(evs, string(b))
-			mu.Unlock()
-		}
-	}()
-	t.Cleanup(func() { stop(); <-done })
 	fx.evs = func() []string {
-		time.Sleep(20 * time.Millisecond)
-		mu.Lock()
-		defer mu.Unlock()
+		// The bus keeps the order, so the subscription has all the events
+		// before this one.
+		const end = "test.end"
+		last := bus.Publish(events.Event{Type: end}).Seq
+		for e := range sub.C {
+			if e.Seq == last {
+				break
+			}
+			if e.Type != end {
+				b, _ := json.Marshal(e)
+				evs = append(evs, string(b))
+			}
+		}
+		if n := sub.Dropped(); n != 0 {
+			t.Errorf("the test lost %d events", n)
+		}
 		return slices.Clone(evs)
 	}
 	logger := slog.New(slog.NewTextHandler(fx.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -565,6 +569,21 @@ func TestKitLogin(t *testing.T) {
 			}
 			fx.checkClean(t)
 		})
+	}
+}
+
+// TestKitLoginOnlyInjected checks that credentials.only_injected refuses a
+// login of the guest at the token endpoint of a kit.
+func TestKitLoginOnlyInjected(t *testing.T) {
+	fx := newKitFixture(t, time.Nanosecond)
+	fx.px.settings = func() config.Settings {
+		return config.Settings{Credentials: config.Credentials{OnlyInjected: true}}
+	}
+	if _, _, err := fx.do(t, ContentTypeJSON, `{"grant_type":"authorization_code","code":"`+kxCode+`"}`); !isBlocked(err, 400, "access_denied") {
+		t.Errorf("login: %v", err)
+	}
+	if _, ok := fx.stored(t, kxSandbox); ok {
+		t.Error("the proxy saved the login")
 	}
 }
 
@@ -797,6 +816,8 @@ func TestKitRefreshConcurrent(t *testing.T) {
 	fx := newKitFixture(t, time.Hour)
 	fx.put(t, kxSandbox, kitRecord(time.Minute))
 	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock() // so that the server can close when the test fails
 	fx.k.answer = func(w http.ResponseWriter, _ string) {
 		<-release
 		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "kx-NEW-ACCESS-0001-abcdef", "expires_in": 3600})
@@ -814,8 +835,9 @@ func TestKitRefreshConcurrent(t *testing.T) {
 			}
 		}()
 	}
-	time.Sleep(100 * time.Millisecond)
-	close(release)
+	// One request sends the refresh, and the others wait for its result.
+	waittest.Blocked(t, len(codes)-1, "oauth.wait")
+	unblock()
 	wg.Wait()
 	for i, c := range codes {
 		if c != 200 {

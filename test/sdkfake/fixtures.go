@@ -30,7 +30,7 @@ const (
 )
 
 // The file of the test data: GET /v1/sandboxes/{id}/files with this path
-// gives a tar stream with one file, for each sandbox.
+// gives a tar stream with one file, for each sandbox that runs.
 const (
 	fixtureFilePath = "/home/sdk/hello.txt"
 	fixtureFileName = "hello.txt"
@@ -94,7 +94,13 @@ func loadFixtures(fake *clienttest.Server) {
 
 	fake.Lock()
 	defer fake.Unlock()
+	fake.Models = map[string][]api.ModelInfo{"ollama": {{Name: "coder:30b", ContextWindow: ptr(65536)}, {Name: "tiny:latest"}}}
 	fake.CPUUsage[idClaude] = int64(42 * time.Second)
+	fake.Logs = map[string][]api.SandboxLogEntry{idClaude: {
+		{Source: api.LogSourceHelper, Time: &started, Message: "level=INFO msg=\"the sandbox runs\""},
+		{Source: api.LogSourceAgent, Time: ptr(started.Add(time.Second)), Message: "Welcome back."},
+		{Source: api.LogSourceAgent, Time: ptr(started.Add(2 * time.Second)), Message: "All tests pass."},
+	}}
 	fake.Templates = []api.Template{
 		{Id: "sha256-c1a0de", Ref: "ghcr.io/itbm-labs/sandpit/claude-code:1", Digest: "sha256:c1a0de0000000000000000000000000000000000000000000000000000000001", Agent: ptr("claude"), SizeBytes: 912 << 20, PulledAt: fixtureTime.Add(-48 * time.Hour), InUse: true},
 		{Id: "sha256-c0de20", Ref: "ghcr.io/itbm-labs/sandpit/codex:1", Digest: "sha256:c0de200000000000000000000000000000000000000000000000000000000002", Agent: ptr("codex"), SizeBytes: 875 << 20, PulledAt: fixtureTime.Add(-30 * time.Hour), InUse: true},

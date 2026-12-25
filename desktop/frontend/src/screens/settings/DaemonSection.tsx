@@ -86,10 +86,7 @@ export function DaemonSection() {
   };
 
   const start = () =>
-    run("start", "Cannot start the daemon", async () => {
-      const msg = await startDaemon();
-      return msg ? { code: "unavailable", message: msg, hint: "Look at the daemon log in Settings." } : null;
-    });
+    run("start", "Cannot start the daemon", startDaemon);
 
   const stop = () => {
     setConfirm(null);

@@ -101,7 +101,8 @@ func (t *target) String() string {
 // organisation rules, the user, approval and env rules, the template rules
 // of the sandbox, then the rules of the preset that applies. No preset
 // applies to a sandbox with kit rules. The kit rules are not in the list:
-// see kit.go. It stops when fn returns false.
+// see kit.go. For a group rule, it calls fn for each part of the rule. It
+// stops when fn returns false.
 func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 	if st.org != nil {
 		for _, r := range st.org.rules {
@@ -111,7 +112,7 @@ func (st *state) eachRule(sandbox string, fn func(*cRule) bool) {
 		}
 	}
 	for _, r := range st.file {
-		if r.applies(sandbox) && !fn(r) {
+		if r.applies(sandbox) && !r.each(fn) {
 			return
 		}
 	}
@@ -261,6 +262,10 @@ func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 	// When the name has HTTP allow rules, base already names the rule (or
 	// the approval) that allows the request.
 	nameAllows, _ := st.httpRules(req.Sandbox, &t)
+	if base.bounded {
+		// The rules of the name allowed the request already.
+		nameAllows = nil
+	}
 	for _, a := range addrs {
 		a = a.WithZone("").Unmap()
 		if !a.IsValid() {
@@ -291,7 +296,11 @@ func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 			}
 		}
 		// 4. The HTTP rules of the name and of the address.
-		d := e.narrow(st, &req, &at, forms, base)
+		nt := at
+		if base.bounded {
+			nt.name = "" // Only the rules of the address remain.
+		}
+		d := e.narrow(st, &req, &nt, forms, base)
 		if d.Action != Allow {
 			d.Reason += fmt.Sprintf(" %s resolves to %s.", t.name, a)
 			return d
@@ -307,13 +316,82 @@ func (e *engine) decideAddrs(req Request, addrs []netip.Addr, base Decision) Dec
 	return out
 }
 
+// findAllow returns the network allow rule for the target. It does not
+// return a bounded rule: see findBounded.
 func (st *state) findAllow(sandbox string, t *target) *cRule {
 	return st.bestRule(sandbox, func(r *cRule) (int, bool) {
-		if r.Action != Allow || r.Kind != KindNetwork {
+		if r.Action != Allow || r.Kind != KindNetwork || r.Bounded {
 			return 0, false
 		}
 		return r.match(t)
 	})
+}
+
+// findBounded returns the bounded network allow rule for the target, or nil.
+// The caller checked that no other network rule allows the target (see
+// groups.go). The allow-all preset allows each target, so the bounded rules
+// do not count there.
+func (st *state) findBounded(sandbox string, t *target) *cRule {
+	if t.name == "" || st.effectivePreset() == PresetAllowAll && st.kitOf(sandbox) == nil {
+		return nil
+	}
+	return st.bestRule(sandbox, func(r *cRule) (int, bool) {
+		if r.Action != Allow || r.Kind != KindNetwork || !r.Bounded {
+			return 0, false
+		}
+		return r.match(t)
+	})
+}
+
+// boundedAllow is the decision of the bounded network rules for the target:
+// an allow at PhaseConnection, which has HTTPRules, and an allow for a
+// request that an HTTP allow rule allows. That can be a bounded rule of a
+// group or of the preset, or an HTTP rule of the user, which adds requests
+// to the bounded rules. It returns false when the bounded rules do not allow
+// the request.
+func (st *state) boundedAllow(req *Request, t *target, forms []string) (Decision, bool) {
+	r := st.findBounded(req.Sandbox, t)
+	if r == nil {
+		return Decision{}, false
+	}
+	dest := t.String()
+	if req.Phase != PhaseHTTP {
+		d := allowDecision(r, dest)
+		d.Reason += " It allows only some HTTP requests to this host. The gateway checks each request."
+		d.HTTPRules, d.bounded = true, true
+		return d, true
+	}
+	dt := *t
+	dt.ips = nil // The gateway dials the name.
+	var h *cRule
+	st.eachRule(req.Sandbox, func(x *cRule) bool {
+		if x.Kind != KindHTTP || x.Action != Allow || x.Source == SourceOrg {
+			return true
+		}
+		if _, ok := x.match(&dt); ok && x.matchRequest(req.Method, forms) {
+			h = x
+			return false
+		}
+		return true
+	})
+	if h == nil {
+		return Decision{}, false
+	}
+	d := allowDecision(h, describe(dest, req))
+	d.HTTPRules, d.bounded = true, true
+	return d, true
+}
+
+// boundedDeny is the default deny for a request to a host of which the
+// bounded rule r allows only some requests. It is not explicit: no rule
+// matches the request.
+func boundedDeny(r *cRule, t *target, req *Request) Decision {
+	return Decision{
+		Action:    Deny,
+		RuleID:    RuleHTTPNarrowed,
+		Reason:    fmt.Sprintf("%s allows only some HTTP requests to %s, and not %s.", ruleText(r), t.String(), describe("this request", req)),
+		HTTPRules: true,
+	}
 }
 
 // findPrivateAllow returns an IP or CIDR allow rule for each private
@@ -350,10 +428,11 @@ func (st *state) findHostServices(sandbox string, port uint16) *cRule {
 }
 
 // httpRules returns the HTTP allow rules for the target, and tells if any
-// HTTP rule applies to it.
+// HTTP rule applies to it. Bounded HTTP rules do not count: they never
+// narrow an allow (see groups.go).
 func (st *state) httpRules(sandbox string, t *target) (allows []*cRule, found bool) {
 	st.eachRule(sandbox, func(r *cRule) bool {
-		if r.Kind != KindHTTP {
+		if r.Kind != KindHTTP || r.Bounded {
 			return true
 		}
 		if _, ok := r.match(t); !ok {
@@ -377,7 +456,12 @@ func (e *engine) approvalsOn(st *state) bool {
 	return e.opts.Approvals != nil && e.opts.Approvals()
 }
 
+// ruleCopy returns a copy of the rule for a decision. For a part of a group
+// rule, it is the group rule.
 func ruleCopy(r *cRule) *Rule {
+	if r.parent != nil {
+		r = r.parent
+	}
 	c := cloneRule(r.Rule)
 	return &c
 }
@@ -507,6 +591,16 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 		dt := dialTarget(&t, *orgHook)
 		return k.markHTTP(dt, e.narrow(st, &req, dt, forms, *orgHook))
 	}
+
+	// The rules of the groups and of the preset that allow only some
+	// requests to a host. A request that they do not allow gets the decision
+	// of the steps below.
+	bounded := st.findBounded(req.Sandbox, &t)
+	if bounded != nil {
+		if d, ok := st.boundedAllow(&req, &t, forms); ok {
+			return k.markHTTP(dialTarget(&t, d), d)
+		}
+	}
 	for _, h := range e.opts.Hooks {
 		a, reason := runHook(ctx, h, hookRequest(req, &t))
 		if a != Allow && a != Deny {
@@ -529,7 +623,11 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 
 	// 6. The default of the preset, or the default deny of the kits.
 	if k != nil {
-		return e.kitDefault(st, k, &req, &t)
+		d := e.kitDefault(st, k, &req, &t)
+		if d.Action == Deny && bounded != nil {
+			return boundedDeny(bounded, &t, &req)
+		}
+		return d
 	}
 	preset := st.effectivePreset()
 	switch {
@@ -551,13 +649,28 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 			_, d.HTTPRules = st.httpRules(req.Sandbox, dialTarget(&t, d))
 		}
 		return d
+	case bounded != nil:
+		return boundedDeny(bounded, &t, &req)
 	default:
 		return Decision{
 			Action: Deny,
 			RuleID: RulePresetDefault,
-			Reason: fmt.Sprintf("No rule allows %s, and the %s preset denies all other destinations.", dest, preset),
+			Reason: withGroupHint(fmt.Sprintf("No rule allows %s, and the %s preset denies all other destinations.", dest, preset), &t, &req),
 		}
 	}
+}
+
+// withGroupHint adds the names of the groups that have the target to the
+// reason of a default deny.
+func withGroupHint(reason string, t *target, req *Request) string {
+	path := ""
+	if req.Phase == PhaseHTTP {
+		path = req.Path
+	}
+	if h := GroupHint(t.name, t.port, path); h != "" {
+		return reason + " " + h
+	}
+	return reason
 }
 
 // allowDecision is the decision of a network allow rule.
@@ -568,9 +681,12 @@ func allowDecision(r *cRule, dest string) Decision {
 		Rule:     ruleCopy(r),
 		Explicit: r.Source != SourcePreset,
 	}
-	if r.Source == SourcePreset {
+	switch {
+	case r.Source == SourcePreset:
 		d.Reason = fmt.Sprintf("The balanced preset allows %s (rule %s).", dest, r.ID)
-	} else {
+	case r.group != "":
+		d.Reason = fmt.Sprintf("Rule %s allows %s (group %s).", r.ID, dest, r.group)
+	default:
 		d.Reason = fmt.Sprintf("Rule %s allows %s.", r.ID, dest)
 	}
 	return d
@@ -831,6 +947,9 @@ func (e *engine) intercept(sandbox, host string, port uint16) bool {
 		return false
 	}
 	_, found := st.httpRules(sandbox, &t)
+	if !found {
+		found = st.findAllow(sandbox, &t) == nil && st.findBounded(sandbox, &t) != nil
+	}
 	if !found {
 		if k := st.kitOf(sandbox); k != nil {
 			found = k.httpDenies(&t) || st.kitBounded(k, sandbox, &t)

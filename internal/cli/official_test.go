@@ -56,10 +56,10 @@ func newFakeStore(t *testing.T) *fakeStore {
 	return s
 }
 
-// firstUse sets up a fake host that has the base image base, and no
+// officialHost sets up a fake host that has the base image base, and no
 // official agent template. The policy allows all hosts. The builder makes
 // an image with the tag tag.
-func firstUse(t *testing.T, h *harness, base, tag string) (*builder, *fakeStore) {
+func officialHost(t *testing.T, h *harness, base, tag string) (*builder, *fakeStore) {
 	t.Helper()
 	st := newFakeStore(t)
 	b := &builder{}
@@ -109,40 +109,41 @@ func builderCreates(t *testing.T, h *harness) []api.SandboxCreate {
 		if err := json.Unmarshal(r.Body, &c); err != nil {
 			t.Fatal(err)
 		}
-		if c.Name != nil && strings.HasPrefix(*c.Name, "sandpit-build-") {
+		if c.Builder != nil {
 			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// The first create of an agent builds its official template; the next
-// create does not build it again.
-func TestFirstUseBuildsOnce(t *testing.T) {
+// template build --official with a name builds the Dockerfile of the
+// template in a builder sandbox.
+func TestOfficialBuilder(t *testing.T) {
 	h := newHarness(t)
 	base := officialtemplates.DefaultBaseImage()
-	ref := mustOfficialRef(t, "claude-code", base)
-	b, st := firstUse(t, h, base, ref)
+	b, st := officialHost(t, h, base, "my-claude:1")
 
-	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "c1", "--no-start")
+	h.mustRun(0, "template", "build", "--official", "claude-code", "-t", "my-claude:1")
 	for _, want := range []string{
-		"Building the claude-code template. This happens once for each Sandpit version and can take some minutes.\n",
-		"Copying the base image ghcr.io/itbm-labs/sandpit/base:1 from the template store into the builder...\n",
-		"Building " + ref + "...\n",
-		"Importing " + ref + " (2.0 KiB)...\n",
-		"Built " + ref + " (template 000000000002, 2.0 KiB).\n",
+		"Building the claude-code template.\n",
+		"Copying the base image ghcr.io/itbm-labs/sandpit/base:1-docker from the template store into the builder...\n",
+		"Building my-claude:1...\n",
+		"Importing my-claude:1 (2.0 KiB)...\n",
 	} {
 		if !strings.Contains(h.errs(), want) {
 			t.Errorf("stderr has no %q:\n%s", want, h.errs())
 		}
 	}
+	if !strings.HasPrefix(h.out(), "Built my-claude:1 (template 000000000002, ") {
+		t.Errorf("output = %q", h.out())
+	}
 
-	// The builder sandbox runs from the base image.
+	// The builder sandbox runs from the base image, which has Docker.
 	bc := builderCreates(t, h)
-	if len(bc) != 1 || bc[0].Agent != "shell" || bc[0].Template == nil || *bc[0].Template != base {
+	if len(bc) != 1 || bc[0].Agent != "shell" || bc[0].Template == nil || *bc[0].Template != "ghcr.io/itbm-labs/sandpit/base:1-docker" {
 		t.Fatalf("builder creates = %+v", bc)
 	}
-	name := *bc[0].Name
+	name := builderName(t, h)
 
 	// The commands: mkdir, then the bake target.
 	cmds := b.commands()
@@ -150,7 +151,7 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 		t.Fatalf("commands = %q", cmds)
 	}
 	sh := cmds[1]
-	want := []string{name, "root", "sh", "-c", bakeScript, "sh", "claude-code", ref, "oci-layout://sandpit-base@" + st.manifest, "linux/amd64"}
+	want := []string{name, "root", "sh", "-c", bakeScript, "sh", "claude-code", "my-claude:1", "oci-layout://sandpit-base@" + st.manifest, "linux/amd64"}
 	if !slices.Equal(sh, want) {
 		t.Errorf("build command = %q\nwant %q", sh, want)
 	}
@@ -160,7 +161,11 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 	if len(puts) != 2 || puts[0].Path != "/work" || puts[1].Path != "/work" {
 		t.Fatalf("puts = %+v", puts)
 	}
-	files, err := officialtemplates.All()[0].Files()
+	claude, ok := officialtemplates.Lookup("claude-code")
+	if !ok {
+		t.Fatal("no template claude-code")
+	}
+	files, err := claude.Files()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +194,7 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 	if !slices.Equal(layout, wantLayout) {
 		t.Errorf("layout = %q\nwant %q", layout, wantLayout)
 	}
-	if imports := h.srv.Imports(); len(pulls) != 0 || len(imports) != 1 || imports[0].Tag != ref || imports[0].Format != api.ImportTemplateParamsFormatDockerArchive {
+	if imports := h.srv.Imports(); len(pulls) != 0 || len(imports) != 1 || imports[0].Tag != "my-claude:1" || imports[0].Format != api.ImportTemplateParamsFormatDockerArchive {
 		t.Errorf("pulls = %q, imports = %+v", pulls, imports)
 	}
 	wantChecks := append(officialtemplates.FrontendHosts(), "registry.npmjs.org:443")
@@ -197,71 +202,57 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 		t.Errorf("policy checks = %q, want %q", checks, wantChecks)
 	}
 
-	// Then the sandbox.
-	var got api.SandboxCreate
-	h.body("POST", "/v1/sandboxes", &got)
-	if got.Agent != "claude" || got.Name == nil || *got.Name != "c1" || got.Template != nil {
-		t.Errorf("create body = %+v", got)
-	}
-
 	// template ls shows the built template.
 	h.mustRun(0, "template", "ls", "-q")
-	if !strings.Contains(h.out(), ref+"\n") {
+	if !strings.Contains(h.out(), "my-claude:1\n") {
 		t.Errorf("ls = %q", h.out())
-	}
-
-	// The next create does not build.
-	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "c2", "--no-start")
-	if strings.Contains(h.errs(), "Building") {
-		t.Errorf("the second create builds: %q", h.errs())
-	}
-	if n := len(b.commands()); n != 2 {
-		t.Errorf("%d builder commands", n)
-	}
-	if n := len(h.srv.Imports()); n != 1 {
-		t.Errorf("%d imports", n)
-	}
-	if n := len(builderCreates(t, h)); n != 1 {
-		t.Errorf("%d builder sandboxes", n)
 	}
 }
 
-// run builds the template too.
-func TestFirstUseRun(t *testing.T) {
-	h := newHarness(t)
+// The daemon makes the official template of a new sandbox. run and create
+// send only the create, also when the host does not have the template.
+func TestCreateBuildsNothing(t *testing.T) {
 	base := officialtemplates.DefaultBaseImage()
-	ref := mustOfficialRef(t, "kiro", base)
-	b, _ := firstUse(t, h, base, ref)
-	h.wd = h.workspace("proj")
-	h.mustRun(0, "run", "kiro", "-d")
-	if !strings.Contains(h.errs(), "Building the kiro template.") {
-		t.Errorf("stderr = %q", h.errs())
-	}
-	if n := len(b.commands()); n != 2 {
-		t.Errorf("%d builder commands", n)
-	}
-	_, _, checks := record(t, h)
-	if !slices.Contains(checks, "prod.download.cli.kiro.dev:443") || slices.Contains(checks, "registry.npmjs.org:443") {
-		t.Errorf("policy checks = %q", checks)
-	}
-	// run attaches to the sandbox the next time, with no build.
-	h.mustRun(0, "run", "kiro", "-d", "-q")
-	if n := len(b.commands()); n != 2 {
-		t.Errorf("%d builder commands", n)
+	for name, args := range map[string][]string{
+		"create":   {"create", "claude", "--mode", "mountless", "--name", "c1", "--no-start"},
+		"template": {"create", "claude", "--mode", "mountless", "--name", "c1", "--no-start", "--template", mustOfficialRef(t, "claude-code", base)},
+		"run":      {"run", "claude", "-d"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			b, _ := officialHost(t, h, base, "x:1")
+			h.wd = h.workspace("proj")
+			h.mustRun(0, args...)
+			_, pulls, checks := record(t, h)
+			if len(b.commands()) != 0 || len(builderCreates(t, h)) != 0 || len(h.srv.Imports()) != 0 || len(pulls) != 0 || len(checks) != 0 {
+				t.Errorf("the command makes a template: pulls %q, checks %q, stderr %q", pulls, checks, h.errs())
+			}
+			for _, p := range []string{"/v1/system/settings", "/v1/templates"} {
+				if n := len(h.srv.RequestsTo("GET", p)); n != 0 {
+					t.Errorf("%d requests to %s", n, p)
+				}
+			}
+			var got api.SandboxCreate
+			h.body("POST", "/v1/sandboxes", &got)
+			if got.Agent != "claude" || (got.Template != nil) != (name == "template") {
+				t.Errorf("create body = %+v", got)
+			}
+		})
 	}
 }
 
 // The CLI does not change the network policy. It names the hosts that the
 // build needs.
-func TestFirstUsePolicyDenies(t *testing.T) {
+func TestOfficialBuilderPolicyDenies(t *testing.T) {
 	h := newHarness(t)
 	base := officialtemplates.DefaultBaseImage()
-	b, _ := firstUse(t, h, base, mustOfficialRef(t, "codex", base))
+	b, _ := officialHost(t, h, base, "my-codex:1")
+	build := []string{"template", "build", "--official", "codex", "-t", "my-codex:1"}
 	h.srv.Lock()
 	h.srv.CheckResult = nil
 	h.srv.Rules = []api.PolicyRule{{Id: "r-0001", Decision: api.RuleDecisionAllow, Hosts: []string{"registry-1.docker.io", "auth.docker.io"}}}
 	h.srv.Unlock()
-	h.mustRun(1, "create", "codex", "--mode", "mountless", "--name", "c1")
+	h.mustRun(125, build...)
 	for _, want := range []string{
 		"Error: the network policy does not allow production.cloudflare.docker.com:443, production.cloudfront.docker.com:443, registry.npmjs.org:443, which the build of the codex template needs\n",
 		"Hint: Allow the hosts, then run the command again: sandpit policy allow network production.cloudflare.docker.com:443 production.cloudfront.docker.com:443 registry.npmjs.org:443\n",
@@ -281,7 +272,7 @@ func TestFirstUsePolicyDenies(t *testing.T) {
 	h.srv.Lock()
 	h.srv.CheckResult = &api.PolicyCheckResult{Decision: api.PolicyCheckResultDecisionAsk}
 	h.srv.Unlock()
-	h.mustRun(0, "create", "codex", "--mode", "mountless", "--name", "c1", "--no-start")
+	h.mustRun(0, build...)
 	if !strings.Contains(h.errs(), "The network policy asks before it allows registry-1.docker.io:443") {
 		t.Errorf("stderr = %q", h.errs())
 	}
@@ -289,11 +280,11 @@ func TestFirstUsePolicyDenies(t *testing.T) {
 
 // When the CLI cannot read the template store, the build downloads the
 // base image again, after a check of its registry.
-func TestFirstUseBaseFallback(t *testing.T) {
+func TestOfficialBuilderBaseFallback(t *testing.T) {
 	h := newHarness(t)
 	base := officialtemplates.DefaultBaseImage()
-	ref := mustOfficialRef(t, "gemini", base)
-	b, st := firstUse(t, h, base, ref)
+	build := []string{"template", "build", "--official", "gemini", "-t", "my-gemini:1"}
+	b, st := officialHost(t, h, base, "my-gemini:1")
 	// The store does not have the layer.
 	if err := os.Remove(filepath.Join(st.dir, "layout", "blobs", "sha256", strings.TrimPrefix(st.layer, "sha256:"))); err != nil {
 		t.Fatal(err)
@@ -303,9 +294,9 @@ func TestFirstUseBaseFallback(t *testing.T) {
 	h.srv.Rules = []api.PolicyRule{{Id: "r-0001", Decision: api.RuleDecisionAllow, Hosts: []string{
 		"registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "production.cloudfront.docker.com", "registry.npmjs.org"}}}
 	h.srv.Unlock()
-	h.mustRun(1, "create", "gemini", "--mode", "mountless", "--name", "g1")
+	h.mustRun(125, build...)
 	for _, want := range []string{
-		"The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1 again: the CLI cannot read the template store: no such file or directory.\n",
+		"The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-docker again: the CLI cannot read the template store: no such file or directory.\n",
 		"Error: the network policy does not allow ghcr.io:443, pkg-containers.githubusercontent.com:443, which the download of the base image needs\n",
 	} {
 		if !strings.Contains(h.errs(), want) {
@@ -323,8 +314,8 @@ func TestFirstUseBaseFallback(t *testing.T) {
 	h.srv.Lock()
 	h.srv.Rules[0].Hosts = append(h.srv.Rules[0].Hosts, "ghcr.io", "pkg-containers.githubusercontent.com")
 	h.srv.Unlock()
-	h.mustRun(0, "create", "gemini", "--mode", "mountless", "--name", "g1", "--no-start")
-	// The first create stopped after the mkdir.
+	h.mustRun(0, build...)
+	// The first build stopped after the mkdir.
 	cmds := b.commands()
 	if len(cmds) != 3 || cmds[2][8] != "docker-image://"+base {
 		t.Errorf("commands = %q", cmds)
@@ -332,11 +323,11 @@ func TestFirstUseBaseFallback(t *testing.T) {
 
 	// With no template folder, the same.
 	h2 := newHarness(t)
-	b2, _ := firstUse(t, h2, base, ref)
+	b2, _ := officialHost(t, h2, base, "my-gemini:1")
 	h2.srv.Lock()
 	delete(h2.srv.Info.Paths, "templates")
 	h2.srv.Unlock()
-	h2.mustRun(0, "create", "gemini", "--mode", "mountless", "--name", "g1", "--no-start")
+	h2.mustRun(0, build...)
 	if !strings.Contains(h2.errs(), "again: the daemon does not name its template folder.") {
 		t.Errorf("stderr = %q", h2.errs())
 	}
@@ -346,7 +337,7 @@ func TestFirstUseBaseFallback(t *testing.T) {
 }
 
 // A store with a bad manifest gives the fallback too.
-func TestFirstUseBadStore(t *testing.T) {
+func TestOfficialBuilderBadStore(t *testing.T) {
 	for name, change := range map[string]func(t *testing.T, st *fakeStore){
 		"manifest digest": func(t *testing.T, st *fakeStore) {
 			p := filepath.Join(st.dir, "layout", "blobs", "sha256", strings.TrimPrefix(st.manifest, "sha256:"))
@@ -364,10 +355,10 @@ func TestFirstUseBadStore(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			base := officialtemplates.DefaultBaseImage()
-			b, st := firstUse(t, h, base, mustOfficialRef(t, "opencode", base))
+			b, st := officialHost(t, h, base, "my-opencode:1")
 			change(t, st)
-			h.mustRun(0, "create", "opencode", "--mode", "mountless", "--name", "o1", "--no-start")
-			if !strings.Contains(h.errs(), "The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1 again: ") {
+			h.mustRun(0, "template", "build", "--official", "opencode", "-t", "my-opencode:1")
+			if !strings.Contains(h.errs(), "The build downloads the base image ghcr.io/itbm-labs/sandpit/base:1-docker again: ") {
 				t.Errorf("stderr = %q", h.errs())
 			}
 			if cmds := b.commands(); len(cmds) != 2 || cmds[1][8] != "docker-image://"+base {
@@ -377,77 +368,28 @@ func TestFirstUseBadStore(t *testing.T) {
 	}
 }
 
-// The CLI builds only the official template of this version and base
-// image, and only for a new sandbox.
-func TestFirstUseSkips(t *testing.T) {
-	base := officialtemplates.DefaultBaseImage()
-	stale := officialtemplates.Registry + "/claude-code:000000000000"
-	for name, tc := range map[string]struct {
-		args   []string
-		agents map[string]string
-		setup  func(h *harness)
-		// noInfo: the CLI needs no system information of the daemon.
-		noInfo bool
-	}{
-		"template":     {args: []string{"--template", "registry.example.com/team/claude:1"}, noInfo: true},
-		"stale name":   {args: []string{"--template", stale}},
-		"agents":       {agents: map[string]string{"claude": "registry.example.com/team/claude:1"}},
-		"stale agents": {agents: map[string]string{"claude": stale}},
-		"exists": {setup: func(h *harness) {
-			h.srv.AddSandbox(api.Sandbox{Name: "c1", Agent: "claude", Mode: api.Mountless})
-		}, noInfo: true},
-		"built": {setup: func(h *harness) {
-			h.srv.Lock()
-			h.srv.Templates = append(h.srv.Templates, api.Template{Id: "0fc1a1000001", Ref: mustOfficialRef(h.t, "claude-code", base), Digest: "sha256:" + strings.Repeat("cd", 32)})
-			h.srv.Unlock()
-		}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newHarness(t)
-			b, _ := firstUse(t, h, base, mustOfficialRef(t, "claude-code", base))
-			if tc.agents != nil {
-				// The CLI reads the agents setting from the API, not from
-				// the settings file of the daemon.
-				h.srv.Lock()
-				h.srv.Settings.Agents = &tc.agents
-				h.srv.Unlock()
-			}
-			if tc.setup != nil {
-				tc.setup(h)
-			}
-			h.mustRun(0, append([]string{"create", "claude", "--mode", "mountless", "--name", "c1", "--no-start"}, tc.args...)...)
-			if len(b.commands()) != 0 || len(builderCreates(t, h)) != 0 || strings.Contains(h.errs(), "Building") {
-				t.Errorf("the create builds: %q", h.errs())
-			}
-			if n := len(h.srv.RequestsTo("GET", "/v1/system/info")); tc.noInfo && n != 0 {
-				t.Errorf("%d system info requests", n)
-			}
-		})
-	}
-
-	// The shell agent uses the base image.
-	h := newHarness(t)
-	b, _ := firstUse(t, h, base, "x:1")
-	h.mustRun(0, "create", "shell", "--mode", "mountless", "--name", "s1", "--no-start")
-	if len(b.commands()) != 0 {
-		t.Errorf("the shell create builds")
-	}
-}
-
 // templates.base_image changes the base image of the build and the name of
 // the template.
-func TestFirstUseBaseSetting(t *testing.T) {
+func TestOfficialBaseSetting(t *testing.T) {
 	h := newHarness(t)
 	base := "registry.example.com/sandpit/base:7"
 	ref := mustOfficialRef(t, "claude-code", base)
 	if ref == mustOfficialRef(t, "claude-code", officialtemplates.DefaultBaseImage()) {
 		t.Fatal("the base image does not change the name")
 	}
-	b, st := firstUse(t, h, base, ref)
+	b, st := officialHost(t, h, base, ref)
 	h.srv.Lock()
 	h.srv.Settings.TemplatesBaseImage = &base
 	h.srv.Unlock()
-	h.mustRun(0, "create", "claude", "--mode", "mountless", "--name", "c1", "--no-start")
+	h.mustRun(0, "template", "build", "--official", "claude-code")
+	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{"claude@"}) || len(b.commands()) != 0 || !strings.HasPrefix(h.out(), "Built "+ref+" ") {
+		t.Errorf("pulls = %q, stdout %q", pulls, h.out())
+	}
+	h.mustRun(0, "template", "build", "--official", "claude-code", "--base", base)
+	if _, pulls, _ := record(t, h); !slices.Equal(pulls, []string{"claude@", "claude@" + base}) || len(b.commands()) != 0 {
+		t.Errorf("pulls = %q", pulls)
+	}
+	h.mustRun(0, "template", "build", "--official", "claude-code", "--keep")
 	bc := builderCreates(t, h)
 	if len(bc) != 1 || *bc[0].Template != base {
 		t.Fatalf("builder creates = %+v", bc)
@@ -475,8 +417,24 @@ func TestFirstUseBaseSetting(t *testing.T) {
 	if !strings.Contains(h.errs(), "Warning: the daemon gives a base image that is not valid: ") {
 		t.Errorf("stderr = %q", h.errs())
 	}
-	if bc := builderCreates(t, h); len(bc) != 3 || *bc[2].Template != officialtemplates.DefaultBaseImage() {
+	if bc := builderCreates(t, h); len(bc) != 3 || *bc[2].Template != officialtemplates.BuilderImage("") {
 		t.Fatalf("builder creates = %+v", bc)
+	}
+}
+
+// template build --official also accepts the name of the agent.
+func TestTemplateBuildOfficialAgent(t *testing.T) {
+	h := newHarness(t)
+	b, _ := officialHost(t, h, officialtemplates.DefaultBaseImage(), "my-claude:1")
+	h.mustRun(0, "-q", "template", "build", "--official", "claude", "-t", "my-claude:1")
+	if h.out() != "my-claude:1\n" {
+		t.Errorf("output = %q", h.out())
+	}
+	if cmds := b.commands(); len(cmds) != 2 || cmds[1][6] != "claude-code" {
+		t.Errorf("commands = %q", cmds)
+	}
+	if code := h.run("template", "build", "--official", "nope"); code != 125 || !strings.Contains(h.errs(), `unknown official template "nope"`) {
+		t.Errorf("--official nope: exit %d, %q", code, h.errs())
 	}
 }
 
@@ -484,14 +442,33 @@ func TestTemplateBuildOfficial(t *testing.T) {
 	base := officialtemplates.DefaultBaseImage()
 	ref := mustOfficialRef(t, "kiro", base)
 	h := newHarness(t)
-	b, st := firstUse(t, h, base, ref)
-	h.mustRun(0, "template", "build", "--official", "kiro")
-	if !strings.HasPrefix(h.out(), "Built "+ref+" (template 000000000002, sha256:") {
-		t.Errorf("output = %q", h.out())
+	b, st := officialHost(t, h, base, ref)
+	// The daemon makes the official template. The second time, the template
+	// is up to date.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{nil, "Built " + ref + " (template 00000000000"},
+		{[]string{"--base", base}, "The template " + ref + " is up to date (template 00000000000"},
+	} {
+		h.mustRun(0, append([]string{"template", "build", "--official", "kiro"}, tc.args...)...)
+		if !strings.HasPrefix(h.out(), tc.want) || !strings.Contains(h.errs(), "Making the kiro template.\n") {
+			t.Errorf("%q: output %q, stderr %q", tc.args, h.out(), h.errs())
+		}
 	}
+	if _, pulls, checks := record(t, h); !slices.Equal(pulls, []string{"kiro@", "kiro@" + base}) || len(checks) != 0 || len(b.commands()) != 0 || len(builderCreates(t, h)) != 0 {
+		t.Errorf("pulls %q, checks %q, commands %q", pulls, checks, b.commands())
+	}
+
+	// With --keep, the builder sandbox makes it.
+	h.mustRun(0, "template", "build", "--official", "kiro", "--keep")
 	cmds := b.commands()
 	if len(cmds) != 2 || !slices.Equal(cmds[1][6:], []string{"kiro", ref, "oci-layout://sandpit-base@" + st.manifest, "linux/amd64"}) {
 		t.Errorf("commands = %q", cmds)
+	}
+	if !strings.Contains(h.errs(), " stays. Remove it with: sandpit rm -f sandpit-build-") {
+		t.Errorf("stderr = %q", h.errs())
 	}
 
 	// A custom template from the official Dockerfile.
@@ -505,7 +482,8 @@ func TestTemplateBuildOfficial(t *testing.T) {
 		t.Errorf("commands = %q", cmds)
 	}
 
-	// Another base image: the store has no copy of it.
+	// Another base image: the store has no copy of it, and the daemon makes
+	// only the templates of its own base image.
 	other := "registry.example.com/sandpit/base:7"
 	oref := mustOfficialRef(t, "kiro", other)
 	setBuiltImage(t, h, fmt.Sprintf(`[{"Config":"c.json","RepoTags":[%q],"Layers":[]}]`, oref))
@@ -531,7 +509,7 @@ func TestTemplateBuildOfficial(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--official", "nope"}, `unknown official template "nope": use claude-code, codex, copilot, docker-agent, gemini, kiro, opencode`},
+		{[]string{"--official", "nope"}, `unknown official template "nope": use antigravity, claude-code, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi`},
 		{[]string{"--official", "kiro", "-f", "Dockerfile"}, "--file does not work with --official"},
 		{[]string{"--official", "kiro", "app"}, "sandpit template build takes no arguments"},
 		{[]string{"--official", "kiro", "--build-arg", "X=1"}, "give it a name with -t"},
@@ -540,6 +518,9 @@ func TestTemplateBuildOfficial(t *testing.T) {
 		{[]string{"--official", "kiro", "--base", "oci-layout:/x"}, `bad --base "oci-layout:/x"`},
 		{[]string{"--official", "kiro", "-t", "sandpit.invalid/kiro:1"}, "are for the official templates"},
 		{[]string{"-t", "sandpit.invalid/x:1", "app"}, "are for the official templates"},
+		{[]string{"-t", "docker", "app"}, `bad --tag "docker": docker is the name of a base template of Sandpit; give another name, such as my-template:1`},
+		{[]string{"-t", "slim", "app"}, "slim is the name of a base template"},
+		{[]string{"--official", "kiro", "-t", "full"}, "full is the name of a base template"},
 	} {
 		if code := h.run(append([]string{"template", "build"}, tc.args...)...); code != 125 || !strings.Contains(h.errs(), tc.want) {
 			t.Errorf("%q: exit %d, stderr %q", tc.args, code, h.errs())
@@ -547,6 +528,70 @@ func TestTemplateBuildOfficial(t *testing.T) {
 	}
 	if n := len(b.commands()); n != 6 {
 		t.Errorf("%d builder commands", n)
+	}
+}
+
+// The failure of the daemon is the failure of the command.
+func TestTemplateBuildOfficialFails(t *testing.T) {
+	h := newHarness(t)
+	h.srv.Lock()
+	h.srv.FailPull = &api.Error{Code: "unavailable", Message: "cannot make the official template kiro: no network", Hint: ptr("Check the network.")}
+	h.srv.Unlock()
+	h.mustRun(125, "template", "build", "--official", "kiro")
+	if !strings.Contains(h.errs(), "Error: cannot make the official template kiro: no network\n") || !strings.Contains(h.errs(), "Hint: Check the network.\n") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+}
+
+// A daemon of an old version does not make the templates. The CLI tells the
+// user to start the new version. A custom template still works.
+func TestTemplateBuildOfficialOldDaemon(t *testing.T) {
+	for name, tc := range map[string]struct {
+		remote bool
+		hint   string
+	}{
+		"local":  {hint: "sandpit daemon restart"},
+		"remote": {remote: true, hint: "Install the Sandpit version of this CLI on the server"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			mustRun := h.mustRun
+			if tc.remote {
+				mh := newMappedHarness(t)
+				h, mustRun = mh.harness, mh.mustRun
+			}
+			b, _ := officialHost(t, h, officialtemplates.DefaultBaseImage(), "my-kiro:1")
+			h.srv.Lock()
+			h.srv.Info.Features = nil
+			h.srv.Info.Version = "0.0.9"
+			h.srv.Unlock()
+			mustRun(125, "template", "build", "--official", "kiro")
+			if !strings.Contains(h.errs(), "the daemon has version 0.0.9, which cannot make the official templates") || !strings.Contains(h.errs(), tc.hint) {
+				t.Errorf("stderr = %q", h.errs())
+			}
+			if _, pulls, _ := record(t, h); len(pulls) != 0 || len(b.commands()) != 0 {
+				t.Errorf("pulls %q, commands %q", pulls, b.commands())
+			}
+			mustRun(0, "template", "build", "--official", "kiro", "-t", "my-kiro:1")
+			if len(b.commands()) != 2 {
+				t.Errorf("commands %q", b.commands())
+			}
+		})
+	}
+}
+
+// A daemon of another version makes its own template, which has another
+// name. The command shows the name that the daemon gives.
+func TestTemplateBuildOfficialOtherVersion(t *testing.T) {
+	h := newHarness(t)
+	ref := officialtemplates.Registry + "/claude-code:0123456789ab"
+	h.srv.Lock()
+	h.srv.Info.Version = "0.0.9"
+	h.srv.Agents[0].Template = &ref
+	h.srv.Unlock()
+	h.mustRun(0, "template", "build", "--official", "claude-code")
+	if !strings.HasPrefix(h.out(), "Built "+ref+" ") {
+		t.Errorf("stdout = %q", h.out())
 	}
 }
 

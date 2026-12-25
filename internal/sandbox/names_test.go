@@ -2,12 +2,14 @@ package sandbox
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
@@ -111,6 +113,8 @@ func TestDefaultName(t *testing.T) {
 		{"claude", "/home/me/My Project", "claude-my-project"},
 		{"claude", "/home/me/proj/", "claude-proj"},
 		{"shell", "", "shell-mountless"},
+		{"shell", "/src/app.worktrees/feat/y", "shell-feat-y"},
+		{"shell", "/src/app.worktrees/fix/y", "shell-fix-y"},
 		{"codex", "/", "codex"},
 		{"codex", "/home/me/日本", "codex"},
 		{"claude", "/home/me/" + strings.Repeat("x", 100), "claude-" + strings.Repeat("x", 51)},
@@ -162,7 +166,7 @@ func TestCleanText(t *testing.T) {
 		{"plain text", 100, "plain text"},
 		{"a\x1b[31mred", 100, "a [31mred"},
 		{"line\nbreak\r", 100, "line break"},
-		{"bidi‮evil", 100, "bidi evil"},
+		{"bidi\u202eevil", 100, "bidi evil"},
 		{"sep x", 100, "sep x"},
 		{"bad\xffutf8", 100, "bad utf8"},
 		{"abcdefghij", 5, "abcde..."},
@@ -207,6 +211,46 @@ func validStateSandbox() *Sandbox {
 		Shadows:   []string{"/home/me/proj/node_modules"},
 		Workdir:   "/home/me/proj",
 		CreatedAt: time.Unix(1700000000, 0).UTC(),
+	}
+}
+
+// A sandbox of an earlier version has the command of the shell agent that gave
+// no argument to the shell.
+func TestParseStateOldShell(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		command []string
+		args    []string
+		want    []string
+		warn    bool
+	}{
+		{"no arguments", oldShellCommand, nil, agents.ShellCommand(), false},
+		{"arguments", oldShellCommand, []string{"-c", "echo private"}, agents.ShellCommand(), true},
+		{"new", agents.ShellCommand(), []string{"-c", "x"}, agents.ShellCommand(), false},
+		{"own command", []string{"/bin/sh", "-c", "exec sh -l"}, []string{"x"}, []string{"/bin/sh", "-c", "exec sh -l"}, false},
+	} {
+		sb := validStateSandbox()
+		sb.AgentArgs = tt.args
+		data, err := encodeState(sb, agentState{Command: tt.command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The second read is after a save of the first one.
+		for range 2 {
+			got, ag, err := parseState(data, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(ag.Command, tt.want) || !slices.Equal(got.AgentArgs, tt.args) {
+				t.Errorf("%s: command %q, arguments %q", tt.name, ag.Command, got.AgentArgs)
+			}
+			if w := strings.Join(got.Warnings, "\n"); strings.Count(w, "The shell now gets the agent arguments") != map[bool]int{true: 1}[tt.warn] || strings.Contains(w, "private") {
+				t.Errorf("%s: warnings %q", tt.name, w)
+			}
+			if data, err = encodeState(got, ag); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 
@@ -336,7 +380,7 @@ func FuzzParseExecID(f *testing.F) {
 }
 
 func FuzzCleanText(f *testing.F) {
-	for _, s := range []string{"plain", "a\x1b[2Jb", "‮", "\xff\xfe", "ééé", "line\nbreak"} {
+	for _, s := range []string{"plain", "a\x1b[2Jb", "\u202e", "\xff\xfe", "ééé", "line\nbreak"} {
 		f.Add(s, 10)
 	}
 	f.Fuzz(func(t *testing.T, s string, max int) {

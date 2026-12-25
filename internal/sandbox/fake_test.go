@@ -3,6 +3,7 @@ package sandbox
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,16 +29,19 @@ import (
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/gateway"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
+	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/paths"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // fakeDriver is an in-memory backend.Driver. Start serves a fake helper
@@ -45,10 +49,12 @@ import (
 type fakeDriver struct {
 	name string
 
-	mu         sync.Mutex
-	boxes      map[string]*fakeBox
-	check      backend.Check
-	startErr   error
+	mu       sync.Mutex
+	boxes    map[string]*fakeBox
+	check    backend.Check
+	startErr error
+	// onStart, when it is not nil, runs in each Start.
+	onStart    func(id string)
 	startDelay time.Duration
 	usage      map[string]int64
 	prepares   map[string]int
@@ -58,11 +64,25 @@ type fakeDriver struct {
 	checks     atomic.Int32
 	// specs are the specs of the last Start for each sandbox.
 	specs map[string]backend.Spec
+	// stopReason is the StopReason of the status of a stopped sandbox.
+	stopReason string
 	// stopErrs is the number of Stop calls that fail and leave the sandbox
 	// running.
 	stopErrs int
+	// removeErr is the error of Remove, when it is not nil.
+	removeErr error
+	// stopBlock makes Stop wait until it is closed.
+	stopBlock chan struct{}
+	// stopDelay makes Stop slow.
+	stopDelay time.Duration
+	// lastWork is the work of the guest just before its end in a Stop that
+	// does not fail.
+	lastWork func()
 	// stopTimeouts are the timeouts of the Stop calls.
 	stopTimeouts []time.Duration
+	// giveBacks are the calls of GiveBack, and owned is its answer.
+	giveBacks []giveBackCall
+	owned     ownership.Report
 	// diskDelay makes DiskUsage slow. diskCalls counts the calls.
 	diskDelay time.Duration
 	diskCalls atomic.Int32
@@ -71,10 +91,23 @@ type fakeDriver struct {
 	// control answers the control requests of the fake helper, as
 	// serveControl does. Nil answers each request with OK.
 	control func(id string, req helperproto.ControlRequest) helperproto.ControlResponse
+	// newGuest, when it is not nil, makes the guest of each new sandbox.
+	newGuest func(id string) *fakeGuest
+	// onGuest, when it is not nil, changes the guest of each new sandbox
+	// before its first use. Set it before the sandbox exists.
+	onGuest func(*fakeGuest)
+	// guests are the guests that onGuest recorded, also of removed
+	// sandboxes (agentbuild_test.go).
+	guests []*fakeGuest
+	// boot, when it is not nil, is the boot of the guest of each new
+	// sandbox (ready_test.go).
+	boot *fakeBoot
 }
 
 type fakeBox struct {
 	running   bool
+	lost      bool // the runtime files are gone
+	ending    bool // the next Status finds no files, and the one after it no process
 	startedAt time.Time
 	guest     *fakeGuest
 	sessions  []*helperproto.Session
@@ -94,6 +127,18 @@ func newFakeDriver() *fakeDriver {
 	}
 }
 
+type giveBackCall struct {
+	paths []string
+	o     ownership.Options
+}
+
+func (d *fakeDriver) GiveBack(_ context.Context, paths []string, o ownership.Options) (ownership.Report, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.giveBacks = append(d.giveBacks, giveBackCall{paths, o})
+	return d.owned, nil
+}
+
 func (d *fakeDriver) Name() string { return d.name }
 
 func (d *fakeDriver) Check(context.Context) backend.Check {
@@ -106,7 +151,18 @@ func (d *fakeDriver) Check(context.Context) backend.Check {
 func (d *fakeDriver) box(id string) *fakeBox {
 	b := d.boxes[id]
 	if b == nil {
-		b = &fakeBox{guest: newFakeGuest()}
+		b = &fakeBox{}
+		if d.newGuest != nil {
+			b.guest = d.newGuest(id)
+		} else {
+			b.guest = newFakeGuest()
+		}
+		if d.onGuest != nil {
+			d.onGuest(b.guest)
+		}
+		if d.boot != nil {
+			b.guest.boot = d.boot
+		}
 		d.boxes[id] = b
 	}
 	return b
@@ -117,6 +173,15 @@ func (d *fakeDriver) Prepare(_ context.Context, spec *backend.Spec) error {
 	defer d.mu.Unlock()
 	d.prepares[spec.ID]++
 	for _, s := range spec.Shadows {
+		if s.File {
+			if err := os.MkdirAll(filepath.Dir(s.HostDir), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(s.HostDir, nil, 0o644); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := os.MkdirAll(s.HostDir, 0o755); err != nil {
 			return err
 		}
@@ -126,8 +191,11 @@ func (d *fakeDriver) Prepare(_ context.Context, spec *backend.Spec) error {
 
 func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	d.mu.Lock()
-	delay, err := d.startDelay, d.startErr
+	delay, err, hook := d.startDelay, d.startErr, d.onStart
 	d.mu.Unlock()
+	if hook != nil {
+		hook(spec.ID)
+	}
 	if delay > 0 {
 		select {
 		case <-time.After(delay):
@@ -144,9 +212,13 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 	if b.running {
 		return fmt.Errorf("sandbox %s already runs", spec.ID)
 	}
-	b.running = true
+	// Each start makes new runtime files.
+	b.running, b.lost = true, false
 	b.startedAt = time.Now()
 	b.guest.reset()
+	b.guest.mu.Lock()
+	b.guest.env = maps.Clone(spec.Guest.Env)
+	b.guest.mu.Unlock()
 	if spec.Guest.Review != nil {
 		// As a backend does before it mounts the review overlay.
 		b.guest.upper.prune(spec.ReviewPrune)
@@ -158,6 +230,13 @@ func (d *fakeDriver) Start(ctx context.Context, spec *backend.Spec) error {
 
 func (d *fakeDriver) Stop(_ context.Context, id string, timeout time.Duration) error {
 	d.mu.Lock()
+	block, delay := d.stopBlock, d.stopDelay
+	d.mu.Unlock()
+	if block != nil {
+		<-block
+	}
+	time.Sleep(delay)
+	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.stops = append(d.stops, id)
 	d.stopTimeouts = append(d.stopTimeouts, timeout)
@@ -168,6 +247,9 @@ func (d *fakeDriver) Stop(_ context.Context, id string, timeout time.Duration) e
 	b := d.boxes[id]
 	if b == nil || !b.running {
 		return nil
+	}
+	if d.lastWork != nil {
+		d.lastWork()
 	}
 	d.crashLocked(b)
 	return nil
@@ -190,6 +272,14 @@ func (d *fakeDriver) dropConns(id string) {
 		c.Close()
 	}
 	b.conns = nil
+}
+
+// crashFor is crash with a StopReason.
+func (d *fakeDriver) crashFor(id, reason string) {
+	d.mu.Lock()
+	d.stopReason = reason
+	d.mu.Unlock()
+	d.crash(id)
 }
 
 // crash stops a sandbox as if its helper died.
@@ -219,6 +309,9 @@ func (d *fakeDriver) Remove(_ context.Context, id string) error {
 	if b := d.boxes[id]; b != nil && b.running {
 		return errors.New("still runs")
 	}
+	if d.removeErr != nil {
+		return d.removeErr
+	}
 	d.removes = append(d.removes, id)
 	delete(d.boxes, id)
 	return nil
@@ -229,9 +322,13 @@ func (d *fakeDriver) Status(_ context.Context, id string) (backend.Status, error
 	defer d.mu.Unlock()
 	b := d.boxes[id]
 	if b == nil || !b.running {
-		return backend.Status{State: backend.StateStopped}, nil
+		return backend.Status{State: backend.StateStopped, StopReason: d.stopReason}, nil
 	}
-	return backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt}, nil
+	st := backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt, Unreachable: b.lost || b.ending}
+	if b.ending {
+		b.running = false
+	}
+	return st, nil
 }
 
 func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) {
@@ -239,7 +336,7 @@ func (d *fakeDriver) DialHelper(_ context.Context, id string) (net.Conn, error) 
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	b := d.boxes[id]
-	if b == nil || !b.running {
+	if b == nil || !b.running || b.lost {
 		return nil, backend.ErrNotRunning
 	}
 	c1, c2 := net.Pipe()
@@ -303,7 +400,7 @@ func (d *fakeDriver) DialGuest(_ context.Context, id string) (net.Conn, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	b := d.boxes[id]
-	if b == nil || !b.running {
+	if b == nil || !b.running || b.lost {
 		return nil, backend.ErrNotRunning
 	}
 	c1, c2 := net.Pipe()
@@ -366,18 +463,29 @@ func (d *fakeDriver) setUsage(id string, n int64) {
 
 // fakeGuest is a fake sandpit-init.
 type fakeGuest struct {
-	mu        sync.Mutex
-	execs     map[string]*guestproto.Request
-	exited    map[string]int
-	reqs      []guestproto.Request
-	put       []string
+	mu     sync.Mutex
+	execs  map[string]*guestproto.Request
+	exited map[string]int
+	reqs   []guestproto.Request
+	put    []string
+	// shutdowns counts the shutdown requests since the last start.
 	shutdowns int
+	// cpu is the CPUNanos of the hello and health answers.
+	cpu atomic.Int64
 	// limited is the Limited of the hello and health answers.
 	limited []string
 	// features is the Features of the hello and health answers. An
 	// OpPortForward call needs guestproto.FeaturePortForward, as in an old
 	// guest agent.
 	features []string
+	// clockFail is the error of the clock calls (clock_test.go).
+	clockFail string
+	// stats is the answer of the statistics calls (guest_stats_test.go).
+	stats guestproto.Stats
+	// conversation is the answer of each OpAgentConversation call.
+	// promptConversation is the answer of a call that finds also the
+	// conversations of a prompt: its item has no Contains.
+	conversation, promptConversation bool
 	// forward, when it is not nil, serves the forward stream of an
 	// OpPortForward call. Nil echoes the data (echoForward).
 	forward func(port uint16, fc *guestproto.ForwardConn)
@@ -402,6 +510,8 @@ type fakeGuest struct {
 	// call after the answer (mcphelper_test.go). Nil writes one output
 	// frame and the exit code 3.
 	attach func(req guestproto.Request, st net.Conn)
+	// agentPID, when it is not 0, is the process ID of the agent session.
+	agentPID int
 	// kit, when it is not nil, gives the answer of each OpKitInstall and
 	// OpKitStart call (kits_test.go). Nil answers OK with no hook result.
 	// The calls need guestproto.FeatureKit in features.
@@ -414,6 +524,32 @@ type fakeGuest struct {
 	// OpFilesPut use, by path (history_test.go). Nil gives a file for each
 	// path.
 	files map[string]string
+	// portWatch, when it is not nil, serves each OpPortWatch call
+	// (portwatch_test.go). The calls need guestproto.FeaturePortWatch in
+	// features. Nil refuses the calls.
+	portWatch func(st net.Conn)
+	// busy, when it is not nil, tells if the guest refuses a request
+	// because its boot steps still run.
+	busy func(req guestproto.Request) bool
+	// quiesce, when it is not nil, runs in each OpQuiesce call, and tells if
+	// all processes ended. The calls need guestproto.FeatureQuiesce in features.
+	quiesce func() bool
+	// boot, when it is not nil, are the boot steps of the guest: each
+	// request other than hello, health and shutdown waits for its end
+	// (ready_test.go).
+	boot *fakeBoot
+	// env is the environment of the new sessions. OpAgentEnv changes it. The
+	// calls need guestproto.FeatureAgentEnv in features. envFail, when it is
+	// not empty, is the error of each call.
+	env     map[string]string
+	envFail string
+}
+
+// sessionEnv returns the environment of the new sessions.
+func (g *fakeGuest) sessionEnv() map[string]string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return maps.Clone(g.env)
 }
 
 // fakeBrowser is the BROWSER socket of the fake guest. It serves each
@@ -490,7 +626,7 @@ const refusedGuestPort = 1
 
 func newFakeGuest() *fakeGuest {
 	g := &fakeGuest{
-		features: []string{guestproto.FeaturePortForward},
+		features: []string{guestproto.FeaturePortForward, guestproto.FeatureQuiesce},
 		browser:  &fakeBrowser{frames: make(chan []byte, 64), results: make(chan browserAnswer, 64)},
 		upper:    newFakeUpper(),
 	}
@@ -519,6 +655,7 @@ func (g *fakeGuest) reset() {
 	defer g.mu.Unlock()
 	g.execs = map[string]*guestproto.Request{}
 	g.exited = map[string]int{}
+	g.shutdowns = 0
 }
 
 func (g *fakeGuest) ops(op string) []guestproto.Request {
@@ -537,18 +674,45 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 	defer st.Close()
 	g.mu.Lock()
 	g.reqs = append(g.reqs, req)
+	busy := g.busy
+	boot := g.boot
 	g.mu.Unlock()
+	if !boot.wait(req, st) {
+		return
+	}
 	ok := guestproto.Response{OK: true}
 	fail := func(f string, a ...any) {
 		_ = guestproto.WriteJSON(st, guestproto.Response{Error: fmt.Sprintf(f, a...)})
+	}
+	if busy != nil && req.Op != guestproto.OpHello && req.Op != guestproto.OpHealth && req.Op != guestproto.OpShutdown && busy(req) {
+		fail("the guest is not ready")
+		return
 	}
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
 		g.mu.Lock()
 		limited := slices.Clone(g.limited)
 		features := slices.Clone(g.features)
+		step := g.boot.stepName()
 		g.mu.Unlock()
-		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features})
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake", Limited: limited, Features: features, CPUNanos: g.cpu.Load(), Boot: step})
+	case guestproto.OpStats:
+		g.mu.Lock()
+		stats := g.stats
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Stats: &stats})
+	case guestproto.OpClock:
+		g.mu.Lock()
+		supported, failText := slices.Contains(g.features, guestproto.FeatureClock), g.clockFail
+		g.mu.Unlock()
+		switch {
+		case !supported:
+			fail("unknown operation %q", req.Op)
+		case failText != "":
+			fail("%s", failText)
+		default:
+			_ = guestproto.WriteJSON(st, ok)
+		}
 	case guestproto.OpPortForward:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeaturePortForward)
@@ -581,15 +745,26 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		fwd(req.GuestPort, fc)
 	case guestproto.OpExecStart:
 		g.mu.Lock()
+		if _, exited := g.exited[req.ExecID]; req.New && g.execs[req.ExecID] != nil && !exited {
+			g.mu.Unlock()
+			fail("%s", guestproto.ErrAgentRunning)
+			return
+		}
 		r := req
 		g.execs[req.ExecID] = &r
 		delete(g.exited, req.ExecID)
 		g.mu.Unlock()
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: 100})
+	case guestproto.OpAgentConversation:
+		g.mu.Lock()
+		found := g.conversation || g.promptConversation && len(req.Find) > 0 && req.Find[0].Contains == ""
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Found: found})
 	case guestproto.OpExecStatus:
 		g.mu.Lock()
 		_, found := g.execs[req.ExecID]
 		code, exited := g.exited[req.ExecID]
+		pid := cmp.Or(g.agentPID, 100)
 		g.mu.Unlock()
 		switch {
 		case !found && req.ExecID == guestproto.AgentExecID:
@@ -597,9 +772,9 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		case !found:
 			fail("no exec %s", req.ExecID)
 		case exited:
-			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, ExitCode: &code})
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, ExitCode: &code, PID: pid})
 		default:
-			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: 100})
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: pid})
 		}
 	case guestproto.OpExecAttach:
 		g.mu.Lock()
@@ -699,7 +874,7 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		}
 		_ = guestproto.WriteJSON(st, ok)
 		serve(st)
-	case guestproto.OpReviewList, guestproto.OpReviewGet:
+	case guestproto.OpReviewList, guestproto.OpReviewGet, guestproto.OpReviewBoot, guestproto.OpReviewSync:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeatureReview)
 		g.mu.Unlock()
@@ -708,6 +883,19 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		g.upper.serve(req, st)
+	case guestproto.OpAgentFiles:
+		g.mu.Lock()
+		supported := slices.Contains(g.features, guestproto.FeatureAgentFiles)
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		if err := guestproto.ValidateAgentFiles(req.Files); err != nil {
+			fail("%v", err)
+			return
+		}
+		_ = guestproto.WriteJSON(st, ok)
 	case guestproto.OpKitInstall, guestproto.OpKitStart:
 		g.mu.Lock()
 		supported := slices.Contains(g.features, guestproto.FeatureKit)
@@ -734,8 +922,52 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 			return
 		}
 		reverse(req, st)
+	case guestproto.OpPortWatch:
+		g.mu.Lock()
+		watch := g.portWatch
+		if !slices.Contains(g.features, guestproto.FeaturePortWatch) {
+			watch = nil
+		}
+		g.mu.Unlock()
+		if watch == nil {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		watch(st)
+	case guestproto.OpAgentEnv:
+		g.mu.Lock()
+		supported, failText := slices.Contains(g.features, guestproto.FeatureAgentEnv), g.envFail
+		old := maps.Clone(g.env)
+		err := guestproto.CheckAgentEnv(req.Env, req.Unset)
+		if supported && failText == "" && err == nil {
+			maps.Copy(g.env, req.Env)
+			for _, k := range req.Unset {
+				delete(g.env, k)
+			}
+		}
+		changed := !maps.Equal(old, g.env)
+		g.mu.Unlock()
+		switch {
+		case !supported:
+			fail("unknown operation %q", req.Op)
+		case failText != "":
+			fail("%s", failText)
+		case err != nil:
+			fail("%v", err)
+		default:
+			_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Changed: changed})
+		}
 	case guestproto.OpProcessLookup:
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, PID: 77, Command: "curl\x1b[31m evil", User: "agent"})
+	case guestproto.OpQuiesce:
+		g.mu.Lock()
+		supported, end := slices.Contains(g.features, guestproto.FeatureQuiesce), g.quiesce
+		g.mu.Unlock()
+		if !supported {
+			fail("unknown operation %q", req.Op)
+			return
+		}
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: end != nil && !end()})
 	case guestproto.OpShutdown:
 		g.mu.Lock()
 		g.shutdowns++
@@ -823,6 +1055,12 @@ type testEnv struct {
 	// rr, when it is not nil, is the driver of the manager in place of
 	// drv: drv with backend.ReviewReader (withReviewReader).
 	rr *reviewDriver
+	// stateWrite, when it is not nil, is manager.stateWrite of the managers
+	// that open makes.
+	stateWrite func(file string, data []byte) error
+
+	// useInterval, when it is not 0, is the useInterval of the manager.
+	useInterval time.Duration
 
 	smu      sync.Mutex
 	settings config.Settings
@@ -918,11 +1156,11 @@ func newTestEnv(t *testing.T, opts ...envOpt) *testEnv {
 	}
 	te.layout = writeTestLayout(t)
 	s := config.Defaults()
-	s.Agents = map[string]string{
-		"claude": "oci-layout:" + te.layout + ":claude",
-		"shell":  "oci-layout:" + te.layout + ":shell",
-		"codex":  "oci-layout:" + te.layout + ":codex",
-		"gemini": "oci-layout:" + te.layout + ":shell",
+	s.Agents = map[string]config.Agent{
+		"claude": {Template: "oci-layout:" + te.layout + ":claude"},
+		"shell":  {Template: "oci-layout:" + te.layout + ":shell"},
+		"codex":  {Template: "oci-layout:" + te.layout + ":codex"},
+		"gemini": {Template: "oci-layout:" + te.layout + ":shell"},
 	}
 	s.Resources = config.Resources{CPUs: 1, Memory: 512 << 20, Disk: 1 << 30}
 	te.settings = s
@@ -957,6 +1195,7 @@ func (te *testEnv) options() Options {
 		Secrets:   te.sec,
 		Bus:       te.bus,
 		CACertPEM: []byte("-----BEGIN CERTIFICATE-----\nfake\n-----END CERTIFICATE-----\n"),
+		Agents:    agentdef.NewStore(te.paths.AgentsDir()),
 	}
 }
 
@@ -966,10 +1205,18 @@ func (te *testEnv) open(o Options) {
 	m, err := newManagerWith(context.Background(), o, func(mi *manager) {
 		mi.gw = te.gw
 		mi.diskInterval = 20 * time.Millisecond
+		if te.useInterval > 0 {
+			mi.useInterval = te.useInterval
+		}
 		mi.backoffMin = 10 * time.Millisecond
 		mi.backoffMax = 50 * time.Millisecond
+		mi.portPace = 10 * time.Millisecond
 		mi.startTimeout = 5 * time.Second
+		if te.stateWrite != nil {
+			mi.stateWrite = te.stateWrite
+		}
 		mi.gitIdentity = func(context.Context) (string, string) { return "Test User", "test@example.com" }
+		mi.timeZone = func() string { return "Asia/Tokyo" }
 	})
 	if err != nil {
 		te.t.Fatal(err)
@@ -1057,14 +1304,38 @@ func (te *testEnv) get(key string) *Sandbox {
 // eventually waits until f is true.
 func eventually(t *testing.T, what string, f func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if f() {
-			return
+	waittest.Until(t, what, f)
+}
+
+// callTimes records the time of each call of a guest operation.
+type callTimes struct {
+	mu    sync.Mutex
+	times []time.Time
+}
+
+func (c *callTimes) add() {
+	c.mu.Lock()
+	c.times = append(c.times, time.Now())
+	c.mu.Unlock()
+}
+
+func (c *callTimes) all() []time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.times)
+}
+
+// checkBackoff waits for 4 calls, and checks that the time between two of
+// them doubles at least, from first.
+func (c *callTimes) checkBackoff(t *testing.T, first time.Duration) {
+	t.Helper()
+	eventually(t, "4 calls", func() bool { return len(c.all()) >= 4 })
+	times := c.all()
+	for i, want := 1, first; i < 4; i, want = i+1, 2*want {
+		if d := times[i].Sub(times[i-1]); d < want {
+			t.Errorf("call %d came %v after the last one, want %v or more", i+1, d, want)
 		}
-		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("timeout: %s", what)
 }
 
 // wantCode checks that err is an *Error with code.

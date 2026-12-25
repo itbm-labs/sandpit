@@ -92,8 +92,10 @@ const (
 // A client that reads slowly, for example a pager, slows the output down:
 // a write to the WebSocket waits for the client with no time limit, and the
 // bridge reads the next frame from the guest only after it. The flow
-// control of the guest stream bounds what waits in the daemon. The guest
-// agent drops a client that makes no progress for a long time, and then
+// control of the guest stream bounds what waits in the daemon. A command
+// with no terminal then waits for the client, as with a pipe. A client of
+// a terminal misses old output. The guest agent disconnects an extra
+// client, or a client of a detached command, that is too slow, and then
 // the bridge closes the WebSocket with no exit frame.
 func bridgeAttach(ctx context.Context, ws *websocket.Conn, guest net.Conn, log *slog.Logger) string {
 	// The reads and writes use their own context: a cancelled context
@@ -223,6 +225,12 @@ func clientToGuest(ctx context.Context, ws *websocket.Conn, guest net.Conn) erro
 		if err := guestproto.WriteTyped(guest, typ, payload); err != nil {
 			return err
 		}
+		if r, ok := guest.(terminalConn); ok && typ == guestproto.FrameResize {
+			var rz guestproto.Resize
+			if json.Unmarshal(payload, &rz) == nil {
+				r.Resized(rz.Cols, rz.Rows)
+			}
+		}
 	}
 }
 
@@ -230,6 +238,12 @@ func clientToGuest(ctx context.Context, ws *websocket.Conn, guest net.Conn) erro
 // the user types, for the notifications about the agent.
 type typedConn interface {
 	Typed(p []byte)
+}
+
+// terminalConn is a connection of the sandbox manager that wants to know the
+// size of the terminal of the client, for the log of the agent session.
+type terminalConn interface {
+	Resized(cols, rows int)
 }
 
 // checkClientFrame checks a frame from the client and returns the frame for

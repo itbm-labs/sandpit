@@ -169,12 +169,12 @@ func (m *manager) displayStatus(ctx context.Context, key string) (DisplayStatus,
 	}
 	sb, _ := m.snapshot(e)
 	st := DisplayStatus{Sandbox: sb.Name, Size: sb.Display, State: guestproto.DisplayOff}
-	if sb.Display.IsZero() || sb.State != StateRunning {
+	if sb.Display.IsZero() {
 		return st, nil
 	}
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
-		// The sandbox stopped after the snapshot.
+		// The sandbox does not run.
 		return st, nil
 	}
 	st.Viewers = rt.displayViewers()
@@ -260,37 +260,20 @@ func (rt *runtime) dialGuestDisplay(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	type result struct {
-		st  net.Conn
-		err error
+	st, _, err := openStream(ctx, c, guestproto.Request{Op: guestproto.OpDisplayConnect})
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		// Client.Stream has no context. The deadline of the call and
-		// the end of the session limit it.
-		st, _, err := c.Stream(guestproto.Request{Op: guestproto.OpDisplayConnect})
-		ch <- result{st, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil {
-			if oldGuestText(r.err.Error()) {
-				return nil, errNoDisplayServer
-			}
-			if rt.ctx.Err() != nil {
-				return nil, backend.ErrNotRunning
-			}
-			return nil, errors.New(cleanText(r.err.Error(), guestproto.MaxDisplayText))
+	if err != nil {
+		if oldGuestText(err.Error()) {
+			return nil, errNoDisplayServer
 		}
-		return r.st, nil
-	case <-ctx.Done():
-		go func() {
-			if r := <-ch; r.st != nil {
-				r.st.Close()
-			}
-		}()
-		return nil, ctx.Err()
+		if rt.ctx.Err() != nil {
+			return nil, backend.ErrNotRunning
+		}
+		return nil, errors.New(cleanText(err.Error(), guestproto.MaxDisplayText))
 	}
+	return st, nil
 }
 
 // dialDisplay implements Manager.DialDisplay.
@@ -346,7 +329,7 @@ func (m *manager) dialDisplay(ctx context.Context, key, client string) (net.Conn
 		return nil, newError(CodeUnavailable, "Check the display of the sandbox: sandpit inspect "+sb.Name,
 			"cannot connect to the display of sandbox %s: %s", sb.Name, err.Error())
 	}
-	return m.openDisplayConn(rt, run, sb, st, client), nil
+	return &useConn{Conn: m.openDisplayConn(rt, run, sb, st, client), done: m.use(e)}, nil
 }
 
 // openDisplayConn wraps the guest stream st of a new viewer, sends the

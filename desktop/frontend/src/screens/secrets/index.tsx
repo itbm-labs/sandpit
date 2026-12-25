@@ -6,11 +6,9 @@
 // each value in the keychain of the host, and a sandbox gets only a
 // placeholder. No value ever comes back from the daemon, and the app keeps
 // no value in its state: the password fields are cleared at once.
-//
-// The tab "MCP servers" (/secrets/mcp, McpServers.tsx) shows the MCP
-// server definitions.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Ago } from "../../components/Ago.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
@@ -19,10 +17,8 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
-import { formatAge, formatTime } from "../../lib/format.ts";
 import { type api, SandboxService, SecretService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import type { ScreenProps } from "../../routes.tsx";
 import { CustomSecretDialog } from "./CustomSecretDialog.tsx";
 import { HelperDialog, type HelperTarget } from "./HelperDialog.tsx";
 import { LoginDialog } from "./LoginDialog.tsx";
@@ -35,12 +31,11 @@ import {
   sandboxServiceSecrets,
   scopeLabel,
   scopeOptions,
+  secretProblem,
   serviceState,
   summary,
 } from "./model.ts";
-import { McpServersTab } from "./McpServers.tsx";
 import { SetSecretDialog } from "./SetSecretDialog.tsx";
-import { SecretsTabs } from "./Tabs.tsx";
 import "./secrets.css";
 
 interface Data {
@@ -56,12 +51,7 @@ type Dialog =
   | { kind: "helper"; target?: HelperTarget }
   | { kind: "remove"; secret: api.Secret };
 
-/** SecretsScreen shows the tab of the route: the secrets, or the MCP servers. */
-export default function SecretsScreen({ params }: ScreenProps) {
-  return params.tab === "mcp" ? <McpServersTab /> : <SecretsTab />;
-}
-
-function SecretsTab() {
+export default function SecretsScreen() {
   const daemon = useDaemon();
   // offline tells that the daemon does not answer. Until the first answer,
   // the screen assumes that it answers.
@@ -158,7 +148,6 @@ function SecretsTab() {
         </>
       }
     >
-      <SecretsTabs current="secrets" />
       {loadError && !offline ? <ErrorNote error={loadError} title="Cannot list the secrets" /> : null}
       {failure ? <ErrorNote error={failure.error} title={failure.title} onDismiss={() => setFailure(null)} /> : null}
       {note ? (
@@ -179,14 +168,14 @@ function SecretsTab() {
           gateway puts the real value into the requests to the hosts of the service.
         </p>
         <div className="table-wrap">
-          <table className="table" data-testid="services-table">
+          <table className="table" data-low="2" data-mid="3" data-testid="services-table">
             <thead>
               <tr>
                 <th scope="col">Service</th>
                 <th scope="col">Variables</th>
                 <th scope="col">Hosts</th>
                 <th scope="col">State</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -219,7 +208,7 @@ function SecretsTab() {
       <section className="secrets-section" aria-labelledby="secrets-custom">
         <h2 id="secrets-custom">Custom secrets</h2>
         <div className="table-wrap">
-          <table className="table" data-testid="custom-table">
+          <table className="table" data-low="5" data-mid="4" data-testid="custom-table">
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -227,7 +216,7 @@ function SecretsTab() {
                 <th scope="col">Host</th>
                 <th scope="col">Variables</th>
                 <th scope="col">Changed</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -259,11 +248,12 @@ function SecretsTab() {
                         <SecretBadge secret={sec} />
                       </span>
                     ) : null}
-                  </td>
-                  <td className="nowrap" title={formatTime(sec.updated_at)}>
-                    {formatAge(sec.updated_at) || <span className="muted">-</span>}
+                    <ProblemBadge secret={sec} />
                   </td>
                   <td>
+                    <Ago value={sec.updated_at} />
+                  </td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <button
                         type="button"
@@ -280,7 +270,7 @@ function SecretsTab() {
                         className="btn small"
                         disabled={offline}
                         onClick={() => setDialog({ kind: "helper", target: { kind: "custom", name: sec.name, scope: sec.scope } })}
-                        aria-label={`Use a credential helper for ${sec.name}`}
+                        aria-label={`Use a helper for ${sec.name}`}
                       >
                         Use a helper
                       </button>
@@ -318,7 +308,9 @@ function SecretsTab() {
       {perSandbox.length > 0 ? (
         <section className="secrets-section" aria-labelledby="secrets-sandbox">
           <h2 id="secrets-sandbox">Secrets of one sandbox</h2>
-          <p className="muted">These secrets take the place of the secret for all sandboxes in one sandbox.</p>
+          <p className="muted">
+            These secrets take the place of the secret for all sandboxes in one sandbox, or in the sandboxes of one account.
+          </p>
           <div className="table-wrap">
             <table className="table" data-testid="sandbox-secrets-table">
               <thead>
@@ -327,7 +319,7 @@ function SecretsTab() {
                   <th scope="col">Sandbox</th>
                   <th scope="col">State</th>
                   <th scope="col">Changed</th>
-                  <th scope="col" className="num">
+                  <th scope="col" className="num actions-cell">
                     <span className="muted">Actions</span>
                   </th>
                 </tr>
@@ -340,16 +332,17 @@ function SecretsTab() {
                     </td>
                     <td>
                       <span className="cell-clip">
-                        <Untrusted value={sec.scope} max={64} />
+                        <Untrusted value={scopeLabel(sec.scope)} max={64} />
                       </span>
                     </td>
                     <td>
                       <SecretBadge secret={sec} />
-                    </td>
-                    <td className="nowrap" title={formatTime(sec.updated_at)}>
-                      {formatAge(sec.updated_at) || <span className="muted">-</span>}
+                      <ProblemBadge secret={sec} />
                     </td>
                     <td>
+                      <Ago value={sec.updated_at} />
+                    </td>
+                    <td className="actions-cell">
                       <div className="actions">
                         <button
                           type="button"
@@ -476,9 +469,18 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
         </span>
       </td>
       <td data-testid="service-state">
-        {!available ? <span className="muted">Not in this version</span> : sec ? <SecretBadge secret={sec} /> : <span className="muted">Not set</span>}
+        {!available ? (
+          <span className="muted">Not in this version</span>
+        ) : sec ? (
+          <>
+            <SecretBadge secret={sec} />
+            <ProblemBadge secret={sec} />
+          </>
+        ) : (
+          <span className="muted">Not set</span>
+        )}
       </td>
-      <td>
+      <td className="actions-cell">
         <div className="actions">
           <button
             type="button"
@@ -486,7 +488,7 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
             disabled={disabled || !available || isHelperSecret(sec)}
             title={isHelperSecret(sec) ? HelperValueBlock : undefined}
             onClick={onSet}
-            aria-label={`Set the API key of ${svc.name}`}
+            aria-label={`Set key of ${svc.name}`}
           >
             Set key
           </button>
@@ -507,7 +509,7 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
               className="btn small"
               disabled={disabled}
               onClick={onHelper}
-              aria-label={`Use a credential helper for ${svc.name}`}
+              aria-label={`Use a helper for ${svc.name}`}
             >
               Use a helper
             </button>
@@ -530,6 +532,25 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
 }
 
 /** SecretBadge shows the state of a secret that exists. */
+/**
+ * ProblemBadge shows that a secret does not work: a server refused it, or its
+ * credential helper failed. The text can have the name of a host from a sandbox.
+ */
+function ProblemBadge({ secret }: { secret: api.Secret }) {
+  const p = secretProblem(secret);
+  if (!p) {
+    return null;
+  }
+  return (
+    <span className="secrets-state" data-testid="secret-problem">
+      <span className="badge bad">{p.label}</span>
+      <span className="muted">
+        <Untrusted value={p.text} max={Limits.message} />
+      </span>
+    </span>
+  );
+}
+
 function SecretBadge({ secret }: { secret: api.Secret }) {
   const store = secret.store ? `Store: ${cleanText(secret.store, 128)}` : undefined;
   if (isHelperSecret(secret)) {

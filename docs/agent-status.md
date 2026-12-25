@@ -30,19 +30,21 @@ the first line of its answer.
 The state is about the agent session only: the session that `sandpit run`
 starts and `sandpit attach` shows. An agent that you start with `sandpit
 exec` does not change it, with one exception for
-[Codex](#a-second-codex-changes-the-state). Sandpit also follows the agent
-while no terminal is attached to it.
+[Codex](#a-second-codex-changes-the-state). A `sandpit run` with `--prompt`
+also does not change it: the command itself waits for the end of the task.
+Sandpit also follows the agent while no terminal is attached to it.
 
 ### See the state
 
 - `sandpit ls` shows the state in the column `ACTIVITY`, with the time
-  since it started:
+  since it started. The column is there when Sandpit knows the state of an
+  agent:
 
   ```console
   $ sandpit ls
-  NAME         AGENT    STATE     ACTIVITY                    MODE     WORKSPACE   BACKEND   CREATED
-  claude-api   claude   running   waits for permission (3m)   direct   ~/src/api   libkrun   2 hours ago
-  codex-web    codex    running   working (40s)               direct   ~/src/web   libkrun   1 hour ago
+  NAME         AGENT    STATE     ACTIVITY                    MODE     WORKSPACE   BACKEND   PORTS   LAST USED   CREATED
+  claude-api   claude   running   waits for permission (3m)   direct   ~/src/api   libkrun   -       now         2 hours ago
+  codex-web    codex    running   working (40s)               direct   ~/src/web   libkrun   -       now         1 hour ago
   ```
 
 - `sandpit tui` shows the same column. The agents that wait for you are at
@@ -82,7 +84,7 @@ codes:
 | Exit code | Meaning |
 | --- | --- |
 | 0 | The agent got to the state. |
-| 1 | The agent failed, or the sandbox stopped. |
+| 1 | The agent failed, ended or did not start, or the sandbox does not run or stopped. |
 | 124 | The time of `--timeout` is over. |
 | 125 | An error of Sandpit, for example no sandbox has this name. |
 
@@ -192,8 +194,9 @@ notifications:
   events: [waiting-permission, waiting-input, finished, failed, approval]
 ```
 
-To turn all notifications off, set `events: []`. A change has an effect
-after a reload of the daemon. See
+To turn all notifications off, set `events: []`. A change with `sandpit
+settings set` has an effect at once. After a change of the file, run
+`sandpit daemon reload`. See
 [The settings file](configuration.md#the-settings-file).
 
 ### Run a program for each notification
@@ -255,9 +258,12 @@ writes:
 | OpenCode | `/etc/opencode/sandpit-agent-state.js`, a plug-in of its terminal interface, and `/etc/opencode/sandpit-agent-state.json` |
 | Kiro | `~/.kiro/hooks/sandpit-agent-state.json` |
 | Docker Agent | `~/.config/cagent/hooks.d/50-sandpit-agent-state.yaml` |
+| Antigravity CLI, Cursor CLI, Factory Droid, Goose, Grok Build, Pi | None. The state comes from the terminal output, the process and the time with no output, so it is often a guess. |
 
 Sandpit writes a file only when the program of the agent is in the
-sandbox. The files are in the sandbox, not in your workspace and not in
+sandbox. It has no hook for an agent of an
+[agent file](agents.md#your-own-agents). Such an agent can
+[tell its state itself](#tell-the-state-from-your-own-agent). The files are in the sandbox, not in your workspace and not in
 your home folder on the host. A hook command writes nothing and always
 ends with exit code 0, so it does not change what the agent does.
 
@@ -296,7 +302,7 @@ have one more question.
 ### An agent that runs one prompt
 
 Some agents can run one prompt and then end. Examples are `claude -p`,
-`codex exec`, `gemini -p` and `opencode run`. Such an agent can work for a
+`codex exec`, `gemini -p`, `droid exec` and `goose run`. Such an agent can work for a
 long time with no output. After its answer, it can wait for a command that
 still runs in the background. Thus its state stays `working` until its
 program ends.
@@ -348,8 +354,9 @@ can tell a wrong state, so do not use the state for a security decision.
 
 ### sandpit ls shows no activity
 
-The column shows `-` for a sandbox that does not run, and for a sandbox
-that started with an older version of Sandpit. Restart the sandbox:
+There is no column `ACTIVITY` when Sandpit knows the state of no agent. The
+column shows `-` for a sandbox that does not run, and for a sandbox that
+started with an older version of Sandpit. Restart the sandbox:
 
 ```console
 $ sandpit stop claude-api

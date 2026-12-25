@@ -13,8 +13,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 // SSH agent forwarding in the CLI: the flags of run and create, the
@@ -174,6 +176,15 @@ func (a *app) discoverSSH(configured string) (sshagent.Socket, error) {
 	return sshagent.Discover(configured)
 }
 
+// setSSHSocket is the command that selects the socket of the SSH agent. An
+// empty path gives a command with an example path.
+func setSSHSocket(path string) string {
+	if path == "" {
+		path = "/PATH/TO/SOCKET"
+	}
+	return "sandpit settings set ssh_agent.socket " + shellquote.Word(oneLine(path))
+}
+
 // settingsSSHSocket returns ssh_agent.socket from settings.yaml, or "".
 func (a *app) settingsSSHSocket() string {
 	p, err := a.d.Paths()
@@ -203,6 +214,45 @@ func (a *app) sameSocket(x, y string) bool {
 	rx, err1 := a.probes.evalSymlinks(x)
 	ry, err2 := a.probes.evalSymlinks(y)
 	return err1 == nil && err2 == nil && rx == ry
+}
+
+// sshCreateWarnings warns before the create of a sandbox with SSH agent
+// forwarding, when the daemon has no agent to forward, and when the agent has
+// no key for an --ssh-key. The sandbox still works, and a later agent or key
+// works too, so nothing is an error here. A daemon that does not tell about
+// its agent gives no warning.
+func (a *app) sshCreateWarnings(ctx context.Context, c *client.Client, cfg *api.SSHAgentConfig) {
+	if cfg == nil || cfg.Enabled == nil || !*cfg.Enabled {
+		return
+	}
+	info, err := c.SystemInfo(ctx)
+	if err != nil || info.SshAgent == nil {
+		return
+	}
+	ag := sshInfoFromAPI(info.SshAgent)
+	if !ag.Available {
+		if c.Remote() {
+			a.warnf("the server has no SSH agent that the daemon can use, so SSH does not work with your keys in the sandbox: %s", oneLine(ag.Error))
+			return
+		}
+		ck := a.checkSSHAgent(ctx, info.SshAgent)
+		a.warnf("the daemon has no SSH agent to forward, so SSH does not work with your keys in the sandbox: %s. %s Then restart the sandbox.", ck.Message, ck.Hint)
+		return
+	}
+	for _, sel := range strs(cfg.Keys) {
+		if sshagent.Selects(sel, ag.Keys) {
+			continue
+		}
+		if c.Remote() && strings.HasPrefix(sel, "/") {
+			// The CLI cannot read a key file of the server.
+			continue
+		}
+		have := "The agent has no keys. Add a key with ssh-add."
+		if len(ag.Keys) > 0 {
+			have = "To see the keys of the agent, run: sandpit doctor. To add a key, use ssh-add."
+		}
+		a.warnf("the SSH agent of the host has no key for --ssh-key %s, so the sandbox cannot use it. %s", oneLine(sel), have)
+	}
 }
 
 // sshInfoFromAPI converts the SSH agent of the system information to the
@@ -240,7 +290,7 @@ func (a *app) checkSSHAgent(ctx context.Context, daemon *api.SSHAgentInfo) check
 	shell := a.d.Getenv("SSH_AUTH_SOCK")
 	useShell := ""
 	if shell != "" {
-		useShell = " To forward the agent of this shell, set ssh_agent.socket in settings.yaml to " + oneLine(shell) + "."
+		useShell = " To forward the agent of this shell, run: " + setSSHSocket(shell)
 	}
 	switch {
 	case info.Available:
@@ -263,10 +313,10 @@ func (a *app) checkSSHAgent(ctx context.Context, daemon *api.SSHAgentInfo) check
 	case info.Socket != "":
 		// The socket passed the checks, but the agent does not answer.
 		c.Status, c.Message = checkWarn, oneLine(info.Error)
-		c.Hint = "Make sure that the SSH agent runs, or set ssh_agent.socket in settings.yaml to the socket of another agent."
+		c.Hint = "Make sure that the SSH agent runs, or select the socket of another agent: " + setSSHSocket("")
 	case configured != "":
 		c.Status, c.Message = checkWarn, oneLine(info.Error)
-		c.Hint = "Correct ssh_agent.socket in settings.yaml, or remove it to use the known sockets of SSH agents."
+		c.Hint = "Correct the setting ssh_agent.socket. Or remove it to use the known sockets of SSH agents: sandpit settings unset ssh_agent.socket."
 		if shell != "" && !a.sameSocket(shell, configured) {
 			c.Hint += useShell
 		}
@@ -286,7 +336,7 @@ func (a *app) sshNotFound(c check, info sshagent.Info, shell, useShell string) c
 		// XDG_RUNTIME_DIR.
 		c.Status = checkWarn
 		c.Message = "the daemon finds no usable SSH agent (" + oneLine(info.Error) + "), but doctor finds " + oneLine(sock.Path) + " from " + sshSourceText(sock.Source)
-		c.Hint = "The daemon and this shell see different folders. Set ssh_agent.socket in settings.yaml to " + oneLine(sock.Path) + "."
+		c.Hint = "The daemon and this shell see different folders. Run: " + setSSHSocket(sock.Path)
 		return c
 	}
 	var failed []string
@@ -301,7 +351,7 @@ func (a *app) sshNotFound(c check, info sshagent.Info, shell, useShell string) c
 	if len(failed) > 0 {
 		c.Status = checkWarn
 		c.Message = oneLine("found no usable SSH agent socket: " + strings.Join(failed, "; "))
-		c.Hint = "Correct the socket, or set ssh_agent.socket in settings.yaml to the socket of another agent." + useShell
+		c.Hint = "Correct the socket, or select the socket of another agent: " + setSSHSocket("") + "." + useShell
 		return c
 	}
 	c.Status = checkInfo
@@ -309,7 +359,7 @@ func (a *app) sshNotFound(c check, info sshagent.Info, shell, useShell string) c
 	if shell != "" {
 		c.Hint = "The daemon does not read SSH_AUTH_SOCK." + useShell
 	} else {
-		c.Hint = "Start an SSH agent, or set ssh_agent.socket in settings.yaml to the socket of your agent."
+		c.Hint = "Start an SSH agent, or give the socket of your agent: " + setSSHSocket("")
 	}
 	return c
 }

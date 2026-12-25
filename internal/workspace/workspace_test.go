@@ -248,6 +248,15 @@ func TestMatchFolder(t *testing.T) {
 	}
 }
 
+// createPath makes a worktree with the default options and returns its path.
+func createPath(ctx context.Context, repo, branch string) (string, error) {
+	wt, err := CreateWorktree(ctx, repo, WorktreeOptions{Branch: branch})
+	if err != nil {
+		return "", err
+	}
+	return wt.Path, nil
+}
+
 func TestCreateWorktree(t *testing.T) {
 	needGit(t)
 	isolateGit(t)
@@ -259,7 +268,7 @@ func TestCreateWorktree(t *testing.T) {
 	hook := "#!/bin/sh\ntouch " + marker + "\n"
 	os.WriteFile(filepath.Join(repo, ".git", "hooks", "post-checkout"), []byte(hook), 0o755)
 
-	p, err := CreateWorktree(ctx, filepath.Join(repo, "sub"), "feature/x")
+	p, err := createPath(ctx, filepath.Join(repo, "sub"), "feature/x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,14 +286,14 @@ func TestCreateWorktree(t *testing.T) {
 	}
 
 	// The same branch reuses the worktree.
-	p2, err := CreateWorktree(ctx, repo, "feature/x")
+	p2, err := createPath(ctx, repo, "feature/x")
 	if err != nil || p2 != p {
 		t.Errorf("second call = %s, %v", p2, err)
 	}
 
 	// An existing branch is checked out, not made.
 	git(t, repo, "branch", "old")
-	p3, err := CreateWorktree(ctx, repo, "old")
+	p3, err := createPath(ctx, repo, "old")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,27 +303,27 @@ func TestCreateWorktree(t *testing.T) {
 
 	// A removed worktree folder is pruned and made again.
 	os.RemoveAll(p3)
-	p4, err := CreateWorktree(ctx, repo, "old")
+	p4, err := createPath(ctx, repo, "old")
 	if err != nil || p4 != p3 {
 		t.Fatalf("after removal = %s, %v", p4, err)
 	}
 
 	// The branch of the main work tree fails.
-	if _, err := CreateWorktree(ctx, repo, "main"); err == nil || !strings.Contains(err.Error(), "main work tree") {
+	if _, err := createPath(ctx, repo, "main"); err == nil || !strings.Contains(err.Error(), "main work tree") {
 		t.Errorf("main branch: %v", err)
 	}
 	// A folder in the way fails.
 	os.MkdirAll(filepath.Join(repo+".worktrees", "busy"), 0o755)
 	os.WriteFile(filepath.Join(repo+".worktrees", "busy", "f"), nil, 0o644)
-	if _, err := CreateWorktree(ctx, repo, "busy"); err == nil {
+	if _, err := createPath(ctx, repo, "busy"); err == nil {
 		t.Error("folder in the way: no error")
 	}
 	for _, bad := range []string{"", "-x", "--force", "a..b", "@{-1}", "a b", "a~1", "x.lock", "HEAD", "a\nb"} {
-		if _, err := CreateWorktree(ctx, repo, bad); err == nil {
+		if _, err := createPath(ctx, repo, bad); err == nil {
 			t.Errorf("branch %q: no error", bad)
 		}
 	}
-	if _, err := CreateWorktree(ctx, t.TempDir(), "x"); err == nil {
+	if _, err := createPath(ctx, t.TempDir(), "x"); err == nil {
 		t.Error("not a repository: no error")
 	}
 }
@@ -339,7 +348,7 @@ func TestCreateWorktreeRunsNoFilter(t *testing.T) {
 	git(t, repo, "config", "filter.evil2.process", "sh -c 'touch "+process+"'")
 	git(t, repo, "config", "core.autocrlf", "true")
 
-	p, err := CreateWorktree(ctx, repo, "filtered")
+	p, err := createPath(ctx, repo, "filtered")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +383,7 @@ func TestCreateWorktreeUndo(t *testing.T) {
 	if err := os.Remove(filepath.Join(repo, ".git", "objects", blob[:2], blob[2:])); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := CreateWorktree(context.Background(), repo, "broken"); err == nil {
+	if _, err := createPath(context.Background(), repo, "broken"); err == nil {
 		t.Fatal("no error for a missing object")
 	}
 	if _, err := os.Lstat(repo + ".worktrees/broken"); !os.IsNotExist(err) {

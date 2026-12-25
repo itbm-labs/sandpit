@@ -52,13 +52,38 @@ type ExtractOptions struct {
 	// ExtractTar stops with that error. If OnRefused is nil, ExtractTar
 	// stops at the first refused entry.
 	OnRefused func(err *UnsafeEntryError) error
+	// Cleanup removes the folder Rename when ExtractTar fails, but only when
+	// the stream made that folder. It has no effect when Rename is empty or
+	// ".".
+	Cleanup bool
 }
 
 // UnsafeEntryError tells that ExtractTar refused a tar entry.
 type UnsafeEntryError struct {
 	Name   string
 	Reason string
+	// Kind tells what is not safe.
+	Kind UnsafeKind
+	// Link is the target of a refused symbolic or hard link. It is untrusted
+	// text of the stream.
+	Link string
 }
+
+// UnsafeKind is the kind of an UnsafeEntryError.
+type UnsafeKind string
+
+// The kinds of a refused entry.
+const (
+	// UnsafeName is an entry whose name or type is not valid. A good tar
+	// program does not make such an entry.
+	UnsafeName UnsafeKind = ""
+	// UnsafeLink is a link that ExtractTar does not make because of its
+	// target, for example a link to an absolute path. Usual folders have
+	// such links, for example a Python venv, so a caller can skip the entry.
+	UnsafeLink UnsafeKind = "link"
+	// UnsafeSpecial is a device file or a FIFO. A caller can skip the entry.
+	UnsafeSpecial UnsafeKind = "special"
+)
 
 func (e *UnsafeEntryError) Error() string {
 	return fmt.Sprintf("refused tar entry %q: %s", e.Name, e.Reason)
@@ -79,6 +104,7 @@ func (e *UnsafeEntryError) Error() string {
 //     or a file with a folder;
 //   - does not set the mode or the times of a folder that exists before
 //     the stream;
+//   - removes a file that it could not write to the end;
 //   - stops at the size limits.
 //
 // On Windows, ExtractTar also refuses:
@@ -145,10 +171,14 @@ func extractTarRoot(r io.Reader, dst *os.Root, opts ExtractOptions, setup func(*
 	if x.maxEnt == 0 {
 		x.maxEnt = DefaultMaxEntries
 	}
-	if err := x.run(tar.NewReader(r)); err != nil {
-		return err
+	err := x.run(tar.NewReader(r))
+	if err == nil {
+		err = x.finish()
 	}
-	return x.finish()
+	if err != nil && opts.Cleanup {
+		x.cleanup()
+	}
+	return err
 }
 
 func checkRename(rename string) error {
@@ -222,6 +252,25 @@ func (x *extractor) run(tr *tar.Reader) error {
 
 func refuse(name, format string, args ...any) error {
 	return &UnsafeEntryError{Name: name, Reason: fmt.Sprintf(format, args...)}
+}
+
+// refuseLink is refuse for a link that ExtractTar does not make because of
+// its target.
+func refuseLink(hdr *tar.Header, format string, args ...any) error {
+	return &UnsafeEntryError{Name: hdr.Name, Reason: fmt.Sprintf(format, args...), Kind: UnsafeLink, Link: hdr.Linkname}
+}
+
+// refuseSpecial is refuse for a device file or a FIFO.
+func refuseSpecial(name, reason string) error {
+	return &UnsafeEntryError{Name: name, Reason: reason, Kind: UnsafeSpecial}
+}
+
+// cleanup removes the top folder that the stream made
+// (ExtractOptions.Cleanup). A folder that existed before the stream stays.
+func (x *extractor) cleanup() {
+	if top := x.opts.Rename; top != "" && top != "." && x.made[top] {
+		_ = x.root.RemoveAll(top)
+	}
 }
 
 // cleanName checks an archive name and returns it as a clean slash path
@@ -306,7 +355,7 @@ func (x *extractor) entry(tr *tar.Reader, hdr *tar.Header) error {
 	switch hdr.Typeflag {
 	case tar.TypeDir:
 		return x.dir(hdr, rel)
-	case tar.TypeReg, tar.TypeRegA, tar.TypeGNUSparse:
+	case tar.TypeReg, tar.TypeGNUSparse:
 		if rel == "." {
 			return refuse(hdr.Name, "a file cannot replace the target folder")
 		}
@@ -322,9 +371,9 @@ func (x *extractor) entry(tr *tar.Reader, hdr *tar.Header) error {
 		}
 		return x.hardlink(hdr, rel)
 	case tar.TypeChar, tar.TypeBlock:
-		return refuse(hdr.Name, "device files are not allowed")
+		return refuseSpecial(hdr.Name, "device files are not allowed")
 	case tar.TypeFifo:
-		return refuse(hdr.Name, "FIFOs are not allowed")
+		return refuseSpecial(hdr.Name, "FIFOs are not allowed")
 	default:
 		return refuse(hdr.Name, "unsupported entry type %q", hdr.Typeflag)
 	}
@@ -459,6 +508,8 @@ func (x *extractor) file(tr *tar.Reader, hdr *tar.Header, rel string) error {
 		err = cerr
 	}
 	if err != nil {
+		// Leave no file with only a part of its data.
+		_ = x.root.Remove(rel)
 		return fmt.Errorf("write %s: %w", rel, err)
 	}
 	x.files[rel] = true
@@ -538,12 +589,12 @@ func (x *extractor) checkLinkTarget(rel, target string) (string, error) {
 func (x *extractor) symlink(hdr *tar.Header, rel string) error {
 	target, err := x.checkLinkTarget(rel, hdr.Linkname)
 	if err != nil {
-		return refuse(hdr.Name, "%v", err)
+		return refuseLink(hdr, "%v", err)
 	}
 	if x.winNames && checkWindowsName(target) != nil {
 		// The reason does not give the target: an error never holds the
 		// text of a link target.
-		return refuse(hdr.Name, "the link target has a name that Windows cannot keep, for example a device name, "+
+		return refuseLink(hdr, "the link target has a name that Windows cannot keep, for example a device name, "+
 			"a name with a colon or another character that Windows does not allow, or a name that ends with a dot or a space")
 	}
 	if err := x.parents(hdr.Name, rel); err != nil {
@@ -554,7 +605,7 @@ func (x *extractor) symlink(hdr *tar.Header, rel string) error {
 	}
 	if err := x.root.Symlink(target, rel); err != nil {
 		if reason, ok := x.refusedLink(err); ok {
-			return refuse(hdr.Name, "%s", reason)
+			return refuseLink(hdr, "%s", reason)
 		}
 		return fmt.Errorf("make link %s: %w", rel, err)
 	}
@@ -564,21 +615,21 @@ func (x *extractor) symlink(hdr *tar.Header, rel string) error {
 
 func (x *extractor) hardlink(hdr *tar.Header, rel string) error {
 	if len(hdr.Linkname) > maxNameLen {
-		return refuse(hdr.Name, "link target is too long")
+		return refuseLink(hdr, "link target is too long")
 	}
 	target, err := x.target(hdr.Linkname)
 	if err != nil {
-		return refuse(hdr.Name, "hard link target: %v", err)
+		return refuseLink(hdr, "hard link target: %v", err)
 	}
 	if target == rel {
-		return refuse(hdr.Name, "hard link to itself")
+		return refuseLink(hdr, "hard link to itself")
 	}
 	if !x.files[target] {
-		return refuse(hdr.Name, "hard link target %s is not a file of this stream", target)
+		return refuseLink(hdr, "hard link target %s is not a file of this stream", target)
 	}
 	fi, err := x.root.Lstat(target)
 	if err != nil || !fi.Mode().IsRegular() {
-		return refuse(hdr.Name, "hard link target %s is not a regular file", target)
+		return refuseLink(hdr, "hard link target %s is not a regular file", target)
 	}
 	if err := x.parents(hdr.Name, rel); err != nil {
 		return err
@@ -588,7 +639,7 @@ func (x *extractor) hardlink(hdr *tar.Header, rel string) error {
 	}
 	if err := x.root.Link(target, rel); err != nil {
 		if reason, ok := x.refusedLink(err); ok {
-			return refuse(hdr.Name, "%s", reason)
+			return refuseLink(hdr, "%s", reason)
 		}
 		return fmt.Errorf("make hard link %s: %w", rel, err)
 	}

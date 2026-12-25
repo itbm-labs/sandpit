@@ -261,11 +261,11 @@ func TestAgentStateCommand(t *testing.T) {
 	}
 }
 
-// slowReader never ends, as the input of a hook that the agent program
+// openReader never ends, as the input of a hook that the agent program
 // leaves open.
-type slowReader struct{}
+type openReader struct{}
 
-func (slowReader) Read([]byte) (int, error) { select {} }
+func (openReader) Read([]byte) (int, error) { select {} }
 
 // letterReader gives the letter a without an end.
 type letterReader struct{}
@@ -279,14 +279,14 @@ func (letterReader) Read(p []byte) (int, error) {
 
 func TestHookPayloadLimits(t *testing.T) {
 	start := time.Now()
-	if b := readHookPayload(slowReader{}, 50*time.Millisecond); b != nil {
+	if b := readHookPayload(openReader{}, 50*time.Millisecond); b != nil {
 		t.Errorf("got %d bytes", len(b))
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("the read took %v", d)
 	}
 	// The agent program writes the JSON and leaves the input open.
-	open := io.MultiReader(strings.NewReader(`{"tool_name":"Bash"}`), slowReader{})
+	open := io.MultiReader(strings.NewReader(`{"tool_name":"Bash"}`), openReader{})
 	if b := readHookPayload(open, 30*time.Second); string(b) != `{"tool_name":"Bash"}` {
 		t.Errorf("got %q from an open input", b)
 	}
@@ -377,13 +377,13 @@ func TestAgentStateOff(t *testing.T) {
 	}
 }
 
-// fakeProc is a /proc folder with processes of a test.
-type fakeProc struct {
+// fakeProgram is a /proc folder with processes of a test.
+type fakeProgram struct {
 	t    *testing.T
 	root string
 }
 
-func (p fakeProc) add(pid, ppid int, start uint64, argv ...string) {
+func (p fakeProgram) add(pid, ppid int, start uint64, argv ...string) {
 	p.t.Helper()
 	dir := filepath.Join(p.root, strconv.Itoa(pid))
 	stat := fmt.Sprintf("%d (a) b) S %d %d %d 34816 %d 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0", pid, ppid, pid, pid, pid, start)
@@ -394,7 +394,7 @@ func (p fakeProc) add(pid, ppid int, start uint64, argv ...string) {
 }
 
 func TestAgentStateReporter(t *testing.T) {
-	p := fakeProc{t, t.TempDir()}
+	p := fakeProgram{t, t.TempDir()}
 	const cmd = guestproto.AgentStateCommand
 	p.add(1, 0, 1, "sandpit-init")
 	p.add(10, 1, 100, "bash", "-l") // the agent session
@@ -474,7 +474,7 @@ func TestIsPromptShell(t *testing.T) {
 }
 
 func TestShellState(t *testing.T) {
-	p := fakeProc{t, t.TempDir()}
+	p := fakeProgram{t, t.TempDir()}
 	p.add(10, 1, 1, "bash", "-l")
 	if shell, busy := shellState(p.root, 10); !shell || busy {
 		t.Errorf("a shell at its prompt: %v, %v", shell, busy)

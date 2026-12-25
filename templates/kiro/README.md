@@ -1,9 +1,9 @@
 # Sandpit template for Kiro CLI
 
 The official template `kiro` adds Kiro CLI to the
-[base template](../base/README.md). The `kiro` agent of Sandpit uses this
+[base template](../base/README.md) `docker`. The `kiro` agent of Sandpit uses this
 template. Sandpit does not publish the image. The Sandpit binaries contain
-this folder, and the first `sandpit run kiro` builds the template on your
+this folder, and the first `sandpit run kiro` makes the template on your
 computer. See
 [Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use).
 
@@ -17,6 +17,7 @@ $ sandpit run kiro
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `kiro` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["kiro-cli","chat","--trust-all-tools"]` |
 | `io.sandpit.agent.services` | `["kiro","github"]` |
 | `io.sandpit.agent.rules` | `["q.us-east-1.amazonaws.com:443","q.eu-central-1.amazonaws.com:443","runtime.us-east-1.kiro.dev:443","runtime.eu-central-1.kiro.dev:443","management.us-east-1.kiro.dev:443","management.eu-central-1.kiro.dev:443"]` |
@@ -36,22 +37,21 @@ $ sandpit run kiro
   auto-updater and the telemetry. Your own settings in
   `~/.kiro/settings/cli.json` can override it.
 - Kiro sign-in in the browser does not work in the sandbox. Use an API key.
-- To get a new version of Kiro CLI, upgrade Sandpit.
+- To get a new version of Kiro CLI, use `sandpit agent update kiro`. See
+  [Agent versions](../../docs/templates.md#agent-versions).
 
 ## Build
 
-The first `sandpit run kiro` builds the template. To build it before that,
+The first `sandpit run kiro` makes the template. To make it before that,
 or again after an update of the base template:
 
 ```console
 $ sandpit template build --official kiro
 ```
 
-The Sandpit project does not redistribute Kiro CLI. The build downloads the
-release archive from `prod.download.cli.kiro.dev` and checks its SHA-256.
-The network policy must allow `prod.download.cli.kiro.dev:443` and Docker
-Hub. See
-[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
+The Sandpit project does not redistribute Kiro CLI. The daemon downloads
+the release archive from `prod.download.cli.kiro.dev` and checks its
+SHA-256.
 
 `KIRO_CLI_VERSION` is the version of Kiro CLI. `KIRO_CLI_SHA256_AMD64` and
 `KIRO_CLI_SHA256_ARM64` are the SHA-256 values of the release archives
@@ -64,8 +64,8 @@ $ curl -fsSL https://prod.download.cli.kiro.dev/stable/latest/manifest.json \
     | jq -r '.version, (.packages[] | select(.os == "linux" and .fileType == "tarGz" and .variant == "headless" and (.targetTriple | endswith("-linux-gnu"))) | "\(.download) \(.sha256)")'
 ```
 
-To build another version, give the three build arguments and a name of your
-own:
+To build another version from the Dockerfile, give the three build arguments
+and a name of your own:
 
 ```console
 $ sandpit template build --official kiro --build-arg KIRO_CLI_VERSION=X.Y.Z \
@@ -73,4 +73,6 @@ $ sandpit template build --official kiro --build-arg KIRO_CLI_VERSION=X.Y.Z \
 $ sandpit run kiro --template my-kiro:1
 ```
 
-`--base` changes the base image.
+`--base` changes the base image. This build runs in a builder sandbox, and
+the network policy must allow its hosts. See
+[Customise an agent template](../../docs/templates.md#customise-an-agent-template).

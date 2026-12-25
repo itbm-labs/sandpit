@@ -1,0 +1,26 @@
+# syntax=docker/sandbox-kit:3
+schemaVersion: "3"
+kind: workload
+displayName: Hello
+description: A small shell environment with Git, curl and a greeting
+version: "1.0.0"
+provides: ["hello@1.0.0"]
+
+args:
+  greeting:
+    description: The name in the greeting
+    default: world
+    pattern: "^[a-z]+$"
+    buildArg: GREETING
+
+capabilities:
+  # The host starts the agent. The image user runs it.
+  - type: com.docker.sandbox/sbx@1
+
+  # The only network access of the sandbox: read the Alpine packages.
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - hosts: [dl-cdn.alpinelinux.org]
+            methods: [GET, HEAD]

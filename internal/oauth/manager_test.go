@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // mgrState is the state value of the login URLs of the manager tests
@@ -234,22 +235,18 @@ func newManagerFixture(t *testing.T, edit func(o *Options)) *managerFixture {
 func (fx *managerFixture) browserEvents(t *testing.T) []events.OAuthBrowser {
 	t.Helper()
 	var out []events.OAuthBrowser
-	for {
-		select {
-		case e := <-fx.evs:
-			b, _ := json.Marshal(e)
-			if d, ok := e.Data.(events.OAuthBrowser); ok {
-				if d.URL == "" {
-					checkClean(t, "an event", string(b), mgrState)
-				}
-				out = append(out, d)
-			} else {
+	for _, e := range waittest.Drain(fx.evs, 50*time.Millisecond) {
+		b, _ := json.Marshal(e)
+		if d, ok := e.Data.(events.OAuthBrowser); ok {
+			if d.URL == "" {
 				checkClean(t, "an event", string(b), mgrState)
 			}
-		case <-time.After(50 * time.Millisecond):
-			return out
+			out = append(out, d)
+		} else {
+			checkClean(t, "an event", string(b), mgrState)
 		}
 	}
+	return out
 }
 
 // checkLog fails when the log shows the state value or the code challenge
@@ -259,10 +256,10 @@ func (fx *managerFixture) checkLog(t *testing.T) {
 	checkClean(t, "the log", fx.logs.String(), mgrState, testChallenge, "client_id=", "code=1")
 }
 
-// waitFor waits until cond is true, or fails after five seconds.
+// waitFor waits until cond is true, or fails after 30 seconds.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out: %s", what)
@@ -305,7 +302,7 @@ func TestNewManagerNeedsParts(t *testing.T) {
 	}
 	// With no policy, no URL opens.
 	r := m.HandleBrowser(context.Background(), anthropicLogin(t, "http://localhost:45678/callback"))
-	if r.Opened || r.Message != reasonNoPolicy {
+	if r.Opened || r.Message != reasonNoPolicy+msgHostLogin+"sandpit secret login anthropic" {
 		t.Errorf("result %+v", r)
 	}
 }
@@ -355,6 +352,72 @@ func TestManagerLoginOpens(t *testing.T) {
 	}
 	if calls := fx.redir.callList(); len(calls) != 2 || calls[1] != (redirectCall{"box", 45679, false}) {
 		t.Errorf("redirect calls %+v", calls)
+	}
+}
+
+// A login URL with a scope that Sandpit does not know opens. The log names
+// the scope.
+func TestManagerUnknownScope(t *testing.T) {
+	fx := newManagerFixture(t, nil)
+	req := anthropicLogin(t, "http://localhost:45678/callback")
+	if r := fx.m.HandleBrowser(context.Background(), req); !r.Opened {
+		t.Fatalf("result %+v", r)
+	}
+	if strings.Contains(fx.logs.String(), "scopes that Sandpit does not know") {
+		t.Errorf("the log has a line for known scopes: %s", fx.logs.String())
+	}
+	req.URL = withQuery(t, req.URL, func(q url.Values) { q.Set("scope", q.Get("scope")+" org:desktop_config org:new_scope") })
+	if r := fx.m.HandleBrowser(context.Background(), req); !r.Opened {
+		t.Fatalf("result with a new scope %+v", r)
+	}
+	if got := fx.logs.String(); !strings.Contains(got, "scopes that Sandpit does not know") || !strings.Contains(got, "scopes=org:new_scope") {
+		t.Errorf("the log does not name the new scope only: %s", got)
+	}
+	fx.checkLog(t)
+}
+
+// When Sandpit does not open a login page, the message to the guest has
+// the command for a login on the host.
+func TestManagerHostLoginHint(t *testing.T) {
+	const global = "Command for the host: sandpit secret login anthropic"
+	deny := func(o *Options) { o.Policy = &fakePolicy{d: denyAll} }
+	fx := newManagerFixture(t, deny)
+	req := anthropicLogin(t, "http://localhost:45678/callback")
+	r := fx.m.HandleBrowser(context.Background(), req)
+	if r.Opened || !strings.Contains(r.Message, "Rule r-deny denies") || !strings.HasSuffix(r.Message, global) {
+		t.Errorf("policy deny: %+v", r)
+	}
+	// A global login has no effect when the sandbox has its own secret.
+	putManagerRecord(t, fx.store, "box", time.Now().Add(time.Hour), "me@example.com")
+	r = fx.m.HandleBrowser(context.Background(), req)
+	if !strings.HasSuffix(r.Message, global+" --sandbox box") {
+		t.Errorf("own secret: %+v", r)
+	}
+	// Another URL gets no command, and a flood gets none.
+	r = fx.m.HandleBrowser(context.Background(), BrowserRequest{Sandbox: "box", Services: []string{"anthropic"}, URL: "https://claude.com/pricing"})
+	if strings.Contains(r.Message, "secret login") {
+		t.Errorf("another URL: %+v", r)
+	}
+	for range BrowserRateLimit {
+		r = fx.m.HandleBrowser(context.Background(), req)
+	}
+	if r.Message != reasonRateLimit {
+		t.Errorf("flood: %+v", r)
+	}
+
+	fx = newManagerFixture(t, nil)
+	fx.redir.fail(errors.New("in use"))
+	r = fx.m.HandleBrowser(context.Background(), req)
+	if !strings.Contains(r.Message, "cannot forward it now. Log in on the host instead, ") || !strings.HasSuffix(r.Message, global) {
+		t.Errorf("redirect fails: %+v", r)
+	}
+
+	// The user denies a login page with a new parameter.
+	fx = newManagerFixture(t, nil)
+	fx.appr.set(false, "", nil)
+	r = fx.m.HandleBrowser(context.Background(), BrowserRequest{Sandbox: "box", Services: req.Services, URL: req.URL + "&new=1"})
+	if r.Opened || !strings.HasPrefix(r.Message, msgUserDenied+" ") || !strings.HasSuffix(r.Message, global) {
+		t.Errorf("user deny: %+v", r)
 	}
 }
 

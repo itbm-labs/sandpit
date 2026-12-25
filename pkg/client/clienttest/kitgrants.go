@@ -205,6 +205,27 @@ func (s *Server) PutKitGrant(w http.ResponseWriter, r *http.Request, _ api.PutKi
 	writeJSON(w, http.StatusOK, g)
 }
 
+// kitGrantError returns the error of a daemon with the approvals off for
+// kits that no grant covers, or nil. The caller holds s.mu.
+func (s *Server) kitGrantError(kits []api.KitRefArgs) *api.Error {
+	if !s.KitsNeedGrant || len(kits) == 0 {
+		return nil
+	}
+	refs := make([]string, 0, len(kits))
+	ids := make([]string, 0, len(kits))
+	for _, k := range kits {
+		refs = append(refs, k.Ref)
+		ids = append(ids, fakeKitIdentity(k.Ref))
+	}
+	slices.Sort(ids)
+	if _, ok := s.kitState().grants[fakeGrantID(ids)]; ok {
+		return nil
+	}
+	reason, hint := "kit_approval_required", "Check the permissions, and approve the kits with: sandpit kit grant "+strings.Join(refs, " ")
+	return &api.Error{Code: "forbidden", Reason: &reason, Hint: &hint,
+		Message: "the kits ask for 2 permissions that no grant covers, and approvals are off"}
+}
+
 // storeFakeKitGrant stores a grant for the kits refs, and returns it. A
 // grant with the same identity is replaced. When refs is empty, the
 // grant has the identity identity.

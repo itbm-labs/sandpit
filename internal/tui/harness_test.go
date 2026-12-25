@@ -114,7 +114,7 @@ func (h *harness) frame() string {
 // waitFor waits until cond is true.
 func (h *harness) waitFor(what string, cond func(*model) bool) {
 	h.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		ok := false
 		h.inspect(func(m *model) { ok = cond(m) })

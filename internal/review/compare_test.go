@@ -407,7 +407,7 @@ func TestCompareRefusals(t *testing.T) {
 			}
 			u := newUpper()
 			tt.upper(u)
-			d := compare(t, h, u, CompareOptions{})
+			d := compare(t, h, u, CompareOptions{Git: true})
 			checkChanges(t, d, tt.want)
 		})
 	}
@@ -597,7 +597,7 @@ func TestCompareBadHostNames(t *testing.T) {
 		t.Fatalf("Warnings = %q, want 2", d.Warnings)
 	}
 	for _, w := range d.Warnings {
-		if strings.ContainsAny(w, "\xff\\") && !strings.Contains(w, `\\`) && !strings.Contains(w, `\377`) {
+		if (strings.Contains(w, "\xff") || strings.Contains(w, `\`)) && !strings.Contains(w, `\\`) && !strings.Contains(w, `\377`) {
 			t.Errorf("warning %q has a raw name", w)
 		}
 	}
@@ -735,13 +735,13 @@ func TestFetchErrorIsClean(t *testing.T) {
 	h := newHost(t)
 	u := newUpper().file("a", "a\n", 0o644)
 	d := compare(t, h, u, CompareOptions{})
-	cause := errors.New("guest says \x1b[2J‮hello")
+	cause := errors.New("guest says \x1b[2J\u202ehello")
 	f := FetchFunc(func(context.Context, []string) (io.ReadCloser, error) { return nil, cause })
 	err := WritePatch(context.Background(), io.Discard, d, h.root, f, PatchOptions{})
 	if !errors.Is(err, cause) {
 		t.Fatalf("error %v does not wrap the cause", err)
 	}
-	if strings.ContainsAny(err.Error(), "\x1b‮") {
+	if strings.ContainsAny(err.Error(), "\x1b\u202e") {
 		t.Errorf("error %q has control characters", err)
 	}
 }

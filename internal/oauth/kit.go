@@ -739,6 +739,9 @@ func (p *Proxy) kitNeedsLogin(scope, service string, rs *recordState, old Token)
 // the real tokens in the secret scope of the sandbox and gives the guest
 // the answer with the sentinels.
 func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitProvider, next func(*http.Request) (*http.Response, error)) (*http.Response, error) {
+	if err := p.noLogin(r, kp.Service); err != nil {
+		return nil, err
+	}
 	// A value of the sandbox scope that is not an OAuth record is an API
 	// key of the user. A login of the guest must not replace it. Check
 	// before the request, so that no new login is lost.
@@ -761,7 +764,7 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 	}
 	out := withBody(r, body)
 	// The proxy reads the answer. With no Accept-Encoding of the guest,
-	// the transport asks for gzip itself and decodes the answer.
+	// the gateway asks for a body with no content coding.
 	out.Header.Del("Accept-Encoding")
 	resp, err := next(out)
 	if err != nil {

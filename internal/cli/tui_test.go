@@ -90,7 +90,7 @@ func TestTUIQuit(t *testing.T) {
 	// example "Cannot show the sandbox"), the info line shows the error
 	// and not the state.
 	waitUntil(t, "the dashboard shows the sandbox", func() bool {
-		return strings.Contains(h.out(), "box is running.")
+		return h.shows("box is running.")
 	})
 	if _, err := inW.Write([]byte("q")); err != nil {
 		t.Fatal(err)
@@ -109,6 +109,17 @@ func TestTUIQuit(t *testing.T) {
 	if n := len(h.srv.RequestsTo("GET", "/v1/sandboxes/0123456789ab")); n == 0 {
 		t.Error("sandpit tui --sandbox ID did not check the sandbox")
 	}
+}
+
+// ansiCSI matches a control sequence of the terminal, for example a colour
+// or a cursor move.
+var ansiCSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
+
+// shows tells if the dashboard wrote text. It ignores the control sequences:
+// the renderer can put one in the middle of a text, for example to insert
+// characters before the rest of the line comes.
+func (h *harness) shows(text string) bool {
+	return strings.Contains(ansiCSI.ReplaceAllString(h.out(), ""), text)
 }
 
 // tuiAttachHarness starts sandpit tui --sandbox box with a pipe as stdin.
@@ -134,7 +145,7 @@ func tuiAttachHarness(t *testing.T, state api.SandboxState) (*harness, *os.File,
 	done := make(chan int, 1)
 	go func() { done <- h.run("tui", "--sandbox", "box", "--refresh", "1s") }()
 	waitUntil(t, "the dashboard shows the sandbox", func() bool {
-		return strings.Contains(h.out(), "box is "+string(state)+".")
+		return h.shows("box is " + string(state) + ".")
 	})
 	return h, w, done
 }
@@ -173,7 +184,7 @@ func TestTUIAttach(t *testing.T) {
 	})
 	typeKeys(t, w, "\x10\x11")
 	waitUntil(t, "the dashboard comes back", func() bool {
-		return strings.Contains(h.out(), "Back from the agent session of box.")
+		return h.shows("Back from the agent session of box.")
 	})
 	// q goes to the dashboard, not to a read of the attach that waits.
 	typeKeys(t, w, "q")
@@ -206,6 +217,59 @@ func TestTUIAttach(t *testing.T) {
 	}
 }
 
+// TestTUIContinue checks the c key: a stopped sandbox starts with no agent
+// session, and then the agent goes on with its last conversation. An agent
+// that runs keeps its conversation, and the CLI says so.
+func TestTUIContinue(t *testing.T) {
+	h, w, done := tuiAttachHarness(t, api.SandboxStateStopped)
+	h.srv.Lock()
+	h.srv.Conversation = true
+	h.srv.Unlock()
+	back := func(n int) {
+		t.Helper()
+		waitUntil(t, "the attach starts", func() bool {
+			return strings.Count(h.errs(), "Attached to box.") == n
+		})
+		typeKeys(t, w, "\x10\x11")
+		waitUntil(t, "the dashboard comes back", func() bool {
+			h.term.mu.Lock()
+			defer h.term.mu.Unlock()
+			return h.term.restored == n
+		})
+	}
+	typeKeys(t, w, "c")
+	back(1)
+	reqs := h.srv.RequestsTo("POST", "/v1/sandboxes/box/start")
+	if len(reqs) != 1 || !strings.Contains(reqs[0].Query, "start_agent=false") {
+		t.Errorf("start requests %+v, want one with no agent session", reqs)
+	}
+	if strings.Contains(h.errs(), "runs already") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	typeKeys(t, w, "c")
+	back(2)
+	if !strings.Contains(h.errs(), "The agent of sandbox box runs already, so it goes on with its current conversation.") {
+		t.Errorf("stderr = %q, want that the agent runs", h.errs())
+	}
+	typeKeys(t, w, "q")
+	waitExit(t, h, done, 0)
+
+	h.srv.Lock()
+	defer h.srv.Unlock()
+	resumed := 0
+	for _, x := range h.srv.Execs {
+		if x.Request.Agent == nil || !*x.Request.Agent || x.Request.Cmd != nil {
+			t.Errorf("exec request = %+v, want the agent session", x.Request)
+		}
+		if x.Request.Resume != nil && *x.Request.Resume {
+			resumed++
+		}
+	}
+	if resumed != 1 {
+		t.Errorf("%d execs continued the conversation, want 1", resumed)
+	}
+}
+
 // TestTUIShell checks the t key: it starts a stopped sandbox, opens a login
 // shell, and the end of the shell goes back to the dashboard.
 func TestTUIShell(t *testing.T) {
@@ -233,7 +297,7 @@ func TestTUIShell(t *testing.T) {
 	typeKeys(t, w, "exit")
 	// The exit code 3 of the shell is not an error of the dashboard.
 	waitUntil(t, "the dashboard comes back", func() bool {
-		return strings.Contains(h.out(), "Back from the shell in box.")
+		return h.shows("Back from the shell in box.")
 	})
 	typeKeys(t, w, "q")
 	waitExit(t, h, done, 0)

@@ -12,17 +12,28 @@
 #     "sandpit policy allow network github.com:22".
 #   - The preset does not open hosts that accept uploads of arbitrary data,
 #     such as generic object storage, paste sites or file sharing services.
+#     Hosts of tools that take uploads (for example Hugging Face) are in the
+#     groups: see groups/groups.yaml and "sandpit policy groups".
+#   - A tool can have its files in a shared storage host, for example
+#     storage.googleapis.com. Each person can have a bucket there. The preset
+#     then has two rules for the host: "allow: network", and "allow: http"
+#     with GET and HEAD and the paths of the bucket. The gateway checks each
+#     request. The two rules never narrow a rule of the user for the host.
 #   - Account-specific endpoints (for example Azure OpenAI resources) are not
 #     in the preset. Add a rule for them.
 #
 # Versions:
-#   1  The rules of phase 1.
+#   1  The first rules.
 #   2  Adds the Amazon Bedrock runtime API (rule aws-bedrock).
 #   3  Adds cdn.alpinelinux.org, the package host of Alpine 3.23 and later
 #      (rule alpine).
 #   4  Adds the S3 bucket of Docker Hub, for downloads only (rules
 #      docker-hub-s3 and docker-hub-s3-read).
-version: "4"
+#   5  Adds the download hosts of common toolchains: the section "Toolchain
+#      downloads". The paths of some buckets of storage.googleapis.com are
+#      for downloads only. Adds dhi.io, the registry of the Docker Hardened
+#      Images (rule docker-hardened-images).
+version: "5"
 rules:
   # ---------------------------------------------------------------------------
   # Model provider APIs.
@@ -163,11 +174,136 @@ rules:
   - id: hex
     allow: network
     hosts: ["hex.pm:443", "repo.hex.pm:443", "builds.hex.pm:443"]
+  - id: pub
+    allow: network
+    # The Dart and Flutter SDKs are in buckets: see google-storage.
+    hosts: ["pub.dev:443"]
   - id: hackage
     allow: network
     hosts: ["hackage.haskell.org:443"]
   # CocoaPods is not in the preset: it builds only for Apple platforms, and
   # all Sandpit guests are Linux.
+
+  # ---------------------------------------------------------------------------
+  # Toolchain downloads. Each host belongs to the project or the vendor of the
+  # tool, and only the project or the vendor can put files there. The registries
+  # of Terraform and OpenTofu have only the addresses of the providers.
+  # ---------------------------------------------------------------------------
+  - id: playwright
+    allow: network
+    hosts: ["cdn.playwright.dev:443", "playwright.download.prss.microsoft.com:443"]
+  - id: cypress
+    allow: network
+    hosts: ["download.cypress.io:443", "cdn.cypress.io:443"]
+  - id: chrome-for-testing
+    allow: network
+    hosts: ["googlechromelabs.github.io:443"]
+  - id: prisma
+    allow: network
+    hosts: ["binaries.prisma.sh:443"]
+  - id: go-toolchain
+    allow: network
+    # proxy.golang.org sends the downloads of toolchains and of large modules
+    # to a bucket: see google-storage.
+    hosts: ["go.dev:443"]
+  - id: rustup
+    allow: network
+    hosts: ["sh.rustup.rs:443"]
+  - id: python-toolchain
+    allow: network
+    # The installer of uv and its Python builds, pip and the Python releases.
+    hosts:
+      - "astral.sh:443"
+      - "releases.astral.sh:443"
+      - "bootstrap.pypa.io:443"
+      - "www.python.org:443"
+  - id: pytorch
+    allow: network
+    hosts: ["download.pytorch.org:443", "download-r2.pytorch.org:443"]
+  - id: deno
+    allow: network
+    hosts: ["deno.land:443", "dl.deno.land:443"]
+  - id: bun
+    allow: network
+    hosts: ["bun.sh:443", "bun.com:443"]
+  - id: nodesource
+    allow: network
+    hosts: ["deb.nodesource.com:443", "rpm.nodesource.com:443"]
+  - id: composer
+    allow: network
+    hosts: ["getcomposer.org:443"]
+  - id: ruby-source
+    allow: network
+    hosts: ["cache.ruby-lang.org:443"]
+  - id: jdk
+    allow: network
+    hosts:
+      - "api.adoptium.net:443"
+      - "packages.adoptium.net:443"
+      - "corretto.aws:443"
+      - "apt.corretto.aws:443"
+      - "yum.corretto.aws:443"
+      - "apk.corretto.aws:443"
+      - "get.sdkman.io:443"
+      - "api.sdkman.io:443"
+  - id: dotnet
+    allow: network
+    hosts:
+      - "dot.net:443"
+      - "dotnet.microsoft.com:443"
+      - "builds.dotnet.microsoft.com:443"
+      - "ci.dot.net:443"
+      - "aka.ms:443"
+      - "packages.microsoft.com:443"
+  - id: hashicorp
+    allow: network
+    hosts:
+      - "registry.terraform.io:443"
+      - "releases.hashicorp.com:443"
+      - "apt.releases.hashicorp.com:443"
+      - "rpm.releases.hashicorp.com:443"
+  - id: opentofu
+    allow: network
+    hosts:
+      - "get.opentofu.org:443"
+      - "packages.opentofu.org:443"
+      - "registry.opentofu.org:443"
+  - id: kubernetes
+    allow: network
+    hosts:
+      - "dl.k8s.io:443"
+      - "cdn.dl.k8s.io:443"
+      - "pkgs.k8s.io:443"
+      - "get.helm.sh:443"
+  - id: nix
+    allow: network
+    hosts:
+      - "nixos.org:443"
+      - "cache.nixos.org:443"
+      - "channels.nixos.org:443"
+      - "releases.nixos.org:443"
+      - "tarballs.nixos.org:443"
+  # Each person can have a bucket in Google Cloud Storage, so the preset
+  # permits only downloads from the buckets of the tools. The bucket is the
+  # first part of the path. Another host name of the storage service, such as
+  # BUCKET.storage.googleapis.com, is not open.
+  - id: google-storage
+    allow: network
+    hosts: ["storage.googleapis.com:443"]
+  - id: google-storage-read
+    allow: http
+    hosts: ["storage.googleapis.com:443"]
+    methods: [GET, HEAD]
+    paths:
+      # Go toolchains and large Go modules (proxy.golang.org).
+      - "/proxy-golang-org-prod/**"
+      # Chrome for Testing (Puppeteer and Selenium).
+      - "/chrome-for-testing-public/**"
+      # Flutter and Dart.
+      - "/flutter_infra_release/**"
+      - "/download.flutter.io/**"
+      - "/dart-archive/**"
+      - "/download.dartlang.org/**"
 
   # ---------------------------------------------------------------------------
   # Code hosts.
@@ -217,6 +353,14 @@ rules:
     allow: http
     hosts: ["docker-images-prod.s3.dualstack.us-east-1.amazonaws.com:443"]
     methods: [GET, HEAD]
+  - id: docker-hardened-images
+    allow: network
+    # dhi.io permits only downloads, and an image needs a Docker login. The
+    # images come from Docker Hub, so the layers use the hosts of docker-hub.
+    # The registry of the attestations, registry.scout.docker.com, takes
+    # uploads. It is not in the preset, because dhi.io also gives the
+    # attestations.
+    hosts: ["dhi.io:443"]
   - id: ghcr
     allow: network
     hosts: ["ghcr.io:443", "pkg-containers.githubusercontent.com:443"]
@@ -290,3 +434,24 @@ rules:
     allow: network
     # The apt and dnf repositories of Docker Engine.
     hosts: ["download.docker.com:443"]
+  - id: rpm-distributions
+    allow: network
+    # The mirror lists can name other mirrors. Add a rule for these.
+    hosts:
+      - "mirrors.fedoraproject.org:443"
+      - "dl.fedoraproject.org:443"
+      - "mirrors.rockylinux.org:443"
+      - "dl.rockylinux.org:443"
+      - "mirrors.almalinux.org:443"
+      - "repo.almalinux.org:443"
+  - id: postgresql
+    allow: network
+    # www.postgresql.org gives the key of the repositories.
+    hosts:
+      - "apt.postgresql.org:80"
+      - "apt.postgresql.org:443"
+      - "download.postgresql.org:443"
+      - "www.postgresql.org:443"
+  - id: llvm
+    allow: network
+    hosts: ["apt.llvm.org:80", "apt.llvm.org:443"]

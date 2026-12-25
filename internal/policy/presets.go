@@ -59,7 +59,8 @@ var allowAllRule = Rule{
 //
 // Each rule gets the ID "<preset>:<id>", or "<preset>:<n>" when it has no
 // id. A preset rule can only allow: it opens hosts with allow: network, or it
-// narrows an open host to some methods and paths with allow: http.
+// narrows an open host to some methods and paths with allow: http. The two
+// rules of a narrowed host are bounded (see groups.go).
 func parsePresetFile(name string, data []byte) (*presetSet, error) {
 	root, err := decodeOneDocument(data)
 	if err != nil {
@@ -110,6 +111,9 @@ func parsePresetFile(name string, data []byte) (*presetSet, error) {
 			return nil, fmt.Errorf("rule %d: duplicate ID %q", i+1, r.ID)
 		}
 		ids[r.ID] = true
+	}
+	if err := markBounded(set.rules); err != nil {
+		return nil, err
 	}
 	return set, nil
 }

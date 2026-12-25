@@ -7,11 +7,13 @@ helper or is a stream operation with its own tests.
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import inspect
 import json
 import pkgutil
 import re
+import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from types import ModuleType
@@ -21,13 +23,19 @@ from urllib.parse import parse_qsl
 import pytest
 
 from conftest import Answer, Fake, Recorded, TestServer, json_answer
-from sandpit import Client, RequestError, SandpitError, __version__
-from sandpit._generated import api
+from sandpit_sdk import Client, RequestError, SandpitError, __version__
+from sandpit_sdk._generated import api
 
 # The stream operations with their own tests: events (test_events.py),
-# attach (test_attach.py), SSH (test_ssh.py) and the display
-# (test_display.py).
-STREAM_OPERATIONS = {"attach_exec", "connect_sandbox_display", "connect_sandbox_ssh", "get_events"}
+# attach (test_attach.py), SSH (test_ssh.py), the display (test_display.py)
+# and the logs (test_logs.py).
+STREAM_OPERATIONS = {
+    "attach_exec",
+    "connect_sandbox_display",
+    "connect_sandbox_ssh",
+    "get_events",
+    "get_sandbox_logs",
+}
 
 # The operations that accept an Idempotency-Key, but whose helper sends none,
 # as in the Go SDK: the answer has a secret value, or the body is a stream.
@@ -93,9 +101,38 @@ CASES = [
     Case("start_sandbox", 202, lambda s: s.start_sandbox("sb1"), "/v1/sandboxes/sb1/start"),
     Case("stop_sandbox", 202, lambda s: s.stop_sandbox("sb1", timeout=7), "/v1/sandboxes/sb1/stop", [("timeout", "7")]),
     Case(
-        "delete_sandbox", 202, lambda s: s.remove_sandbox("sb1", force=True), "/v1/sandboxes/sb1", [("force", "true")]
+        "restart_sandbox",
+        202,
+        lambda s: s.restart_sandbox("sb1", timeout=7),
+        "/v1/sandboxes/sb1/restart",
+        [("timeout", "7")],
     ),
+    Case(
+        "update_sandbox",
+        200,
+        lambda s: s.update_sandbox("sb1", {"resources": {"cpus": 4}, "remove_env": ["A"]}),
+        "/v1/sandboxes/sb1",
+        body={"resources": {"cpus": 4}, "remove_env": ["A"]},
+    ),
+    Case(
+        "delete_sandbox",
+        202,
+        lambda s: s.remove_sandbox("sb1", force=True, worktree=True),
+        "/v1/sandboxes/sb1",
+        [("force", "true"), ("worktree", "true")],
+    ),
+    Case("check_sandbox_clone", 200, lambda s: s.check_sandbox_clone("sb1"), "/v1/sandboxes/sb1/clone/check"),
     Case("recreate_sandbox", 202, lambda s: s.recreate_sandbox("sb1", {}), "/v1/sandboxes/sb1/recreate", body={}),
+    Case(
+        "renew_lease", 204, lambda s: s.renew_lease("sb1", "abc"), "/v1/sandboxes/sb1/lease", body={"lease_id": "abc"}
+    ),
+    Case(
+        "release_builder",
+        202,
+        lambda s: s.release_builder("sb1", "abc", keep=True),
+        "/v1/sandboxes/sb1/release",
+        body={"lease_id": "abc", "keep": True},
+    ),
     Case("get_sandbox_kit", 200, lambda s: s.sandbox_kit("sb1"), "/v1/sandboxes/sb1/kit"),
     Case(
         "get_sandbox_mcp", 200, lambda s: s.sandbox_mcp("sb1", tools=True), "/v1/sandboxes/sb1/mcp", [("tools", "true")]
@@ -127,9 +164,24 @@ CASES = [
     Case(
         "import_sandbox",
         202,
-        lambda s: s.import_sandbox(TAR, name="n", workspace="/w", backend="gvisor", drop_mounts=True, start=True),
+        lambda s: s.import_sandbox(
+            TAR,
+            name="n",
+            workspace="/w",
+            backend="gvisor",
+            drop_mounts=True,
+            start=True,
+            allow_sensitive_folders=True,
+        ),
         "/v1/sandboxes/import",
-        [("name", "n"), ("workspace", "/w"), ("drop_mounts", "true"), ("backend", "gvisor"), ("start", "true")],
+        [
+            ("name", "n"),
+            ("workspace", "/w"),
+            ("drop_mounts", "true"),
+            ("allow_sensitive_folders", "true"),
+            ("backend", "gvisor"),
+            ("start", "true"),
+        ],
     ),
     Case(
         "check_sandbox_import",
@@ -163,23 +215,23 @@ CASES = [
     Case(
         "get_sandbox_diff",
         200,
-        lambda s: s.sandbox_diff("sb1", paths=["a", "b c"], stat=True),
+        lambda s: s.sandbox_diff("sb1", paths=["a", "b c"], stat=True, git=True, ignored=True),
         "/v1/sandboxes/sb1/diff",
-        [("path", "a"), ("path", "b c"), ("stat", "true")],
+        [("path", "a"), ("path", "b c"), ("stat", "true"), ("git", "true"), ("ignored", "true")],
     ),
     Case(
         "get_sandbox_patch",
         200,
-        lambda s: s.sandbox_patch_text("sb1", paths=["a"], context=5),
+        lambda s: s.sandbox_patch_text("sb1", paths=["a"], context=5, binary=True, ignored=True),
         "/v1/sandboxes/sb1/diff/patch",
-        [("path", "a"), ("context", "5")],
+        [("path", "a"), ("context", "5"), ("binary", "true"), ("ignored", "true")],
     ),
     Case(
         "post_sandbox_patch",
         200,
-        lambda s: s.sandbox_patch_text("sb1", expect=[{"path": "a", "sha256": "x"}], context=1),
+        lambda s: s.sandbox_patch_text("sb1", expect=[{"path": "a", "sha256": "x"}], context=1, binary=True),
         "/v1/sandboxes/sb1/diff/patch",
-        body={"expect": [{"path": "a", "sha256": "x"}], "context": 1},
+        body={"expect": [{"path": "a", "sha256": "x"}], "context": 1, "binary": True},
     ),
     Case(
         "apply_sandbox_changes",
@@ -230,7 +282,21 @@ CASES = [
         "/v1/policy/log/ocsf",
         [("sandbox", "sb1"), ("decision", "deny"), ("limit", "2")],
     ),
-    Case("get_policy_log", 200, lambda s: s.policy_log(limit=3), "/v1/policy/log", [("limit", "3")]),
+    Case(
+        "get_policy_log",
+        200,
+        lambda s: s.policy_log(limit=3, host="*.x.test", rule="r1"),
+        "/v1/policy/log",
+        [("host", "*.x.test"), ("rule", "r1"), ("limit", "3")],
+    ),
+    Case("list_policy_groups", 200, lambda s: s.policy_groups(), "/v1/policy/groups"),
+    Case(
+        "list_policy_connections",
+        200,
+        lambda s: s.policy_connections(sandbox="sb1"),
+        "/v1/policy/connections",
+        [("sandbox", "sb1")],
+    ),
     Case("list_secrets", 200, lambda s: s.list_secrets(), "/v1/secrets"),
     Case(
         "put_secret",
@@ -238,6 +304,12 @@ CASES = [
         lambda s: s.put_secret("global", "anthropic", "v1"),
         "/v1/secrets/global/anthropic",
         body={"value": "v1"},
+    ),
+    Case(
+        "verify_secret",
+        200,
+        lambda s: s.verify_secret("account_work", "github"),
+        "/v1/secrets/account_work/github/verify",
     ),
     Case("delete_secret", 204, lambda s: s.delete_secret("global", "anthropic"), "/v1/secrets/global/anthropic"),
     Case(
@@ -264,6 +336,14 @@ CASES = [
         "/v1/approvals/ap1",
         body={"decision": "allow", "scope": "once"},
     ),
+    Case("list_agents", 200, lambda s: s.list_agents(check=True), "/v1/agents", [("check", "true")]),
+    Case(
+        "update_agent",
+        202,
+        lambda s: s.update_agent("a/b", "1.2.3"),
+        "/v1/agents/a%2Fb/update",
+        body={"version": "1.2.3"},
+    ),
     Case("list_templates", 200, lambda s: s.list_templates(), "/v1/templates"),
     Case(
         "pull_template",
@@ -286,10 +366,38 @@ CASES = [
         "/v1/templates/save",
         body={"sandbox": "sb1", "ref": "t:1"},
     ),
+    Case(
+        "export_template",
+        200,
+        lambda s: read_all(s.export_template("ghcr.io/x/y:1")),
+        "/v1/templates/ghcr.io%2Fx%2Fy%3A1/archive",
+    ),
+    Case(
+        "push_template",
+        202,
+        lambda s: s.push_template("t:1", "ghcr.io/x/y:1"),
+        "/v1/templates/push",
+        body={"template": "t:1", "destination": "ghcr.io/x/y:1"},
+    ),
     Case("delete_template", 204, lambda s: s.delete_template("t1"), "/v1/templates/t1"),
+    Case(
+        "prune_templates",
+        200,
+        lambda s: s.prune_templates(all=True, dry_run=True),
+        "/v1/templates/prune",
+        body={"all": True, "dry_run": True},
+    ),
     Case("get_system_info", 200, lambda s: s.system_info(), "/v1/system/info"),
     Case("get_health", 200, lambda s: s.health(), "/v1/system/health"),
     Case("get_disk_usage", 200, lambda s: s.disk_usage(), "/v1/system/df"),
+    Case(
+        "get_daemon_profile",
+        200,
+        lambda s: read_all(s.daemon_profile("cpu", seconds=5)),
+        "/v1/system/profile",
+        [("kind", "cpu"), ("seconds", "5")],
+    ),
+    Case("clear_build_cache", 200, lambda s: s.clear_build_cache(), "/v1/system/build-cache"),
     Case("clear_mirror", 200, lambda s: s.clear_mirror(), "/v1/system/mirror"),
     Case("get_daemon_settings", 200, lambda s: s.daemon_settings(), "/v1/system/settings"),
     Case(
@@ -299,6 +407,22 @@ CASES = [
         "/v1/system/settings",
         body={"backend": "gvisor"},
     ),
+    Case("list_settings", 200, lambda s: s.settings(), "/v1/system/settings/keys"),
+    Case(
+        "change_settings",
+        200,
+        lambda s: s.change_settings({"unset": ["docker"]}),
+        "/v1/system/settings/keys",
+        body={"unset": ["docker"]},
+    ),
+    Case(
+        "set_log_level",
+        200,
+        lambda s: s.set_log_level("debug"),
+        "/v1/system/log-level",
+        body={"level": "debug"},
+    ),
+    Case("reload_daemon", 200, lambda s: s.reload_daemon(), "/v1/system/reload"),
     Case("shutdown_daemon", 202, lambda s: s.shutdown_daemon(), "/v1/system/shutdown"),
     Case("get_remote_access", 200, lambda s: s.remote_access(), "/v1/system/remote"),
     Case(
@@ -316,6 +440,22 @@ CASES = [
         "/v1/system/sinks/otlp/credential",
     ),
     Case("list_driver_plugins", 200, lambda s: s.driver_plugins(), "/v1/system/plugins"),
+    Case("get_agent", 200, lambda s: s.agent("claude"), "/v1/agents/claude"),
+    Case(
+        "add_agent",
+        201,
+        lambda s: s.add_agent({"definition": "version: 1", "replace": True}),
+        "/v1/agents",
+        body={"definition": "version: 1", "replace": True},
+    ),
+    Case("remove_agent", 204, lambda s: s.remove_agent("mine"), "/v1/agents/mine"),
+    Case(
+        "check_model",
+        200,
+        lambda s: s.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list": True}),
+        "/v1/models/check",
+        body={"agent": "claude", "model": {"provider": "ollama"}, "list": True},
+    ),
     Case("list_kits", 200, lambda s: s.list_kits(), "/v1/kits"),
     Case("pull_kit", 202, lambda s: s.pull_kit("ghcr.io/x/kit:1"), "/v1/kits/pull", body={"ref": "ghcr.io/x/kit:1"}),
     Case(
@@ -377,6 +517,18 @@ CASES = [
         body={"tokens": 1000, "action": "block"},
     ),
     Case("delete_sandbox_budget", 200, lambda s: s.delete_sandbox_budget("sb1"), "/v1/sandboxes/sb1/budget"),
+    Case("check_sandbox_guards", 200, lambda s: s.check_sandbox_guards("sb1"), "/v1/sandboxes/sb1/guard/check"),
+    Case(
+        "list_guard_alerts",
+        200,
+        lambda s: s.list_guard_alerts(sandbox="sb1", closed=True),
+        "/v1/guard/alerts",
+        [("sandbox", "sb1"), ("closed", "true")],
+    ),
+    Case("get_guard_alert", 200, lambda s: s.guard_alert("g-1"), "/v1/guard/alerts/g-1"),
+    Case("restore_guard_alert", 200, lambda s: s.restore_guard_alert("g-1"), "/v1/guard/alerts/g-1/restore"),
+    Case("accept_guard_alert", 200, lambda s: s.accept_guard_alert("g-1"), "/v1/guard/alerts/g-1/accept"),
+    Case("delete_guard_alert", 204, lambda s: s.delete_guard_alert("g-1"), "/v1/guard/alerts/g-1"),
     Case("list_tokens", 200, lambda s: s.list_tokens(), "/v1/tokens"),
     Case(
         "create_token",
@@ -479,6 +631,24 @@ def test_helper_request(case: Case, sp: Client, server: TestServer) -> None:
         assert key is None
 
 
+def test_custom_secret_with_and_without_the_value(sp: Client, server: TestServer) -> None:
+    sp.status.value = 200  # type: ignore[attr-defined]
+    before = len(server.requests)
+    # The answer of the test server is not a complete secret.
+    for call in (
+        lambda: sp.put_custom_secret("global", "x", "v1", {"hosts": ["*.example.com"], "places": ["header"]}),
+        lambda: sp.redefine_custom_secret("global", "x", {"places": ["body"]}),
+    ):
+        with contextlib.suppress(RequestError):
+            call()
+    got = server.requests[before:]
+    assert [(r.method, r.path) for r in got] == [("PUT", "/v1/secrets/global/x")] * 2
+    assert [json.loads(r.body) for r in got] == [
+        {"value": "v1", "custom": {"hosts": ["*.example.com"], "places": ["header"]}},
+        {"value": "", "keep_value": True, "custom": {"places": ["body"]}},
+    ]
+
+
 def test_tar_stream_with_its_content_type(sp: Client, server: TestServer) -> None:
     sp.status.value = 202  # type: ignore[attr-defined]
     before = len(server.requests)
@@ -534,8 +704,35 @@ def test_idempotency_key_of_the_caller(sp: Client, server: TestServer) -> None:
     assert server.requests[before].headers["idempotency-key"] == "my-key-1"
 
 
+def test_start_agent(sp: Client, server: TestServer) -> None:
+    # The default sends no start_agent: an old daemon does not know it.
+    sp.status.value = 202  # type: ignore[attr-defined]
+    before = len(server.requests)
+    for agent in (None, False):
+        with pytest.raises(RequestError):
+            sp.start_sandbox("sb1", start_agent=agent)
+    assert [r.query for r in server.requests[before:]] == ["", "start_agent=false"]
+
+
+def test_model_objects_send_no_new_fields(sp: Client, server: TestServer) -> None:
+    # An old daemon refuses a field that it does not know, so an object sends
+    # a new field only when the caller sets it.
+    from sandpit_sdk.models import ExecCreate, SandboxCreate
+
+    sp.status.value = 202  # type: ignore[attr-defined]
+    before = len(server.requests)
+    with pytest.raises(RequestError):
+        sp.create_sandbox(SandboxCreate(agent="shell"))
+    sp.status.value = 201  # type: ignore[attr-defined]
+    with pytest.raises(RequestError):
+        sp.create_exec("sb1", ExecCreate(cmd=["true"]))
+    sent = [set(json.loads(r.body)) for r in server.requests[before:]]
+    assert not sent[0] & {"start_agent", "allow_sensitive_folders", "agent_config"}
+    assert not sent[1] & {"agent_args", "resume", "prompt", "headless"}
+
+
 def test_model_objects_and_bad_mappings(sp: Client, server: TestServer) -> None:
-    from sandpit.models import SandboxCreate
+    from sandpit_sdk.models import SandboxCreate
 
     sp.status.value = 202  # type: ignore[attr-defined]
     before = len(server.requests)
@@ -550,3 +747,17 @@ def test_model_objects_and_bad_mappings(sp: Client, server: TestServer) -> None:
     with pytest.raises(TypeError, match="SandboxCreate"):
         sp.create_sandbox(["agent"])  # type: ignore[arg-type]
     assert len(server.requests) == before + 1
+
+
+def test_profile_read_timeout(server: TestServer) -> None:
+    # The daemon sends nothing while it records a CPU profile, so the time of
+    # the profile adds to the read timeout of the client.
+    def handler(_: Recorded) -> Answer:
+        time.sleep(0.6)
+        return Answer(200, b"profile", {"Content-Type": "application/octet-stream"})
+
+    server.handler = handler
+    with Client(server.host, timeout=0.3) as c:
+        assert read_all(c.daemon_profile("cpu", seconds=5)) == b"profile"
+        with pytest.raises(RequestError):
+            c.disk_usage()

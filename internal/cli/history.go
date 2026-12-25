@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,8 +86,9 @@ func (a *app) historyLsCmd() *cobra.Command {
 		Long: `Ls lists the conversations that Sandpit keeps, the last one first.
 
 CONTINUE is "yes" when "sandpit run AGENT --continue" can open the
-conversation. It is "no" for a conversation of another folder in the
-sandbox, and for one that Claude Code made with no terminal (claude -p).`,
+conversation in a new sandbox. It is "no" for a conversation of another
+folder in the sandbox, and for one that Claude Code made with no terminal
+(claude -p).`,
 		Example: `  sandpit history ls
   sandpit history ls --workspace . --agent claude`,
 		Args: noArgs,
@@ -249,7 +251,8 @@ The text of the conversation comes from another sandbox. When that sandbox
 read something bad, for example a web page with instructions for the agent,
 the text is in the conversation too.
 
-For a new sandbox, "sandpit run AGENT --continue" does this in one step.`,
+For a new sandbox, "sandpit run AGENT --continue" does this in one step: it
+takes the last conversation of the agent in the folder.`,
 		Example: `  sandpit history restore 3f9a2c41d0be claude-my-app`,
 		Args:    exactArgs(2, "a conversation ID and a sandbox NAME"),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -268,7 +271,7 @@ For a new sandbox, "sandpit run AGENT --continue" does this in one step.`,
 			if err := c.RestoreHistory(ctx, args[0], sb.Id); err != nil {
 				return err
 			}
-			a.infof("Sandbox %s has the conversation. To open it, use the command of the agent, for example /resume.", clean(sb.Name))
+			a.infof("Sandbox %s has the conversation. To open it, end the agent and run: %s --continue. Or use the command of the agent, for example /resume.", clean(sb.Name), namedRun(sb))
 			return nil
 		},
 	}
@@ -399,64 +402,38 @@ func parseAge(s string) (time.Duration, error) {
 	return 0, errors.New("use a time such as 7d or 12h")
 }
 
-// continueArgs are the arguments after the start command of an agent that
-// open its last conversation in the working folder.
-var continueArgs = map[string][]string{
-	"claude":  {"--continue"},
-	"codex":   {"resume", "--last"},
-	"gemini":  {"--resume", "latest"},
-	"copilot": {"--continue"},
-}
-
-// planContinue finds the last conversation of the workspace and the agent of
-// req, which makes a new sandbox, and adds the arguments that open it. It
-// returns nil when there is none, and tells the user so.
-func (a *app) planContinue(ctx context.Context, c *client.Client, req *api.SandboxCreate) (*api.HistoryEntry, error) {
-	args, ok := continueArgs[req.Agent]
-	switch {
-	case !ok || req.Kits != nil && len(*req.Kits) > 0:
-		return nil, &cmdError{msg: "Sandpit keeps no conversations for this sandbox", hint: "Run the command without --continue. The history has the conversations of claude, codex, gemini and copilot in sandboxes with no kits."}
-	case req.Workspace == nil:
-		return nil, &cmdError{msg: "--continue needs a workspace folder", hint: "Find the conversation with: sandpit history ls. Then copy it to a sandbox with: sandpit history restore ID NAME"}
-	case req.Worktree != nil:
-		return nil, &cmdError{msg: "--continue does not work with --worktree, because a new worktree has no conversations"}
-	}
-	list, err := c.ListHistory(ctx, &api.ListHistoryParams{Workspace: req.Workspace, Agent: &req.Agent})
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range list {
-		if !e.CanContinue {
-			continue
-		}
-		given := []string{}
-		if req.AgentArgs != nil {
-			given = *req.AgentArgs
-		}
-		req.AgentArgs = ptr(append(append([]string{}, args...), given...))
-		title := termtext.OneLine(str(e.Title), historyTitleLen)
-		if title == "" {
-			title = clean(e.Id)
-		}
-		a.infof("Continuing the conversation %q of sandbox %s (%s).", title, clean(e.Sandbox), ago(e.UpdatedAt))
-		return &e, nil
-	}
-	a.infof("The history has no conversation of %s for this folder. The agent starts a new one.", req.Agent)
-	return nil, nil
-}
-
-// restoreLast copies the conversation of planContinue to its new sandbox.
-func (a *app) restoreLast(ctx context.Context, c *client.Client, e *api.HistoryEntry, sb *api.Sandbox) error {
-	err := c.RestoreHistory(ctx, e.Id, sb.Id)
-	if err == nil {
+// continueFromHistory copies the last conversation of the folder and the
+// agent of sb, a new sandbox, from the history to sb. The agent session of
+// sandpit run --continue then finds it in the sandbox, as in a sandbox that
+// has a conversation of its own. It does nothing when the history has none.
+func (a *app) continueFromHistory(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
+	if sb.Workspace == nil || sb.Kit != nil {
 		return nil
 	}
-	// The arguments of the new sandbox ask for a conversation that it does
-	// not have.
-	return &sandpitError{
-		msg:  "cannot copy the conversation to sandbox " + clean(sb.Name) + ": " + err.Error(),
-		hint: "Remove the new sandbox (sandpit rm -f " + clean(sb.Name) + "), then run the command again, or run it without --continue.",
+	list, err := c.ListHistory(ctx, &api.ListHistoryParams{Workspace: sb.Workspace, Agent: &sb.Agent})
+	if client.IsUnknownCall(err) || client.IsNotImplemented(err) {
+		return nil // An earlier daemon has no history.
 	}
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(list, func(e api.HistoryEntry) bool { return e.CanContinue })
+	if i < 0 {
+		return nil
+	}
+	e := list[i]
+	title := termtext.OneLine(str(e.Title), historyTitleLen)
+	if title == "" {
+		title = clean(e.Id)
+	}
+	a.infof("Continuing the conversation %q of sandbox %s (%s).", title, clean(e.Sandbox), ago(e.UpdatedAt))
+	if err := c.RestoreHistory(ctx, e.Id, sb.Id); err != nil {
+		return &sandpitError{
+			msg:  "cannot copy the conversation to sandbox " + clean(sb.Name) + ": " + apiMessage(err),
+			hint: "Remove the new sandbox (sandpit rm -f " + clean(sb.Name) + "), then run the command again, or run it without --continue.",
+		}
+	}
+	return nil
 }
 
 // historyAfterRemove tells how many conversations of a removed sandbox stay

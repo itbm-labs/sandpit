@@ -16,6 +16,7 @@ type fakeLaunchd struct {
 	running  bool
 	disabled bool
 	oldForm  bool // print-disabled of macOS 10.15 (=> true)
+	noGUI    bool // the user has no graphical session
 }
 
 const testTarget = "gui/501/" + LaunchdLabel
@@ -24,7 +25,18 @@ func (f *fakeLaunchd) run(line string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fail := errors.New("exit status 1")
+	if f.noGUI {
+		if strings.Contains(line, "gui/501") {
+			return "Domain does not support specified action\n", errors.New("exit status 125")
+		}
+		if data, err := os.ReadFile(f.plist); strings.HasPrefix(line, "launchctl bootstrap ") && err == nil && !strings.Contains(string(data), "Background") {
+			return "Bootstrap failed: 5: Input/output error\n", errors.New("exit status 5")
+		}
+		line = strings.ReplaceAll(line, "user/501", "gui/501")
+	}
 	switch line {
+	case "launchctl print gui/501":
+		return "gui/501 = {\n\ttype = login\n}\n", nil
 	case "launchctl print " + testTarget:
 		if !f.loaded {
 			return "Could not find service \"" + LaunchdLabel + "\" in domain for user gui: 501\n", errors.New("exit status 113")
@@ -102,7 +114,7 @@ func TestLaunchdLifecycle(t *testing.T) {
 	if err := m.Install(ctx); err != nil {
 		t.Fatal(err)
 	}
-	want, _ := LaunchdPlist(LaunchdLabel, m.o.DaemonPath, m.o.LogDir)
+	want, _ := LaunchdPlist(LaunchdLabel, m.o.DaemonPath, m.o.LogDir, false)
 	if data, err := os.ReadFile(fl.plist); err != nil || string(data) != string(want) {
 		t.Fatalf("plist = %q (%v)", data, err)
 	}
@@ -211,5 +223,42 @@ func TestLaunchdInstallRefusals(t *testing.T) {
 	m.o.DaemonPath = "Sandpit.app/sandpitd"
 	if err := m.Install(t.Context()); err == nil || exists(fl.plist) {
 		t.Errorf("Install with a relative path: %v", err)
+	}
+}
+
+// TestLaunchdNoGUI installs the agent of a user with no graphical session,
+// for example over SSH, and then again in a graphical session.
+func TestLaunchdNoGUI(t *testing.T) {
+	asUser(t, 501)
+	m, fl, r := newFakeLaunchd(t)
+	fl.noGUI = true
+	ctx := t.Context()
+	if err := m.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("Start: %v, %q", err, r.commands())
+	}
+	if !r.has("launchctl bootstrap user/501 " + fl.plist) {
+		t.Errorf("Start: %q", r.commands())
+	}
+	if st, err := m.Status(ctx); err != nil || !st.Installed || !st.Enabled || !st.Running {
+		t.Errorf("Status: %+v, %v", st, err)
+	}
+
+	// The user logs in, and installs again: the agent moves.
+	r.reset()
+	fl.mu.Lock()
+	fl.noGUI = false
+	fl.mu.Unlock()
+	r.fn = func(line string) (string, error) { return fl.run(strings.ReplaceAll(line, "user/501", "gui/501")) }
+	if err := m.Install(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !r.has("launchctl bootout user/501/" + LaunchdLabel) {
+		t.Errorf("the agent of the user domain stays: %q", r.commands())
+	}
+	if err := m.Start(ctx); err != nil || !r.has("launchctl bootstrap gui/501 "+fl.plist) {
+		t.Errorf("Start: %v, %q", err, r.commands())
 	}
 }

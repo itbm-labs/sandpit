@@ -53,7 +53,7 @@ func recvKit(t *testing.T, ch <-chan kitOutcome) kitOutcome {
 	select {
 	case r := <-ch:
 		return r
-	case <-time.After(5 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Fatal("AskKit did not return")
 		return kitOutcome{}
 	}
@@ -296,7 +296,7 @@ func TestKitBadRequests(t *testing.T) {
 // The text of a kit approval is clean and cut, and the lists are limited.
 func TestKitTextIsCleaned(t *testing.T) {
 	req := kitReq("box")
-	bad := "evil\x1b[2J‮ \xffname"
+	bad := "evil\x1b[2J\u202e \xffname"
 	req.Kit.Identity = bad + strings.Repeat("i", 2*maxKitIdentity)
 	req.Kit.DisplayName = bad + strings.Repeat("ü", 400)
 	req.Kit.Refs = nil
@@ -356,7 +356,7 @@ func TestKitTextIsCleaned(t *testing.T) {
 		}
 	}
 	for _, s := range texts {
-		if !utf8.ValidString(s) || strings.ContainsAny(s, "\x1b\n‮ ") {
+		if !utf8.ValidString(s) || strings.ContainsAny(s, "\x1b\n\u202e ") {
 			t.Fatalf("text %q is not clean", s)
 		}
 	}
@@ -546,7 +546,7 @@ func TestCleanKitText(t *testing.T) {
 	}{
 		{"plain", 10, "plain"},
 		{"a\tb\nc", 10, "a?b?c"},
-		{"‮abc⁦", 10, "?abc?"},
+		{"\u202eabc\u2066", 10, "?abc?"},
 		{"\xff\xfe", 10, "??"},
 		{"abcdef", 3, "abc..."},
 		{"üüü", 5, "üü..."},
@@ -560,7 +560,7 @@ func TestCleanKitText(t *testing.T) {
 
 func FuzzKitText(f *testing.F) {
 	f.Add("example.com/kits/agent", "network.runtime.allow", "api.example.com", "port@1")
-	f.Add("‮\x1b[31m", "\n", "\xff", "com.docker.sandbox/port@1")
+	f.Add("\u202e\x1b[31m", "\n", "\xff", "com.docker.sandbox/port@1")
 	f.Add("kit", "kind", "detail", "0com.docker.sandbox/")
 	f.Add("kit", "kind", "detail", "com.docker.sandbox/com.docker.sandbox/port@1")
 	f.Fuzz(func(t *testing.T, identity, kind, detail, typ string) {

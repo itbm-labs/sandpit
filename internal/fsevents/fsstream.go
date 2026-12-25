@@ -70,6 +70,7 @@ const (
 const (
 	// maxStreamPath is the largest length of a stream path that the
 	// Source reads. A longer path gives an FSOverflow event.
+	//lint:ignore U1000 fsevents_darwin.go uses it, and it needs cgo.
 	maxStreamPath = 64 << 10
 	// streamReadBatch is the number of folder entries that reportTree
 	// reads at a time.
@@ -375,14 +376,14 @@ func (w *Watch) overflowing() bool {
 	return w.overflow
 }
 
-// replayTime returns the time of the last Replayed of the path k, when
-// that time is in EchoWindow.
+// replayTime returns the time of the last Replayed of the path k, when the
+// echo of the replay can still come.
 func (w *Watch) replayTime(k key) (time.Time, bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	t, ok := w.echo[k]
-	if !ok || w.now().Sub(t) > EchoWindow {
+	if !ok || w.now().Sub(t.seen) > EchoWindow {
 		return time.Time{}, false
 	}
-	return t, true
+	return t.sent, true
 }

@@ -190,12 +190,18 @@ var ErrKitProfileTooLarge = errors.New("the profile file would be larger than th
 //
 // section must not have KitContextMarker (KitProfile.Section).
 func SpliceKitProfile(old []byte, section string) ([]byte, error) {
-	block := KitProfileBegin + "\n" + section
+	return spliceSection(old, KitProfileBegin, KitProfileEnd, section)
+}
+
+// spliceSection is SpliceKitProfile for a section between the lines
+// beginLine and endLine.
+func spliceSection(old []byte, beginLine, endLine, section string) ([]byte, error) {
+	block := beginLine + "\n" + section
 	if section != "" && !strings.HasSuffix(section, "\n") {
 		block += "\n"
 	}
-	block += KitProfileEnd + "\n"
-	begin, end, found := findKitProfileSection(old)
+	block += endLine + "\n"
+	begin, end, found := findSection(old, beginLine, endLine)
 	var out []byte
 	if found {
 		out = make([]byte, 0, len(old)-(end-begin)+len(block))
@@ -224,6 +230,12 @@ func SpliceKitProfile(old []byte, section string) ([]byte, error) {
 // earlier start in text, with its lines KitProfileBegin and KitProfileEnd
 // and the line end after the second line, or found false.
 func findKitProfileSection(text []byte) (begin, end int, found bool) {
+	return findSection(text, KitProfileBegin, KitProfileEnd)
+}
+
+// findSection is findKitProfileSection for a section between the lines
+// beginLine and endLine.
+func findSection(text []byte, beginLine, endLine string) (begin, end int, found bool) {
 	begin = -1
 	for i := 0; i < len(text); {
 		j := i
@@ -236,9 +248,9 @@ func findKitProfileSection(text []byte) (begin, end int, found bool) {
 		}
 		line := strings.TrimSuffix(string(text[i:j]), "\r")
 		switch {
-		case begin < 0 && line == KitProfileBegin:
+		case begin < 0 && line == beginLine:
 			begin = i
-		case begin >= 0 && line == KitProfileEnd:
+		case begin >= 0 && line == endLine:
 			return begin, next, true
 		}
 		i = next

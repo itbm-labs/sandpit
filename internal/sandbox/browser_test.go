@@ -38,7 +38,7 @@ type browserHooks struct {
 }
 
 func newBrowserHooks() *browserHooks {
-	return &browserHooks{fakeOAuth: newFakeOAuth(), result: oauth.BrowserResult{Opened: true, Message: "opened‮"}}
+	return &browserHooks{fakeOAuth: newFakeOAuth(), result: oauth.BrowserResult{Opened: true, Message: "opened\u202e"}}
 }
 
 func (h *browserHooks) HandleBrowser(ctx context.Context, r oauth.BrowserRequest) oauth.BrowserResult {
@@ -139,7 +139,7 @@ func TestBrowserLoop(t *testing.T) {
 	sb, fb := startBrowserBox(te, "app", allBrowserFeatures...)
 	eventually(t, "an accept call waits", func() bool { return fb.waiting.Load() == 1 })
 
-	fb.frames <- browserFrame(t, guestproto.BrowserOpen{URL: "https://example.com/a?b=c", PID: 1 << 30, Command: "node‮cli", User: "dev"})
+	fb.frames <- browserFrame(t, guestproto.BrowserOpen{URL: "https://example.com/a?b=c", PID: 1 << 30, Command: "node\u202ecli", User: "dev"})
 	a := fb.answer(t)
 	if a.err != nil || !a.res.Opened || a.res.Message != "opened" {
 		t.Fatalf("answer %+v", a)
@@ -234,6 +234,7 @@ func TestBrowserLoopFlood(t *testing.T) {
 		fb.frames <- browserFrame(t, guestproto.BrowserOpen{URL: "https://example.com/" + itoa(i)})
 	}
 	eventually(t, "two calls run", func() bool { return h.active.Load() == maxBrowserCalls })
+	eventually(t, "no accept call", func() bool { return fb.waiting.Load() == 0 })
 	time.Sleep(100 * time.Millisecond)
 	if p := h.peak.Load(); p != maxBrowserCalls {
 		t.Errorf("peak %d, want %d", p, maxBrowserCalls)
@@ -538,7 +539,7 @@ func FuzzReadBrowserOpen(f *testing.F) {
 		}
 	}
 	add(guestproto.BrowserOpen{URL: "https://claude.com/cai/oauth/authorize?a=b", PID: 42, Command: "claude", User: "dev"})
-	add(guestproto.BrowserOpen{URL: "https://a/", PID: 1 << 30, Command: "x‮y", User: " "})
+	add(guestproto.BrowserOpen{URL: "https://a/", PID: 1 << 30, Command: "x\u202ey", User: " "})
 	f.Add(rawFrame(1<<20, []byte("{")))
 	f.Add(rawFrame(4, []byte("null")))
 	f.Add([]byte{0, 0})

@@ -180,6 +180,24 @@ func TestAgentNoteReplay(t *testing.T) {
 	waitUntil(t, "the new notification", func() bool { return out.String() == "old\x1b]9;box: new\x1b\\" })
 }
 
+// TestAgentNoteRestart: a new connection sends old sequences again, also
+// after a connection that cut a sequence.
+func TestAgentNoteRestart(t *testing.T) {
+	old := noteReplay
+	t.Cleanup(func() { noteReplay = old })
+	noteReplay = 100 * time.Millisecond
+	n, out := newTestNotes(t, time.Millisecond)
+	n.say(t, "a\x1b]9;cut")
+	n.restart()
+	n.say(t, "b\x1b]9;old\a")
+	time.Sleep(150 * time.Millisecond)
+	if out.String() != "ab" {
+		t.Fatalf("output %q", out.String())
+	}
+	n.say(t, "\x1b]9;new\a")
+	waitUntil(t, "the new notification", func() bool { return out.String() == "ab\x1b]9;box: new\x1b\\" })
+}
+
 // TestAgentNoteSafePlace: a notification does not break a sequence or a
 // character of the agent.
 func TestAgentNoteSafePlace(t *testing.T) {

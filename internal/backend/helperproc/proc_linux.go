@@ -18,27 +18,35 @@ import (
 // the name of the program (the first argument). A zombie process is not
 // running.
 func IsHelper(pid int, subcommand, config string) bool {
+	c, ok := helperConfig(pid, subcommand)
+	return ok && c == config
+}
+
+// helperConfig returns the config argument of the running "sandpit-vmm
+// <subcommand> --config <config>" process pid. It returns false when pid is
+// no such process.
+func helperConfig(pid int, subcommand string) (string, bool) {
 	if pid <= 1 {
-		return false
+		return "", false
 	}
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 	if err != nil {
-		return false
+		return "", false
 	}
-	args := strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00")
-	if len(args) != 4 || args[1] != subcommand || args[2] != "--config" || args[3] != config {
-		return false
+	config, ok := helperArg(strings.Split(strings.TrimSuffix(string(data), "\x00"), "\x00"), subcommand)
+	if !ok {
+		return "", false
 	}
 	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
 	if err != nil {
-		return false
+		return "", false
 	}
 	i := bytes.LastIndexByte(stat, ')')
 	if i < 0 || i+2 >= len(stat) {
-		return false
+		return "", false
 	}
 	state := stat[i+2]
-	return state != 'Z' && state != 'X'
+	return config, state != 'Z' && state != 'X'
 }
 
 // DialUnixNoFollow connects to the Unix socket at p. It refuses a symbolic

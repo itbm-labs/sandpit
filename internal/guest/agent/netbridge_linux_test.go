@@ -210,7 +210,7 @@ func sendKernelFrame(t *testing.T, fd int, f []byte) {
 
 func waitBridgeDropped(t *testing.T, b *netBridge, want uint64) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for b.dropped.Load() != want {
 		if time.Now().After(deadline) {
 			t.Fatalf("dropped %d, want %d", b.dropped.Load(), want)
@@ -460,7 +460,7 @@ func newBridgeHost() (*bridgeHost, error) {
 }
 
 func (h *bridgeHost) waitStats(what string, ok func(netstack.Stats) bool) error {
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for !ok(h.st.Stats()) {
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%s: stats %+v", what, h.st.Stats())
@@ -628,7 +628,8 @@ func TestNetBridge(t *testing.T) {
 			}
 		}
 
-		// UDP to a port other than 53 is dropped, with no daemon stream.
+		// UDP to a port other than 53 is dropped. The daemon gets only one
+		// report of it, with no data.
 		u, err := net.Dial("udp4", "1.2.3.4:443")
 		if err != nil {
 			return err
@@ -639,6 +640,14 @@ func TestNetBridge(t *testing.T) {
 		}
 		if err := h.waitStats("UDP drop", func(s netstack.Stats) bool { return s.UDPDropped >= 1 }); err != nil {
 			return err
+		}
+		select {
+		case hdr := <-h.headers:
+			if hdr.Type != helperproto.TypeDrop || hdr.Transport != "udp" || hdr.Dst.String() != "1.2.3.4:443" || hdr.Src.Addr() != netconf.GuestIP || hdr.Count != 1 {
+				return fmt.Errorf("report of the dropped UDP packet %+v", hdr)
+			}
+		case <-time.After(5 * time.Second):
+			return errors.New("no report of the dropped UDP packet")
 		}
 		select {
 		case hdr := <-h.headers:

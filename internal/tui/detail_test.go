@@ -95,6 +95,50 @@ func TestDetail(t *testing.T) {
 	h.waitText("3 sandboxes, 1 running")
 }
 
+// TestDetailHostFolder checks the rows of a sandbox with a worktree that
+// another sandbox also uses.
+func TestDetailHostFolder(t *testing.T) {
+	h := newHarness(t)
+	h.addThree()
+	h.srv.Lock()
+	sb := h.srv.Sandboxes["id-claude-app"]
+	sb.Worktree = &api.WorktreeInfo{Repository: "/src/app", Branch: "feat/x\x1b[2J"}
+	sb.SharedWith = &[]string{"one", "two"}
+	h.srv.Unlock()
+	h.start()
+	h.waitReady()
+	h.press("enter")
+	h.waitText("> claude-app")
+	h.waitText(`branch feat/x\x1b[2J of /src/app`)
+	h.waitText("with one, two (the same folder)")
+}
+
+// TestDetailAlerts checks the alerts of the workspace guards in the list and in
+// the Info part. The names come from the sandbox.
+func TestDetailAlerts(t *testing.T) {
+	h := newHarness(t)
+	h.addThree()
+	path, key := "/src/app/.vscode/ta\x1b[2Jsks.json", "core.fsmonitor"
+	config := "/src/app/.git/config"
+	h.srv.Lock()
+	h.srv.Sandboxes["id-claude-app"].Guard = &api.GuardInfo{Open: 5, Alerts: []api.GuardAlert{
+		{Id: "g-00000001", Kind: "host-file", Action: "found", Path: &path},
+		{Id: "g-00000002", Kind: "git-config", Action: "removed", Path: &config, Key: &key},
+		{Id: "g-00000003", Kind: "git-config", Action: "failed", Path: &config},
+		{Id: "g-00000004", Kind: "git-config", Action: "failed", Path: &config},
+	}}
+	h.srv.Unlock()
+	h.start()
+	h.waitReady()
+	h.waitText("claude-app: 5 open alerts of the workspace guards. Press Enter to see them.")
+	h.press("enter")
+	h.waitText("> claude-app")
+	h.waitText(`sandpit guard show g-00000001: changed /src/app/.vscode/ta\x1b[2Jsks.json`)
+	h.waitText("sandpit guard show g-00000002: removed core.fsmonitor in /src/app/.git/config")
+	h.waitText("sandpit guard show g-00000003: not checked /src/app/.git/config")
+	h.waitText("2 more alerts, see: sandpit guard ls claude-app")
+}
+
 // TestDetailActions checks the keys of the Info part, and a sandbox that
 // goes away.
 func TestDetailActions(t *testing.T) {
@@ -137,7 +181,7 @@ func TestDetailActions(t *testing.T) {
 // attachCall is one call of Options.Attach.
 type attachCall struct {
 	sandbox string
-	shell   bool
+	session Session
 }
 
 // fakeAttach records the calls of Options.Attach, and returns err.
@@ -147,10 +191,10 @@ type fakeAttach struct {
 	err   error
 }
 
-func (f *fakeAttach) attach(_ context.Context, sandbox string, shell bool) error {
+func (f *fakeAttach) attach(_ context.Context, sandbox string, s Session) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, attachCall{sandbox, shell})
+	f.calls = append(f.calls, attachCall{sandbox, s})
 	return f.err
 }
 
@@ -166,7 +210,7 @@ func (f *fakeAttach) list() []attachCall {
 	return append([]attachCall(nil), f.calls...)
 }
 
-// TestAttach checks the keys a and t: the dashboard gives the terminal to
+// TestAttach checks the keys a, c and t: the dashboard gives the terminal to
 // Options.Attach, and comes back with the result.
 func TestAttach(t *testing.T) {
 	h := newHarness(t)
@@ -178,6 +222,8 @@ func TestAttach(t *testing.T) {
 	h.waitText("Back from the agent session of claude-app.")
 	h.press("down", "t")
 	h.waitText("Back from the shell in codex-tools.")
+	h.press("c")
+	h.waitText("Back from the agent session of codex-tools.")
 
 	// The detail view attaches too.
 	h.press("up", "enter")
@@ -190,8 +236,13 @@ func TestAttach(t *testing.T) {
 	}
 	h.press("t")
 	h.waitText("Cannot open a shell in claude-app:")
+	h.press("c")
+	h.waitText("Cannot attach to claude-app: the session")
 
-	want := []attachCall{{"claude-app", false}, {"codex-tools", true}, {"claude-app", false}, {"claude-app", true}}
+	want := []attachCall{
+		{"claude-app", SessionAgent}, {"codex-tools", SessionShell}, {"codex-tools", SessionContinue},
+		{"claude-app", SessionAgent}, {"claude-app", SessionShell}, {"claude-app", SessionContinue},
+	}
 	if got := fa.list(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("calls = %v, want %v", got, want)
 	}
@@ -205,22 +256,23 @@ func TestAttach(t *testing.T) {
 // TestAttachDone checks the message after an attach.
 func TestAttachDone(t *testing.T) {
 	tests := []struct {
-		shell bool
-		err   error
-		want  tea.Msg
+		s    Session
+		err  error
+		want tea.Msg
 	}{
-		{false, nil, statusMsg{text: "Back from the agent session of box."}},
-		{true, nil, statusMsg{text: "Back from the shell in box."}},
-		{false, fmt.Errorf("signal: %w", ErrInterrupted), tea.InterruptMsg{}},
-		{true, fmt.Errorf("signal: %w", ErrQuit), tea.QuitMsg{}},
+		{SessionAgent, nil, statusMsg{text: "Back from the agent session of box."}},
+		{SessionContinue, nil, statusMsg{text: "Back from the agent session of box."}},
+		{SessionShell, nil, statusMsg{text: "Back from the shell in box."}},
+		{SessionAgent, fmt.Errorf("signal: %w", ErrInterrupted), tea.InterruptMsg{}},
+		{SessionShell, fmt.Errorf("signal: %w", ErrQuit), tea.QuitMsg{}},
 	}
 	for _, tt := range tests {
-		if got := attachDone("box", tt.shell, tt.err); got != tt.want {
-			t.Errorf("attachDone(%v, %v) = %#v, want %#v", tt.shell, tt.err, got, tt.want)
+		if got := attachDone("box", tt.s, tt.err); got != tt.want {
+			t.Errorf("attachDone(%v, %v) = %#v, want %#v", tt.s, tt.err, got, tt.want)
 		}
 	}
 	boom := errors.New("boom")
-	if got, ok := attachDone("b\x1bx", false, boom).(errorMsg); !ok || got.err != boom || strings.Contains(got.what, "\x1b") {
+	if got, ok := attachDone("b\x1bx", SessionAgent, boom).(errorMsg); !ok || got.err != boom || strings.Contains(got.what, "\x1b") {
 		t.Errorf("attachDone with an error = %#v", got)
 	}
 }

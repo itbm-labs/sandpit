@@ -592,19 +592,35 @@ func (st *state) orgFinal(t *target, d Decision, byHook bool) Decision {
 // rule covers one of its patterns, or, in the closed mode, no organisation
 // allow rule can match one of its patterns. Wildcard patterns are
 // accepted; the engine applies the organisation rules to them at each
-// decision. It accepts a nil layer.
+// decision. A group rule is refused only when none of its hosts can have an
+// effect. It accepts a nil layer.
 func (o *orgState) checkLocalAllow(c *cRule) error {
 	if o == nil || o.failClosed || c.Action != Allow {
 		return nil
 	}
+	var first error
 	for i := range c.pats {
-		p := &c.pats[i]
-		if r := o.denies(p); r != nil {
-			return fmt.Errorf("%w: rule %s of the organisation policy denies %s, so a local rule cannot allow it", ErrLocked, r.ID, p.String())
+		err := o.checkLocalPattern(&c.pats[i])
+		if err == nil && c.Kind == KindGroup {
+			return nil
 		}
-		if o.closed && !o.mayAllow(p) {
-			return fmt.Errorf("%w: the organisation policy allows only the destinations that its rules allow, and no rule of it allows %s", ErrLocked, p.String())
+		if err != nil && c.Kind != KindGroup {
+			return err
 		}
+		if first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// checkLocalPattern is checkLocalAllow for one host pattern.
+func (o *orgState) checkLocalPattern(p *Pattern) error {
+	if r := o.denies(p); r != nil {
+		return fmt.Errorf("%w: rule %s of the organisation policy denies %s, so a local rule cannot allow it", ErrLocked, r.ID, p.String())
+	}
+	if o.closed && !o.mayAllow(p) {
+		return fmt.Errorf("%w: the organisation policy allows only the destinations that its rules allow, and no rule of it allows %s", ErrLocked, p.String())
 	}
 	return nil
 }
