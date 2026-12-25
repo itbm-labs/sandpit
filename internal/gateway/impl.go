@@ -93,17 +93,26 @@ var (
 	keepAliveIdle = 2 * time.Minute
 	// handshakeTimeout is the time of a TLS handshake with the guest.
 	handshakeTimeout = 15 * time.Second
-	// dnsTimeout is the time for one DNS query, with the lookup on the host.
-	dnsTimeout = 8 * time.Second
-	// lookupTimeout is the time of a host name lookup on the host, with
-	// the second try. It is shorter than dnsTimeout.
+	// dnsTimeout is the time for one DNS query of the guest. The resolvers
+	// of glibc, musl and BusyBox wait 5 seconds, so a later answer has no
+	// reader.
+	dnsTimeout = 5 * time.Second
+	// dnsAnswerTimeout is the time in which the gateway decides a DNS query
+	// and makes the answer, with the decision hooks and all tries of the
+	// lookup on the host. After it, the guest gets an error (SERVFAIL)
+	// before it gives up.
+	dnsAnswerTimeout = 4 * time.Second
+	// lookupTimeout is the time of a host name lookup on the host for a
+	// connection, with all tries.
 	lookupTimeout = 7 * time.Second
 	// lookupRetry is the time after which a lookup with no answer starts
 	// again. The DNS client of Go asks again only after 5 seconds, so one
-	// lost packet would use most of lookupTimeout. The second try still
-	// has these 5 seconds, for a slow DNS server, and for the case that
-	// it joins a lookup of the same name of another connection.
-	lookupRetry = 2 * time.Second
+	// lost packet would use all the time of a DNS query.
+	lookupRetry = time.Second
+	// lookupLast is the shortest time of the last try, for a slow DNS
+	// server, and for the case that the try joins a lookup of the same name
+	// of another connection. With less time, there is no other try.
+	lookupLast = 1500 * time.Millisecond
 	// processLookupTimeout limits Sandbox.ProcessLookup.
 	processLookupTimeout = 2 * time.Second
 	// guestWriteStall ends an HTTP response, and a spliced connection that

@@ -205,7 +205,7 @@ func (g *gw) lookupRecords(ctx context.Context, res RecordResolver, qq dns.Quest
 	}
 	switch qq.Qtype {
 	case dns.TypeSRV:
-		list, err := lookupTwice(ctx, func(ctx context.Context) ([]*net.SRV, error) {
+		list, err := lookupAgain(ctx, func(ctx context.Context) ([]*net.SRV, error) {
 			_, l, err := res.LookupSRV(ctx, "", "", fqdn)
 			return partial(l, err)
 		})
@@ -217,7 +217,7 @@ func (g *gw) lookupRecords(ctx context.Context, res RecordResolver, qq dns.Quest
 			add(t, &dns.SRV{Hdr: hdr, Priority: r.Priority, Weight: r.Weight, Port: r.Port, Target: t})
 		}
 	case dns.TypeMX:
-		list, err := lookupTwice(ctx, func(ctx context.Context) ([]*net.MX, error) {
+		list, err := lookupAgain(ctx, func(ctx context.Context) ([]*net.MX, error) {
 			return partial(res.LookupMX(ctx, fqdn))
 		})
 		if err != nil {
@@ -228,7 +228,7 @@ func (g *gw) lookupRecords(ctx context.Context, res RecordResolver, qq dns.Quest
 			add(t, &dns.MX{Hdr: hdr, Preference: r.Pref, Mx: t})
 		}
 	case dns.TypeCNAME:
-		target, err := lookupTwice(ctx, func(ctx context.Context) (string, error) {
+		target, err := lookupAgain(ctx, func(ctx context.Context) (string, error) {
 			return res.LookupCNAME(ctx, fqdn)
 		})
 		if err != nil {
@@ -239,7 +239,7 @@ func (g *gw) lookupRecords(ctx context.Context, res RecordResolver, qq dns.Quest
 			add(t, &dns.CNAME{Hdr: hdr, Target: t})
 		}
 	case dns.TypeTXT:
-		list, err := lookupTwice(ctx, func(ctx context.Context) ([]string, error) {
+		list, err := lookupAgain(ctx, func(ctx context.Context) ([]string, error) {
 			return res.LookupTXT(ctx, fqdn)
 		})
 		if err != nil {
