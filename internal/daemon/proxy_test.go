@@ -90,6 +90,35 @@ func TestUpstreamProxyEnvironment(t *testing.T) {
 	}
 }
 
+// A loopback address is this computer, for example an MCP server. It gets no
+// proxy, also with the proxy of the settings.
+func TestUpstreamProxyLoopback(t *testing.T) {
+	setProxyEnv(t, "", "")
+	fn, err := upstreamProxy(func() config.Settings {
+		return config.Settings{Network: config.Network{UpstreamProxy: "http://corp:3128"}}
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for raw, want := range map[string]bool{
+		"http://127.0.0.1:3000/mcp":          false,
+		"https://127.8.9.10:3000":            false,
+		"http://[::1]:3000/":                 false,
+		"http://[::ffff:127.0.0.1]:3000/":    false,
+		"http://10.1.2.3:3000/":              true,
+		"https://api.example.com:443":        true,
+		"https://127.0.0.1.example.com:443/": true,
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := fn(u); err != nil || (got != nil) != want {
+			t.Errorf("%s: proxy %v, %v, want a proxy: %v", raw, got, err, want)
+		}
+	}
+}
+
 // A daemon with a SOCKS4 proxy in settings.yaml does not start.
 func TestBadProxySettingsStopStart(t *testing.T) {
 	useFileSecrets(t)
