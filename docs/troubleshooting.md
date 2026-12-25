@@ -555,8 +555,8 @@ CLI does not change the policy.
 
 2. Run the command again.
 
-The `kiro` template needs `prod.download.cli.kiro.dev:443`, which the
-`balanced` preset does not allow. See
+The `balanced` preset does not allow the download hosts of the templates
+`antigravity`, `cursor`, `grok` and `kiro`. See
 [Network hosts of the build](templates.md#network-hosts-of-the-build).
 
 To build a template again, for example after an update of the base
@@ -625,6 +625,7 @@ Other reasons:
 | `ping` does not work | The gateway blocks ICMP. This also applies to containers in the sandbox. | Use a TCP check, for example `curl`. |
 | A UDP protocol does not work | The gateway blocks UDP other than DNS. QUIC clients use TCP. | Use a TCP protocol. |
 | `localhost` of the host does not work | The sandbox has its own loopback interface. | Use `host.sandpit.internal:PORT` and a rule. See [Host services](network-policy.md#host-services). |
+| The agent cannot use Ollama or another model server of the host | The agent uses `localhost`, or the sandbox has no rule for the server. | Make the sandbox with `--provider` and `--model`. See [Local models](local-models.md). |
 | A private address does not work | The gateway blocks private ranges. A host name rule cannot open them. | Add an IP or CIDR rule. |
 | The rule ID is `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can open it, because there is no route between sandboxes. | In the sandbox that publishes the port, connect to the guest port on `127.0.0.1`. See [Published ports of other sandboxes](network-policy.md#published-ports-of-other-sandboxes). |
 

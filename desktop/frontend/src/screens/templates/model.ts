@@ -8,7 +8,24 @@ import { cleanText, Limits } from "../../lib/text.ts";
 import type { api, BuildInfo, BuildRequest } from "../../lib/services.ts";
 
 /** OfficialTemplates are the agent templates that the CLI can build (templates/embed.go). */
-export const OfficialTemplates = ["claude-code", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode"] as const;
+export const OfficialTemplates = [
+  "antigravity",
+  "claude-code",
+  "codex",
+  "copilot",
+  "cursor",
+  "docker-agent",
+  "droid",
+  "gemini",
+  "goose",
+  "grok",
+  "kiro",
+  "opencode",
+  "pi",
+] as const;
+
+/** DefaultOfficialTemplate is the official template that the build dialog selects first. */
+export const DefaultOfficialTemplate: (typeof OfficialTemplates)[number] = "claude-code";
 
 /** BaseLabel is the label of a saved template: the reference of its base. */
 export const BaseLabel = "org.opencontainers.image.base.name";

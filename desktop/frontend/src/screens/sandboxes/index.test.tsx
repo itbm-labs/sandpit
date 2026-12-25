@@ -2,6 +2,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
+import { startDaemonWatch } from "../../lib/daemon.ts";
 import { startEvents } from "../../lib/events.ts";
 import { sendEvents, mockCalls, mockState, resetMock } from "../../mock/index.ts";
 import { probes } from "../../mock/probes.ts";
@@ -22,6 +23,16 @@ function row(id: string): HTMLElement {
     throw new Error(`no row ${id}`);
   }
   return el;
+}
+
+// openNewSandbox opens the dialog. The button works only while the app has a
+// connection to the daemon.
+async function openNewSandbox(): Promise<HTMLElement> {
+  startDaemonWatch();
+  const button = screen.getByRole<HTMLButtonElement>("button", { name: "New sandbox" });
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+  return screen.getByTestId("new-sandbox");
 }
 
 describe("Sandboxes screen", () => {
@@ -155,6 +166,37 @@ describe("Sandboxes screen", () => {
     expect(note.textContent).toContain("Cannot open the editor");
     expect(note.dataset.code).toBe("invalid_argument");
     expect(screen.queryByTestId("editor-note")).toBeNull();
+  });
+
+  it("lists the agents of the user in New sandbox", async () => {
+    renderScreen();
+    await rows();
+    const dialog = await openNewSandbox();
+    const own = await within(dialog).findByRole("option", { name: "acme" });
+    expect(own.closest("optgroup")?.label).toBe("Your agents");
+    expect(within(dialog).queryByTestId("agent-help")).toBeNull();
+    fireEvent.change(within(dialog).getByLabelText("Agent"), { target: { value: "acme" } });
+    expect(within(dialog).getByTestId("agent-help").textContent).toBe("The agent of the Acme team");
+    fireEvent.change(within(dialog).getByLabelText("Workspace folder"), { target: { value: "/home/dev/src/web" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(mockCalls("SandboxService.Create").length).toBe(1));
+    expect(mockCalls("SandboxService.Create")[0].args).toEqual([{ agent: "acme", mode: "direct", start: true, workspace: "/home/dev/src/web" }]);
+  });
+
+  it("does not create a sandbox of an agent file that is not valid", async () => {
+    resetMock("xss", { opDelay: 0 });
+    renderScreen();
+    await rows();
+    const dialog = await openNewSandbox();
+    await within(dialog).findByRole("option", { name: "broken (the agent file is not valid)" });
+    fireEvent.change(within(dialog).getByLabelText("Workspace folder"), { target: { value: "/home/dev/src/web" } });
+    fireEvent.change(within(dialog).getByLabelText("Agent"), { target: { value: "broken" } });
+    expect(dialog.textContent).toContain(`The agent file of broken is not valid: ${probes.img}`);
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create" }).disabled).toBe(true);
+    fireEvent.change(within(dialog).getByLabelText("Agent"), { target: { value: "acme" } });
+    expect(within(dialog).getByRole<HTMLButtonElement>("button", { name: "Create" }).disabled).toBe(false);
+    expect(dialog.querySelector("img, iframe, script, svg")).toBeNull();
+    expect(dialog.textContent).not.toMatch(/[\u202A-\u202E\u2066-\u2069\u200B]/);
   });
 
   it("shows hostile names as text", async () => {

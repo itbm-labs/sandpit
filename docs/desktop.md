@@ -162,7 +162,9 @@ the sandbox.
 To make a sandbox:
 
 1. Select **New sandbox**.
-2. Select the agent.
+2. Select the agent. The list has the built-in agents and
+   [your own agents](agents.md#your-own-agents). When an agent file is not
+   valid, the dialog shows its errors.
 3. Select the workspace mode.
 4. Select the workspace folder.
 5. Optional: type a name.

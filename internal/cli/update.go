@@ -410,6 +410,7 @@ the sandboxes that run. It works on up to 8 sandboxes at the same time.`,
 			}, func(_ string, op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
+				a.warnModel(cmd.Context(), c, op.Sandbox)
 			})
 		},
 	}

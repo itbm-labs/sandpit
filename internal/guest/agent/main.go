@@ -346,6 +346,8 @@ func (a *agent) boot() {
 	a.step("make the xdg-open helper of open-url", a.bootKitOpenURL)
 	a.step("make the clipboard helpers of clipboard", a.bootKitClipboard)
 	a.step("make the kit folder", a.bootKitDir)
+	a.step("write the seed files", a.writeSeeds)
+	a.step("write the TOML keys", a.writeTOMLKeys)
 	a.step("write the agent files", a.writeAgentFiles)
 	a.step("start the display", a.bootDisplay)
 	close(a.ready)

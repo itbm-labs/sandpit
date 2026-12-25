@@ -82,6 +82,7 @@ export type {
     ListeningPort,
     MemoryKill,
     MirrorInfo,
+    ModelServer,
     Mount,
     NetworkRecord,
     Operation,

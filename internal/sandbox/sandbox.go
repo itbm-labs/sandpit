@@ -259,6 +259,17 @@
 // and a start turns the Docker Engine and the BROWSER shim off when the
 // policy does not allow them.
 //
+// # Agents of the user
+//
+// Options.Agents holds the agent files of the user (package agentdef). A
+// create reads the file of its agent, and a file wins over the built-in
+// agent with the same name. The sandbox keeps the definition of its create
+// (Sandbox.Definition), so a change of the file changes only new
+// sandboxes. The kits of the file are the first kits of the request. For a
+// file with install lines, the first create makes the template
+// (agentbuild.go). Agents, Agent, PutAgent and RemoveAgent are the calls of
+// the API.
+//
 // # Helper sandboxes
 //
 // A local (stdio) MCP server runs in a helper sandbox, not on the host.
@@ -292,6 +303,10 @@
 // also follows a parent that stopped by itself or a restart of the daemon.
 // A server definition that changed gives a new helper at the next use. A
 // helper that the user removed comes back at the next use.
+//
+// A builder is a helper of the kind HelperKindBuild: it makes the template
+// of an agent file (agentbuild.go). Its parent is the sandbox that is being
+// made, and the create removes it.
 //
 // StartHelperProcess runs the command of the server in a helper, with no
 // terminal (HelperProcess). The broker of package mcpgw speaks MCP with
@@ -354,12 +369,15 @@ package sandbox
 
 import (
 	"context"
+	"crypto/x509"
 	"io"
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/credentials"
@@ -608,6 +626,19 @@ type Sandbox struct {
 	// to this run.
 	NetReceived int64 `json:"-"`
 	NetSent     int64 `json:"-"`
+	// Definition is the agent file of the agent at the create
+	// (useragents.go), or nil for a built-in agent. It does not change
+	// after the create, and nobody changes the value that it points to.
+	Definition *agentdef.Definition `json:"definition,omitempty"`
+	// Model is the model server of the agent (model.go). It is fixed at
+	// create. Nil means the model service of the agent.
+	Model *ModelConfig `json:"model,omitempty"`
+	// Ask keeps the permission prompts of the agent in its agent session
+	// (ask.go).
+	Ask bool `json:"ask,omitempty"`
+	// AgentChanged tells that the agent file of the agent changed after the
+	// create, so a new sandbox gets other values. Only Get sets it.
+	AgentChanged bool `json:"-"`
 }
 
 // CloneState is the clone of a sandbox in clone mode.
@@ -721,6 +752,16 @@ type CreateRequest struct {
 	IdleTimeout   time.Duration
 	AutoRemove    bool
 
+	// Model is the model server of the agent. Nil means the server of the
+	// setting agent_models, or else the model service of the agent. When a
+	// sandbox for the same workspace and agent exists, the values that are
+	// not zero must be the same as the values of that sandbox.
+	Model *ModelRequest
+	// Ask keeps the permission prompts of the agent in its agent session.
+	// Nil means the setting agent_ask for a new sandbox, and no change for a
+	// sandbox that exists.
+	Ask *bool
+
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).
 	helper *helperPlan
@@ -737,7 +778,10 @@ const (
 	// PullAlways pulls the template each time, so that a tag that moved
 	// gives the new template. When the pull fails, the create fails. The
 	// daemon never pulls an official agent template (official.go), so for
-	// such a template it is the same as PullMissing.
+	// such a template it is the same as PullMissing. The same is true for
+	// a template that the daemon made from an agent file (agentbuild.go).
+	// When the daemon makes such a template, the policy is for its base
+	// image.
 	PullAlways PullPolicy = "always"
 	// PullNever never pulls the template. The create fails when the store
 	// does not have it.
@@ -983,6 +1027,16 @@ type Options struct {
 	// Constraints.KitCapabilityAllowed. Nil, or a nil result, means no
 	// organisation policy.
 	Org func() *orgpolicy.Constraints
+	// Agents holds the agent files of the user (paths.AgentsDir). Nil means
+	// no such files.
+	Agents *agentdef.Store
+	// UpstreamProxy returns the proxy for a connection of the daemon to a
+	// URL, or nil for no proxy. The check of a model server uses it. Nil
+	// means no proxy.
+	UpstreamProxy func(*url.URL) (*url.URL, error)
+	// UpstreamRoots are the roots for the TLS certificate of a model server.
+	// Nil means the roots of the system.
+	UpstreamRoots *x509.CertPool
 }
 
 // Manager manages sandboxes. It is safe for concurrent use.

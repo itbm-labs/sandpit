@@ -433,7 +433,7 @@ func fillSandboxHelper(out *api.Sandbox, sb *sandbox.Sandbox) {
 		return
 	}
 	out.Helper = &api.SandboxHelper{
-		Kind:   api.SandboxHelperKindMcp,
+		Kind:   api.SandboxHelperKind(sb.Helper.Kind),
 		Parent: sb.Helper.Parent,
 		Server: sb.Helper.Server,
 	}

@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=../../docs/schemas/agent.schema.json
+#
+# Claude Code that reads a project and asks before each change.
+#
+#   sandpit agent add examples/agents/claude-review.yaml
+#   sandpit run claude-review
+#
+# The built-in agent claude gives each value that this file does not set: the
+# template, the environment, the login and the MCP file. An agent has its own
+# sandbox, so this one does not change the sandbox of claude for the same
+# folder.
+#
+# To change the built-in agent itself, use the name claude and remove the
+# line "extends".
+version: 1
+name: claude-review
+description: Claude Code that plans first and asks before each change
+extends: claude
+
+# The built-in flag lets the agent work with no question. Plan mode is the
+# opposite: the agent reads and proposes, and you accept its plan.
+permission_flags: [--permission-mode, plan]
+
+# Only the Anthropic credential. The built-in agent also gets the GitHub
+# token.
+services: [anthropic]
+
+files:
+  - path: ~/.claude/CLAUDE.md
+    text: |
+      You review the code in {workspace}.
+      Tell the file and the line of each problem that you find.
+      Do not change a file before the user accepts the change.

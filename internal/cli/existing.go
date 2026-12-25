@@ -326,7 +326,8 @@ func (a *app) existingSandbox(ctx context.Context, c *client.Client, req api.San
 	if req.Name != nil {
 		return a.findSandbox(ctx, c, req)
 	}
-	if req.Kits != nil && kitArgsGiven(*req.Kits) {
+	kits := a.requestKits(ctx, c, req)
+	if kitArgsGiven(kits) {
 		// The daemon uses only a sandbox with the same arguments, and it
 		// does not show them.
 		return nil, nil
@@ -339,7 +340,7 @@ func (a *app) existingSandbox(ctx context.Context, c *client.Client, req api.San
 	for i, sb := range list {
 		switch {
 		case sb.Agent != req.Agent, sb.Mode != *req.Mode, sb.Helper != nil, sb.State == api.SandboxStateRemoving,
-			(req.Kits == nil) != (sb.Kit == nil), req.Kits != nil && !sameKits(&sb, *req.Kits),
+			(len(kits) == 0) != (sb.Kit == nil), len(kits) > 0 && !sameKits(&sb, kits),
 			req.Workspace == nil && str(sb.Workspace) != "",
 			req.Workspace != nil && !c.Remote() && !sameHostFolder(str(sb.Workspace), *req.Workspace):
 			continue

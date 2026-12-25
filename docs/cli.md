@@ -119,7 +119,10 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--allow-network STRING` | Let the sandbox connect to HOST[:PORT], for example api.example.com or 10.1.2.3:22 (repeatable, or separate with commas; see sandpit policy allow). |
+| `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
+| `--context-window N` | Context window of the model in tokens (default from the model server). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--deny-network STRING` | Do not let the sandbox connect to HOST[:PORT] (repeatable, or separate with commas; see sandpit policy deny). |
 | `--disk STRING` | Disk limit, for example 64GiB. |
@@ -139,10 +142,12 @@ Options:
 | `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
+| `--model STRING` | Name of the model on the model server (default the only model of the server). |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
+| `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
 | `--pull STRING` | When to pull the template: always, missing or never (default missing). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
@@ -267,7 +272,8 @@ Aliases: `list`, `ps`.
 
 List shows the sandboxes that are not stopped. Use -a to show all
 sandboxes: also the stopped sandboxes, the helper sandboxes of local MCP
-servers (AGENT "MCP helper") and the builder sandboxes (AGENT "builder").
+servers (AGENT "MCP helper"), the sandboxes that make the template of an
+agent file (AGENT "agent build") and the builder sandboxes (AGENT "builder").
 When stopped sandboxes are not in the list, a line on stderr tells how many.
 
 PORTS shows the published ports, HOST->SANDBOX. sandpit inspect NAME shows
@@ -278,7 +284,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `-a, --all` | Show all sandboxes, also the stopped ones, the helper sandboxes of local MCP servers and the builder sandboxes. |
+| `-a, --all` | Show all sandboxes, also the stopped ones, the helper sandboxes and the builder sandboxes. |
 
 ### sandpit prune
 
@@ -452,6 +458,16 @@ on macOS and openvmm on Windows. auto selects the microVM backend when it
 works on the host. Else, on Linux, it selects gvisor. A sandbox keeps its backend. Run sandpit
 doctor to see which backends work.
 
+With --provider and --model, the agent of a new sandbox uses another model
+server, for example Ollama on this computer. The daemon checks that the
+server runs and has the model. The sandbox can reach only that server and
+that port. The model server is fixed when run makes the sandbox. To give an
+option to the agent itself, put it after --.
+
+An agent works with no question in a sandbox. With --ask, its session keeps
+its own permission prompts. A sandbox keeps the value. To change it, stop the
+sandbox first.
+
 With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
@@ -475,7 +491,10 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--allow-network STRING` | Let the sandbox connect to HOST[:PORT], for example api.example.com or 10.1.2.3:22 (repeatable, or separate with commas; see sandpit policy allow). |
+| `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
+| `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
+| `--context-window N` | Context window of the model in tokens (default from the model server). |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--deny-network STRING` | Do not let the sandbox connect to HOST[:PORT] (repeatable, or separate with commas; see sandpit policy deny). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
@@ -496,9 +515,11 @@ Options:
 | `--kit-ssh-known-hosts STRING` | Host known_hosts file for ssh-agent@1. |
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
+| `--model STRING` | Name of the model on the model server (default the only model of the server). |
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
 | `--pull STRING` | When to pull the template: always, missing or never (default missing). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
@@ -522,6 +543,8 @@ $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
 $ sandpit run claude -p 3000 -p 8080:80
 $ sandpit run claude --worktree feature-x -- --model opus
+$ sandpit run claude --provider ollama --model MODEL
+$ sandpit run claude --ask
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
 ```
@@ -1587,6 +1610,10 @@ tokens in the secret store. A sandbox gets only placeholder tokens. The
 daemon refreshes the tokens on the host. The LOGIN column of "sandpit
 services" shows the services that have a login, and their methods.
 
+Gemini CLI works with a login of google only when the account has a Gemini
+Code Assist Standard or Enterprise licence. With another account, set a paid
+API key: sandpit secret set google.
+
 The methods are:
 
   - browser: login opens the page of the provider in a browser on this
@@ -1938,7 +1965,130 @@ Aliases: `remove`, `revoke`.
 Rm revokes API tokens. A token stops at once, also for the requests that
 use it now.
 
-## Templates and kits
+## Agents, templates and kits
+
+### sandpit agent
+
+Show the agents, and add agents of your own.
+
+```text
+sandpit agent
+```
+
+Aliases: `agents`.
+
+Sandpit has built-in agents, for example claude and codex. You can add an
+agent of your own with an agent file: one YAML file that tells how to
+install and start the agent, and which credentials and hosts it needs. An
+agent file with the name of a built-in agent changes that agent.
+
+The daemon keeps the agent files. You can also edit them in the folder that
+sandpit agent show gives. A change applies to new sandboxes. An existing
+sandbox keeps the values that it was made with.
+
+### sandpit agent add
+
+Add an agent of your own.
+
+```text
+sandpit agent add FILE|URL|KIT... [--replace] [--yes [--digest DIGEST]] [flags]
+```
+
+Add gives the daemon an agent file, so that sandpit run NAME starts the
+agent. Give one of these sources:
+
+  - FILE: an agent file on this computer, or - for the standard input
+  - URL: the https:// address of an agent file
+  - KIT: the reference of a workload kit, and then the other kits. Add makes
+    an agent file from them. Give the arguments of a kit after its
+    reference, for example ghcr.io/acme/kit:1,region=eu.
+
+Add checks the file and shows the line of each error. It then shows what
+the agent gets: its commands, its credentials and its hosts. It asks before
+it keeps a file from the internet, from the standard input, or from kits.
+For kits, add also stores a grant for their permissions, so that a new
+sandbox needs no kit approval.
+
+With no terminal, add cannot ask. It shows a file from the internet with its
+digest, and stops. When the values are correct, run the command again with
+--yes and --digest. Add then refuses a file that changed after the check.
+
+The keys of an agent file are in docs/agents.md, in the section "Your own agents".
+Do not write a password or an API key in the file. Set a key with
+sandpit secret set.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--digest STRING` | Accept only a file with this digest, for example sha256:0123..., as add shows it. |
+| `--name STRING` | Name of the agent, for a kit (default: from the reference of the first kit). |
+| `--replace` | Replace the agent file with the same name. |
+| `-y, --yes` | Do not ask for a confirmation. |
+
+Examples:
+
+```console
+$ sandpit agent add ./my-agent.yaml
+$ sandpit agent add https://example.com/my-agent.yaml
+$ sandpit agent add ghcr.io/acme/agent-kit:1 --name acme
+```
+
+### sandpit agent ls
+
+List the agents.
+
+```text
+sandpit agent ls
+```
+
+Aliases: `list`.
+
+Ls shows the built-in agents and your own agents.
+
+SOURCE is "built-in", "agent file", or "changed" for a built-in agent that
+an agent file changes. TEMPLATE is "ready" when the template of the agent is
+on the host. If not, the first sandbox of the agent builds it or pulls it.
+
+### sandpit agent rm
+
+Remove agents of your own.
+
+```text
+sandpit agent rm NAME...
+```
+
+Aliases: `remove`.
+
+Rm removes the agent file of each agent, and the template that the daemon
+made from it. A built-in agent that the file changed is then as before. The
+sandboxes that exist do not change.
+
+### sandpit agent show
+
+Show an agent.
+
+```text
+sandpit agent show NAME [--yaml] [flags]
+```
+
+Show prints the commands, the template, the credentials and the hosts of an
+agent. For an agent of your own, it also prints the path of the agent file.
+
+With --yaml, show prints the agent file as the daemon has it.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--yaml` | Print the agent file. |
+
+Examples:
+
+```console
+$ sandpit agent show claude
+$ sandpit agent show my-agent --yaml > my-agent.yaml
+```
 
 ### sandpit kit
 
@@ -2327,7 +2477,7 @@ Options:
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
 | `--no-cache` | Run each step again, and do not use the build cache. |
-| `--official STRING` | Build the official agent template NAME (claude-code, codex, copilot, docker-agent, gemini, kiro, opencode), or the template of the agent NAME. |
+| `--official STRING` | Build the official agent template NAME (antigravity, claude-code, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi), or the template of the agent NAME. |
 | `--pull` | Look for new FROM images in the registries, also when the host has the images. |
 | `--secret STRING` | Build secret for RUN --mount=type=secret: id=ID,src=FILE or id=ID,env=NAME (repeatable). |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
@@ -4432,7 +4582,8 @@ Uninstall removes all that Sandpit keeps for your user:
   - the sandboxes and their disks
   - the templates, the kits and their volumes, and the registry mirror
   - the secrets, also the ones in the keychain
-  - the settings, the policy, the API tokens and the saved hosts
+  - the settings, the agent files, the policy, the API tokens and the
+    saved hosts
   - the user service of the daemon, and the Include line of sandpit editor
     in ~/.ssh/config
   - the logs, and the folders of Sandpit

@@ -110,7 +110,7 @@ func TestServices(t *testing.T) {
 	if !slices.IsSorted(names) {
 		t.Errorf("Services not sorted: %v", names)
 	}
-	want := []string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
+	want := []string{"anthropic", "aws", "copilot", "cursor", "factory", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("Services = %v, want %v", names, want)
 	}
@@ -138,6 +138,8 @@ func TestServices(t *testing.T) {
 			"runtime.us-east-1.kiro.dev", "runtime.eu-central-1.kiro.dev",
 			"management.us-east-1.kiro.dev", "management.eu-central-1.kiro.dev",
 		}},
+		"cursor":  {[]string{"CURSOR_API_KEY"}, []string{"api2.cursor.sh"}},
+		"factory": {[]string{"FACTORY_API_KEY"}, []string{"api.factory.ai"}},
 	}
 	for name, w := range spec {
 		s, ok := LookupService(name)

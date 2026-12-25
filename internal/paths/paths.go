@@ -8,7 +8,7 @@
 //     environment files, the settings of the desktop app, the API tokens,
 //     the remote hosts of the CLI, the MCP server definitions, the kit
 //     grants, the credential helper references and helpers, the SSH files
-//     of the editor integration).
+//     of the editor integration, the agent files of the user).
 //   - Data: $XDG_DATA_HOME/sandpit (templates, template base disks, sandbox
 //     disks, the cache of the registry mirror, the certificates of the TLS
 //     listener, the import staging folder, the daemon ID, the kit build
@@ -194,6 +194,15 @@ func (p Paths) SandboxLogsDir() string { return filepath.Join(p.StateDir, "sandb
 // SandboxLogDir holds the logs of one sandbox: the output of its agent and
 // the log of its helper.
 func (p Paths) SandboxLogDir(id string) string { return filepath.Join(p.SandboxLogsDir(), id) }
+
+// AgentsDir holds the agent files of the user, NAME.yaml (package agentdef).
+func (p Paths) AgentsDir() string { return filepath.Join(p.ConfigDir, "agents") }
+
+// AgentBuildLog is the log file of the last build of the template of an
+// agent file. The caller checks the name of the agent.
+func (p Paths) AgentBuildLog(agent string) string {
+	return filepath.Join(p.StateDir, "agent-builds", agent+".log")
+}
 
 // HooksDir holds lifecycle hook scripts that the user adds.
 func (p Paths) HooksDir() string { return filepath.Join(p.ConfigDir, "hooks") }

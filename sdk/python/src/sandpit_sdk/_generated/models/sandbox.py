@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from ..models.display_size import DisplaySize
     from ..models.listening_port import ListeningPort
     from ..models.memory_kill import MemoryKill
+    from ..models.model_server import ModelServer
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -70,6 +71,9 @@ class Sandbox:
         mounts (list[Mount]): The host folders in the sandbox. Each source is a real path, with no symbolic links. When
             the sandbox has a workspace, the first mount is the workspace.
         created_at (datetime.datetime):
+        agent_changed (bool | Unset): True when the agent file of the agent changed after this sandbox
+            was made. The sandbox keeps the earlier values. A new sandbox
+            gets the new values. Set only in the answer of `getSandbox`.
         workspace (str | Unset): Empty for a mountless sandbox.
         error (str | Unset):
         stop_reason (str | Unset): Why the sandbox stopped, when no user stopped it. It is also
@@ -131,7 +135,7 @@ class Sandbox:
             in nanoseconds. Not set when the daemon cannot measure it.
         review (ReviewInfo | Unset): The state of a sandbox in review mode. Set only in `review` mode.
         kit (SandboxKitSummary | Unset): The kits of a sandbox. Set only for a sandbox with kits.
-        helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made to run a local MCP server.
+        helper (SandboxHelper | Unset): Set only for a helper sandbox that the daemon made.
         builder (SandboxBuilder | Unset): Set only for a builder sandbox, which builds images and can keep the build
             cache.
         network_received_bytes (int | Unset): The bytes that the sandbox received from the network since the
@@ -151,6 +155,9 @@ class Sandbox:
         pending (SandboxPending | Unset): Settings of an update that wait for the next start of the sandbox. A
             field that is not set does not change. `resources` has only the limits
             that change. `mounts` and `shadows` have the full new lists.
+        model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
+            Ollama, a server on the network, or OpenRouter.
+        ask (bool | Unset): True when the agent session keeps the permission prompts of the agent.
     """
 
     id: str
@@ -163,6 +170,7 @@ class Sandbox:
     resources: Resources
     mounts: list[Mount]
     created_at: datetime.datetime
+    agent_changed: bool | Unset = UNSET
     workspace: str | Unset = UNSET
     error: str | Unset = UNSET
     stop_reason: str | Unset = UNSET
@@ -195,6 +203,8 @@ class Sandbox:
     idle_timeout_seconds: int | Unset = UNSET
     auto_remove: bool | Unset = UNSET
     pending: SandboxPending | Unset = UNSET
+    model: ModelServer | Unset = UNSET
+    ask: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -220,6 +230,8 @@ class Sandbox:
             mounts.append(mounts_item)
 
         created_at = self.created_at.isoformat()
+
+        agent_changed = self.agent_changed
 
         workspace = self.workspace
 
@@ -335,6 +347,12 @@ class Sandbox:
         if not isinstance(self.pending, Unset):
             pending = self.pending.to_dict()
 
+        model: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.model, Unset):
+            model = self.model.to_dict()
+
+        ask = self.ask
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -351,6 +369,8 @@ class Sandbox:
                 "created_at": created_at,
             }
         )
+        if agent_changed is not UNSET:
+            field_dict["agent_changed"] = agent_changed
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
         if error is not UNSET:
@@ -415,6 +435,10 @@ class Sandbox:
             field_dict["auto_remove"] = auto_remove
         if pending is not UNSET:
             field_dict["pending"] = pending
+        if model is not UNSET:
+            field_dict["model"] = model
+        if ask is not UNSET:
+            field_dict["ask"] = ask
 
         return field_dict
 
@@ -425,6 +449,7 @@ class Sandbox:
         from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.listening_port import ListeningPort  # noqa: PLC0415
         from ..models.memory_kill import MemoryKill  # noqa: PLC0415
+        from ..models.model_server import ModelServer  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -462,6 +487,8 @@ class Sandbox:
             mounts.append(mounts_item)
 
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
+
+        agent_changed = d.pop("agent_changed", UNSET)
 
         workspace = d.pop("workspace", UNSET)
 
@@ -621,6 +648,15 @@ class Sandbox:
         else:
             pending = SandboxPending.from_dict(_pending)
 
+        _model = d.pop("model", UNSET)
+        model: ModelServer | Unset
+        if isinstance(_model, Unset):
+            model = UNSET
+        else:
+            model = ModelServer.from_dict(_model)
+
+        ask = d.pop("ask", UNSET)
+
         sandbox = cls(
             id=id,
             name=name,
@@ -632,6 +668,7 @@ class Sandbox:
             resources=resources,
             mounts=mounts,
             created_at=created_at,
+            agent_changed=agent_changed,
             workspace=workspace,
             error=error,
             stop_reason=stop_reason,
@@ -664,6 +701,8 @@ class Sandbox:
             idle_timeout_seconds=idle_timeout_seconds,
             auto_remove=auto_remove,
             pending=pending,
+            model=model,
+            ask=ask,
         )
 
         sandbox.additional_properties = d

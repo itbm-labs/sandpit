@@ -155,6 +155,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 			sb.SSHAgent = &c
 		}
 	}
+	if err := sb.Model.check(); err != nil {
+		return nil, agentState{}, fmt.Errorf("the model server is not valid: %w", err)
+	}
 	return sb, f.Agent, nil
 }
 
@@ -249,6 +252,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		p := sb.Pending.clone()
 		c.Pending = &p
 	}
+	c.Model = sb.Model.clone()
 	if sb.Clone != nil {
 		cl := *sb.Clone
 		c.Clone = &cl
@@ -284,6 +288,8 @@ func publicSandbox(sb *Sandbox) *Sandbox {
 	if c.Builder != nil {
 		c.Builder.Lease = ""
 	}
+	// The definition holds an environment too.
+	c.Definition = nil
 	if c.Kit != nil {
 		// The kit options hold host paths.
 		c.Kit.Options = nil

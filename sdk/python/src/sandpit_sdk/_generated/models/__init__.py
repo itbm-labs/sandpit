@@ -1,5 +1,12 @@
 """Contains all the data models used in inputs/outputs"""
 
+from .agent_add import AgentAdd
+from .agent_build import AgentBuild
+from .agent_info import AgentInfo
+from .agent_info_env import AgentInfoEnv
+from .agent_info_source import AgentInfoSource
+from .agent_install import AgentInstall
+from .agent_install_user import AgentInstallUser
 from .agent_session import AgentSession
 from .approval import Approval
 from .approval_answer import ApprovalAnswer
@@ -17,6 +24,7 @@ from .builder_create import BuilderCreate
 from .builder_lease import BuilderLease
 from .builder_release import BuilderRelease
 from .bundle_access_extension import BundleAccessExtension
+from .bundle_agent_extension import BundleAgentExtension
 from .bundle_disk import BundleDisk
 from .bundle_extensions import BundleExtensions
 from .bundle_kit_extension import BundleKitExtension
@@ -108,6 +116,10 @@ from .mcp_transport import McpTransport
 from .memory_kill import MemoryKill
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
+from .model_check import ModelCheck
+from .model_check_result import ModelCheckResult
+from .model_info import ModelInfo
+from .model_server import ModelServer
 from .mount import Mount
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
@@ -231,6 +243,13 @@ from .volume_usage import VolumeUsage
 from .workspace_mode import WorkspaceMode
 
 __all__ = (
+    "AgentAdd",
+    "AgentBuild",
+    "AgentInfo",
+    "AgentInfoEnv",
+    "AgentInfoSource",
+    "AgentInstall",
+    "AgentInstallUser",
     "AgentSession",
     "Approval",
     "ApprovalAnswer",
@@ -248,6 +267,7 @@ __all__ = (
     "BuilderLease",
     "BuilderRelease",
     "BundleAccessExtension",
+    "BundleAgentExtension",
     "BundleDisk",
     "BundleExtensions",
     "BundleKitExtension",
@@ -339,6 +359,10 @@ __all__ = (
     "MemoryKill",
     "MirrorClear",
     "MirrorInfo",
+    "ModelCheck",
+    "ModelCheckResult",
+    "ModelInfo",
+    "ModelServer",
     "Mount",
     "NetworkRecord",
     "NetworkRecordDecision",

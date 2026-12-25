@@ -194,8 +194,9 @@ func (g *cloneGuest) Serve(req guestproto.Request, st net.Conn) {
 		d.cmu.Lock()
 		d.signals = append(d.signals, req.Signal)
 		d.cmu.Unlock()
-		if req.Signal == "SIGTERM" {
-			// git removes the clone and exits.
+		if req.Signal == "SIGTERM" && req.ExecID == cloneExecID {
+			// git removes the clone and exits. A signal to the check
+			// does not change the exit code of a later clone.
 			d.release(128 + 15)
 		}
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true})

@@ -375,6 +375,23 @@ CASES = [
         "/v1/system/sinks/otlp/credential",
     ),
     Case("list_driver_plugins", 200, lambda s: s.driver_plugins(), "/v1/system/plugins"),
+    Case("list_agents", 200, lambda s: s.list_agents(), "/v1/agents"),
+    Case("get_agent", 200, lambda s: s.agent("claude"), "/v1/agents/claude"),
+    Case(
+        "add_agent",
+        201,
+        lambda s: s.add_agent({"definition": "version: 1", "replace": True}),
+        "/v1/agents",
+        body={"definition": "version: 1", "replace": True},
+    ),
+    Case("remove_agent", 204, lambda s: s.remove_agent("mine"), "/v1/agents/mine"),
+    Case(
+        "check_model",
+        200,
+        lambda s: s.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list": True}),
+        "/v1/models/check",
+        body={"agent": "claude", "model": {"provider": "ollama"}, "list": True},
+    ),
     Case("list_kits", 200, lambda s: s.list_kits(), "/v1/kits"),
     Case("pull_kit", 202, lambda s: s.pull_kit("ghcr.io/x/kit:1"), "/v1/kits/pull", body={"ref": "ghcr.io/x/kit:1"}),
     Case(

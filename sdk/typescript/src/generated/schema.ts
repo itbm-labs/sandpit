@@ -1551,6 +1551,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the agents.
+         * @description Lists the agents that `createSandbox` accepts, sorted by name: the
+         *     built-in agents and the agents of the user. An agent of the user
+         *     comes from an agent file (`addAgent`). A file with the name of a
+         *     built-in agent changes that agent.
+         *
+         *     The texts of an agent file can come from the internet, so they are
+         *     untrusted. Show them only as escaped text.
+         */
+        get: operations["listAgents"];
+        put?: never;
+        /**
+         * Add an agent of the user.
+         * @description Checks an agent file and keeps it on the daemon host. New sandboxes
+         *     can then use the agent. The sandboxes that exist do not change.
+         *
+         *     The file gives the agent network hosts, credential services and
+         *     commands. Before a client sends a file that the user did not write,
+         *     it must show them (`AgentInfo`) and ask the user. It must also show
+         *     the content of `files` and `workspace_trust`, and refuse an image or
+         *     a kit in a path of the daemon host (`oci-layout:`,
+         *     `docker-archive:`).
+         *
+         *     A file that is not valid gives `invalid_argument`. The message has
+         *     the line and the column of the first errors. When an agent file with
+         *     the same name exists, the answer is `conflict`, unless `replace` is
+         *     true.
+         */
+        post: operations["addAgent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/models/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a model server for an agent.
+         * @description Does the check of `createSandbox` for the model server of a new
+         *     sandbox, and makes no sandbox. The answer has the server and the
+         *     model that the sandbox gets, and the models of the server.
+         *
+         *     The error is the error of the create: `unavailable` when the server
+         *     does not answer, and `invalid_argument` when it does not have the
+         *     model or when the agent cannot use it. The message names the server
+         *     and the model. As for `createSandbox`, a server that is not
+         *     OpenRouter with its usual URL needs a token with the scope `admin`.
+         */
+        post: operations["checkModel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the agent, for example `claude`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one agent.
+         * @description Also returns the text of the agent file, in `definition`.
+         */
+        get: operations["getAgent"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove the agent file of an agent.
+         * @description Removes the file, and the templates that the daemon made from it and
+         *     that no sandbox uses. The sandboxes that exist keep the agent. A
+         *     built-in agent that the file changed gets its own values back. A
+         *     built-in agent with no agent file gives `not_found`.
+         */
+        delete: operations["removeAgent"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/kits": {
         parameters: {
             query?: never;
@@ -2284,7 +2385,7 @@ export interface components {
             disk_bytes?: number;
         };
         SandboxCreate: {
-            /** @description Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`. */
+            /** @description Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`). */
             agent: string;
             /** @description Sandbox name. The default is `<agent>-<workspace folder name>`. */
             name?: string;
@@ -2337,9 +2438,11 @@ export interface components {
              *     host does not have it. `always` pulls it each time, and the
              *     create fails when the pull fails. `never` does not pull it: the
              *     create fails with `not_found` when the host does not have it.
-             *     The daemon never pulls an official agent template. A sandbox
-             *     with kits has no pull policy, and a request that finds a sandbox
-             *     that exists pulls nothing.
+             *     The daemon never pulls an official agent template. For an agent
+             *     file with install lines, the value is for the base image, when
+             *     the daemon makes the template. A sandbox with kits has no pull
+             *     policy, and a request that finds a sandbox that exists pulls
+             *     nothing.
              * @default missing
              * @enum {string}
              */
@@ -2415,6 +2518,23 @@ export interface components {
              * @default false
              */
             auto_remove?: boolean;
+            /**
+             * @description The model server that the agent uses, in the place of its own
+             *     model service. It is fixed at create. With no `model`, the
+             *     setting `agent_models` applies. The provider `none` selects the
+             *     model service of the agent. The daemon asks the server for its
+             *     models, and the create fails when the server does not answer or
+             *     does not have the model. A server that is not OpenRouter with
+             *     its usual URL needs a token with the scope `admin`.
+             */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description Keep the permission prompts of the agent in its agent session.
+             *     With no `ask`, a new sandbox gets the value of the setting
+             *     `agent_ask`, and a sandbox that exists keeps its value. A create
+             *     that uses a stopped sandbox changes the value.
+             */
+            ask?: boolean;
         };
         /**
          * @description Makes the sandbox a builder sandbox for one build of an image. The
@@ -2544,6 +2664,68 @@ export interface components {
             message: string;
         };
         /**
+         * @description A model server for an agent: a server on the daemon host, for example
+         *     Ollama, a server on the network, or OpenRouter.
+         */
+        ModelServer: {
+            /**
+             * @description The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+             *     `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+             *     create, an empty value selects the provider of the setting
+             *     `agent_models`, and `none` selects the model service of the agent.
+             */
+            provider?: string;
+            /**
+             * @description The name of the model on the server. In a create, an empty value
+             *     selects the only model of a local server.
+             */
+            name?: string;
+            /**
+             * @description The URL of the server, as a program on the daemon host uses it,
+             *     for example `http://localhost:11434`. In a create, an empty value
+             *     selects the usual address of the provider.
+             */
+            base_url?: string;
+            /**
+             * @description The context window of the model in tokens. In a create, 0 selects
+             *     the value that the server tells. Not set in a sandbox when the
+             *     daemon does not know it.
+             */
+            context_window?: number;
+        };
+        ModelCheck: {
+            /** @description The name of the agent, as in `createSandbox`. */
+            agent: string;
+            /** @description The model server, as in `createSandbox`. */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description Get only the models of the server. A model name that is empty,
+             *     or that the server does not have, is then no error.
+             * @default false
+             */
+            list?: boolean;
+        };
+        ModelCheckResult: {
+            /**
+             * @description The model server of a new sandbox. Not set when the agent uses
+             *     its own model service.
+             */
+            model?: components["schemas"]["ModelServer"];
+            /**
+             * @description The models of the server. Not set when the server does not give
+             *     them, for example because the list needs a key. The names come
+             *     from the server, so they are untrusted.
+             */
+            models?: components["schemas"]["ModelInfo"][];
+            /** @description The warnings that the new sandbox gets. */
+            warnings?: string[];
+        };
+        ModelInfo: {
+            name: string;
+            /** @description The context window in tokens. Not set when the server does not tell it. */
+            context_window?: number;
+        };
+        /**
          * @description SSH agent forwarding for a sandbox. The settings are fixed when the
          *     sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
          *     keys in `keys`. The private keys stay in the agent of the host.
@@ -2582,6 +2764,12 @@ export interface components {
             id: string;
             name: string;
             agent: string;
+            /**
+             * @description True when the agent file of the agent changed after this sandbox
+             *     was made. The sandbox keeps the earlier values. A new sandbox
+             *     gets the new values. Set only in the answer of `getSandbox`.
+             */
+            agent_changed?: boolean;
             /** @description Empty for a mountless sandbox. */
             workspace?: string;
             mode: components["schemas"]["WorkspaceMode"];
@@ -2708,6 +2896,10 @@ export interface components {
             /** @description The daemon removes the sandbox when it stops. */
             auto_remove?: boolean;
             pending?: components["schemas"]["SandboxPending"];
+            /** @description The model server of the agent. Not set when the agent uses its own model service. */
+            model?: components["schemas"]["ModelServer"];
+            /** @description True when the agent session keeps the permission prompts of the agent. */
+            ask?: boolean;
         };
         TemplateRef: {
             ref: string;
@@ -3657,6 +3849,117 @@ export interface components {
             /** @enum {string} */
             status: "stopping";
         };
+        /**
+         * @description An agent that `createSandbox` accepts. The texts of an agent of the
+         *     user come from its agent file, so they are untrusted. Show them only
+         *     as escaped text.
+         */
+        AgentInfo: {
+            name: string;
+            /** @description One line that tells what the agent is. It can be empty. */
+            description: string;
+            /**
+             * @description `builtin`: an agent of this Sandpit version. `user`: the agent has an agent file of the user.
+             * @enum {string}
+             */
+            source: "builtin" | "user";
+            /** @description True when the agent file changes the built-in agent with the same name. */
+            overrides?: boolean;
+            /** @description The built-in agent that gives the values that the agent file does not set. */
+            extends?: string;
+            /** @description The path of the agent file on the daemon host. */
+            file?: string;
+            /**
+             * @description Why the agent file is not valid, with the line and the column of
+             *     the first errors. A create with the agent then fails, and the
+             *     other fields have no values of the file.
+             */
+            error?: string;
+            /**
+             * @description The reference of the template of a new sandbox. Not set for an
+             *     agent that kits make.
+             */
+            template?: string;
+            /** @description True when the settings (`agents.<name>`) or the agent file give the template, and not Sandpit. */
+            custom_template: boolean;
+            /**
+             * @description True when the template is on the host. If not, the next create
+             *     makes it or pulls it.
+             */
+            template_ready: boolean;
+            /** @description The ID of the template. Set only when `template_ready` is true. */
+            template_id?: string;
+            /**
+             * @description The name of the official template that must be built before a
+             *     create with the agent (`sandpit template build --official`). The
+             *     CLI builds it at `sandpit run`. Not set when the host has it, or
+             *     when the agent does not need it.
+             */
+            official_template?: string;
+            /** @description The start command, with the permission flags. */
+            command?: string[];
+            /**
+             * @description The command that runs the agent for one task, with no terminal.
+             *     The item `{prompt}` stands for the task. Not set for an agent
+             *     with no such command.
+             */
+            prompt?: string[];
+            /**
+             * @description The arguments after the start command that open the last
+             *     conversation. Set only when the agent file gives them.
+             */
+            resume?: string[];
+            /** @description The flags that let the agent work with no question to the user. They are a part of `command` and of `prompt`. */
+            permission_flags?: string[];
+            /** @description True when a sandbox can keep the permission prompts of the agent (`ask` of `createSandbox`). */
+            can_ask?: boolean;
+            /**
+             * @description The model providers that a sandbox can give the agent (`model` of
+             *     `createSandbox`). Not set when the agent cannot use another model
+             *     server.
+             */
+            model_providers?: string[];
+            /** @description The credential services of the agent. */
+            services?: string[];
+            /** @description The host patterns that the network policy allows for the agent. */
+            hosts?: string[];
+            /** @description The environment variables that the agent gives the sandbox. */
+            env?: {
+                [key: string]: string;
+            };
+            /** @description The kits of an agent that kits make, with the workload kit first. */
+            kits?: components["schemas"]["KitRefArgs"][];
+            build?: components["schemas"]["AgentBuild"];
+            /** @description The paths of the files that the agent file writes into the home folder of the agent. */
+            files?: string[];
+            /** @description The text of the agent file. Set only in the answers of `getAgent` and `addAgent`. */
+            definition?: string;
+        };
+        /** @description How the daemon makes the template of an agent file at the first use. */
+        AgentBuild: {
+            /** @description The base image of the agent file. Not set when the file has none. */
+            base?: string;
+            /** @description The shell lines that install the agent, in this order. */
+            install: components["schemas"]["AgentInstall"][];
+            /** @description The host patterns that the build can reach, in addition to the network policy. */
+            hosts?: string[];
+        };
+        AgentInstall: {
+            run: string;
+            /** @enum {string} */
+            user: "root" | "agent";
+        };
+        AgentAdd: {
+            /** @description The text of the agent file (YAML or JSON), at most 256 KiB. */
+            definition: string;
+            /** @description Where the file comes from, for example its URL. A comment at the start of the stored file has it. */
+            origin?: string;
+            /**
+             * @description Replace the agent file with the same name.
+             * @default false
+             */
+            replace?: boolean;
+        };
         /** @description A kit reference and the build arguments of the kit. */
         KitRefArgs: {
             /** @description A registry reference, for example `docker.io/acme/kit:1`, or `oci-layout:PATH[:TAG]` on the daemon host. */
@@ -3960,13 +4263,16 @@ export interface components {
         HostMountList: {
             items: components["schemas"]["HostMount"][];
         };
-        /** @description Set only for a helper sandbox that the daemon made to run a local MCP server. */
+        /** @description Set only for a helper sandbox that the daemon made. */
         SandboxHelper: {
-            /** @enum {string} */
-            kind: "mcp";
+            /**
+             * @description `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
+             * @enum {string}
+             */
+            kind: "mcp" | "build";
             /** @description The name of the sandbox that uses the helper. */
             parent: string;
-            /** @description The MCP server, as `<scope>/<name>`. */
+            /** @description The MCP server, as `<scope>/<name>`. Empty for the kind `build`. */
             server: string;
         };
         /**
@@ -4161,6 +4467,7 @@ export interface components {
         BundleExtensions: {
             kit?: components["schemas"]["BundleKitExtension"];
             access?: components["schemas"]["BundleAccessExtension"];
+            agent?: components["schemas"]["BundleAgentExtension"];
         };
         /**
          * @description Set for a sandbox that was created with `credentials: false` or
@@ -4172,6 +4479,20 @@ export interface components {
             no_credentials?: boolean;
             /** @default false */
             no_mcp?: boolean;
+        };
+        /** @description The settings of the agent of a sandbox in a move bundle. */
+        BundleAgentExtension: {
+            /**
+             * @description The SHA-256 of the values of the agent file that the sandbox was
+             *     made with. The bundle does not have the file. A target that has
+             *     no file for the agent gives the problem `agent_unknown`, and a
+             *     target with another file gives a warning.
+             */
+            file_sha256?: string;
+            /** @description The model server of the agent. A server on localhost is then a server on the target host. */
+            model?: components["schemas"]["ModelServer"];
+            /** @description True when the agent keeps its permission prompts. */
+            ask?: boolean;
         };
         /**
          * @description The first member of a move bundle (`sandpit-move.json`, at most
@@ -6549,6 +6870,130 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Operation"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfo"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    addAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAdd"];
+            };
+        };
+        responses: {
+            /** @description The agent. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    checkModel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelCheck"];
+            };
+        };
+        responses: {
+            /** @description The model server. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCheckResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the agent, for example `claude`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfo"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    removeAgent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the agent, for example `claude`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agent file is removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

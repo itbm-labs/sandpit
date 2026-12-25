@@ -28,6 +28,7 @@ import (
 
 	"golang.org/x/net/http/httpproxy"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/approvals"
 	"github.com/itbm-labs/sandpit/internal/audit"
 	"github.com/itbm-labs/sandpit/internal/backend"
@@ -469,6 +470,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	go rateLimits.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
+	userAgents := agentdef.NewStore(p.AgentsDir())
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
 		Settings:  d.live.Get,
@@ -507,6 +509,11 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		AskKit:    d.appr.AskKit,
 		// The limits of the organisation policy for each create and start.
 		Org: d.org.Constraints,
+		// The agent files of the user.
+		Agents: userAgents,
+		// The check of a model server connects as the gateway does.
+		UpstreamProxy: proxy,
+		UpstreamRoots: roots,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("start the sandbox manager: %w", err)
@@ -531,6 +538,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Bus:      d.bus,
 		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
 		Logger:   log.With("part", "mcp"),
+		// A server can name the agents of the user.
+		UserAgent: userAgents.Has,
 	}, log); svc != nil {
 		d.mcp = svc
 		gw.SetMCP(svc)

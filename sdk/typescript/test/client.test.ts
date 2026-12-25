@@ -281,6 +281,30 @@ describe("client on a Unix socket", () => {
     }
   });
 
+  it("adds, reads and removes an agent file", async () => {
+    const definition = "version: 1\nname: sdk-agent\nimage: acme/agent:1\ncommand: [agent]\npermission_flags: [--yes]\n";
+    const agent = await sp.addAgent({ definition, origin: "a test" });
+    expect(agent).toMatchObject({ name: "sdk-agent", source: "user", command: ["agent", "--yes"] });
+    expect((await sp.agent("sdk-agent")).definition).toBe(definition);
+    const names = (await sp.listAgents()).map((a) => a.name);
+    expect(names).toEqual(expect.arrayContaining(["claude", "shell", "sdk-agent"]));
+    expect(isConflict(await sp.addAgent({ definition }).catch((e: unknown) => e))).toBe(true);
+    const bad = await sp.addAgent({ definition: "version: 1\nname: sdk-agent\ncomand: [x]\n", replace: true }).catch((e: unknown) => e);
+    expect((bad as SandpitError).code).toBe(Code.Invalid);
+    expect((bad as SandpitError).message).toContain("3:1");
+    await sp.removeAgent("sdk-agent");
+    expect((await sp.agent("sdk-agent").catch((e: unknown) => e)) as SandpitError).toMatchObject({ code: Code.NotFound });
+  });
+
+  it("checks a model server", async () => {
+    const all = await sp.checkModel({ agent: "claude", model: { provider: "ollama" }, list: true });
+    expect(all.models?.map((m) => m.name)).toEqual(["coder:30b", "tiny:latest"]);
+    const one = await sp.checkModel({ agent: "claude", model: { provider: "ollama", name: "coder:30b" } });
+    expect(one.model).toMatchObject({ base_url: "http://localhost:11434", context_window: 65536 });
+    const bad = await sp.checkModel({ agent: "claude", model: { provider: "vllm", name: "coder" } }).catch((e: unknown) => e);
+    expect((bad as SandpitError).message).toContain("does not answer");
+  });
+
   it("lists and answers an approval", async () => {
     const list = await sp.listApprovals();
     expect(list.map((a) => a.id)).toContain("ap-sdk-1");

@@ -99,6 +99,12 @@ network:
   upstream_proxy: http://proxy.example.com:3128
 agents:
   claude: registry.example.com/team/claude-code:1
+agent_models:
+  opencode:
+    provider: ollama
+    name: coder:30b
+agent_ask:
+  claude: true
 ssh_agent:
   socket: ""
 file_events:
@@ -165,7 +171,13 @@ drivers:
 | `decision_hooks` | empty | Decision hooks for connections that no rule matches. Each entry has `exec` (the absolute path of a program) or `url` (an `http` or `https` URL), and an optional `timeout` (default 2 seconds). A change applies at the next start of the daemon. See [Decision hooks](#decision-hooks) and [Decision hooks](network-policy.md#decision-hooks) in the page about the network policy. |
 | `network.upstream_ca_file` | empty | A PEM file with more trusted CA certificates for upstream TLS, for example for a company TLS proxy. The gateway trusts these certificates. Each guest also trusts them, because the company proxy signs the connections that the gateway does not intercept. A change applies at the next start of the daemon. |
 | `network.upstream_proxy` | empty | The proxy for outbound connections, for example `http://proxy.example.com:3128`. The URL starts with `http://` or `https://`: the gateway does not support SOCKS proxies. Empty means the `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` variables of the daemon. |
-| `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. |
+| `agents` | empty | A map from an agent name to a template reference. It changes the default template of the agent. To change more than the template, use an agent file. See [Change a built-in agent](agents.md#change-a-built-in-agent). |
+| `agent_models` | empty | A map from an agent name to the model server of its new sandboxes. The name `"*"` is for each agent that has no entry of its own; put it in quotes in YAML. Each entry has the keys `agent_models.*` below. At most 64 entries. A change has an effect at once for new sandboxes. See [Local models](local-models.md). |
+| `agent_models.<agent>.provider` | none | `ollama`, `lmstudio`, `llamacpp`, `vllm`, `openai-compatible`, `anthropic-compatible` or `openrouter`. `none` means the model service of the agent. The entry then has no other key. |
+| `agent_models.<agent>.name` | empty | The name of the model on the server. Empty means the only model of the server. |
+| `agent_models.<agent>.base_url` | empty | The URL of the server, as a program on the host uses it. Empty means the usual address of the provider. The compatible providers need a URL. Do not write a key in the URL. |
+| `agent_models.<agent>.context_window` | `0` | The context window of the model in tokens. `0` means the value that the server gives. |
+| `agent_ask` | empty | A map from an agent name to `true` or `false`. With `true`, the agent keeps its permission prompts in new sandboxes. The name `"*"` is for each agent that has no entry of its own. At most 64 entries. A change has an effect at once for new sandboxes. See [Permission prompts](agents.md#permission-prompts). |
 | `ssh_agent.socket` | empty | The socket of the SSH agent on the host that the daemon forwards to sandboxes. Empty means the first socket of a fixed list that passes the checks of the daemon. The daemon does not read `SSH_AUTH_SOCK`. Give an absolute path. The daemon reads the value for each new guest connection, so a change has an effect at once, also for running sandboxes. See [The SSH agent socket of the host](credentials.md#the-ssh-agent-socket-of-the-host). |
 | `file_events.enabled` | `true` | Replay the file events of the host in the guest, for a workspace in direct mode. Then programs in the guest that watch files see the changes that you make on the host. In review mode on Linux hosts, with gVisor or a microVM backend, the setting makes the sandbox look for changed files again (see [Limits of review mode](workspaces.md#limits-of-review-mode) and [Host changes in a microVM](workspaces.md#host-changes-in-a-microvm)). A change applies at the next start of a sandbox. A running sandbox keeps the value of its start, also when the daemon restarts. See [File watchers](workspaces.md#file-watchers). |
 | `file_events.max_watches` | `65536` | The maximum number of folders that the daemon watches for each sandbox, from 1 to 1048576. The daemon also watches at most a quarter of the host limit `fs.inotify.max_user_watches` for each sandbox. Above the lower number, the sandbox gets the `file-events` limitation. A change applies at the next start of a sandbox. This key does not apply on macOS. See [Large workspaces](workspaces.md#large-workspaces). |
@@ -566,9 +578,9 @@ On Linux and macOS, Sandpit follows the XDG base directory specification.
 
 | Folder | Default | Contents |
 | --- | --- | --- |
-| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
+| Config | `$XDG_CONFIG_HOME/sandpit`, else `~/.config/sandpit` | `settings.yaml`, `policy.yaml`, `ca.pem`, `secrets.json`, `secrets-index.json`, `custom-secrets.json`, `env-trust.json`, `desktop.yaml`, `agents/`, `hooks/`, `tokens.json`, `hosts.yaml`, `mcp.yaml`, `kit-grants.json`, `secret-helpers.json`, `helpers/`, `ssh/` |
 | Data | `$XDG_DATA_HOME/sandpit`, else `~/.local/share/sandpit` | `templates/`, `sandboxes/`, `mirror/`, `remote-tls/`, `import/`, `daemon-id`, `kit-builds.json`, `volumes/`, `host-mounts/`, `plugins/` |
-| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json` |
+| State | `$XDG_STATE_HOME/sandpit`, else `~/.local/state/sandpit` | `audit.jsonl`, `sandpitd.log`, `oauth-placeholders.json`, `org-policy.json`, `agent-builds/` |
 | Runtime | `$XDG_RUNTIME_DIR/sandpit`, else `/run/user/<uid>/sandpit` if `/run/user/<uid>` is your folder, else `/tmp/sandpit-<uid>` | `sandpitd.sock`, `sandpitd-remote.sock`, `sandpitd.pid`, `sb/` |
 
 The daemon makes the folders with mode 0700. It does not start if the
@@ -627,6 +639,7 @@ read the XDG variables there.
 | `<config>/custom-secrets.json` | The definitions of the custom secrets, with no values: the scope, the name, the host, the variables and the prefix of each one. Mode 0600. See [Custom secrets](credentials.md#custom-secrets). |
 | `<config>/env-trust.json` | The environment files (`sandpit.yaml`) that you trust: the absolute path and the SHA-256 digest of each file. Mode 0600. |
 | `<config>/desktop.yaml` | The settings of the desktop app. The daemon does not read this file. See [The settings of the desktop app](#the-settings-of-the-desktop-app). |
+| `<config>/agents/` | The [agent files](agents.md#your-own-agents), one `NAME.yaml` for each agent of your own. You can edit them. |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
 | `<config>/tokens.json` | The API tokens of the daemon: the ID, the name, the scope and a SHA-256 hash of each token, with no token value. Mode 0600. |
 | `<config>/hosts.yaml` | The remote hosts of the CLI: the name and the URL of each host, and the references of its credentials in the secret store. It holds no token or private key. |
@@ -653,6 +666,7 @@ read the XDG variables there.
 | `<state>/version-check.json` | The time of the last check of the CLI for a daemon with another version. |
 | `<state>/oauth-placeholders.json` | The OAuth placeholders that the daemon gave to the sandboxes, with no tokens. The tokens stay in the secret store. Mode 0600. |
 | `<state>/org-policy.json` | The state of the organisation policy: the digest and the serial of the last good policy bundle. |
+| `<state>/agent-builds/NAME.log` | The output of the last build of the template of an agent file. |
 | `<runtime>/sandpitd.sock` | The API socket, mode 0600. |
 | `<runtime>/sandpitd-remote.sock` | The remote socket (`remote.ssh`). Each request on it needs a token. On Windows, it is the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>`. |
 | `<runtime>/sandpitd.pid` | The process ID of the daemon. |

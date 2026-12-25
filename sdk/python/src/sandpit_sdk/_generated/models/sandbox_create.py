@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.display_size import DisplaySize
     from ..models.kit_options import KitOptions
     from ..models.kit_ref_args import KitRefArgs
+    from ..models.model_server import ModelServer
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -31,8 +32,9 @@ T = TypeVar("T", bound="SandboxCreate")
 class SandboxCreate:
     """
     Attributes:
-        agent (str): Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent`
-            or `shell`.
+        agent (str): Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`,
+            `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user
+            (`listAgents`).
         name (str | Unset): Sandbox name. The default is `<agent>-<workspace folder name>`.
         workspace (str | Unset): Absolute host path of the primary workspace. Empty for a mountless sandbox.
         mode (WorkspaceMode | Unset): `direct`, `mountless`, `clone` and `review` are available.
@@ -91,9 +93,11 @@ class SandboxCreate:
             host does not have it. `always` pulls it each time, and the
             create fails when the pull fails. `never` does not pull it: the
             create fails with `not_found` when the host does not have it.
-            The daemon never pulls an official agent template. A sandbox
-            with kits has no pull policy, and a request that finds a sandbox
-            that exists pulls nothing.
+            The daemon never pulls an official agent template. For an agent
+            file with install lines, the value is for the base image, when
+            the daemon makes the template. A sandbox with kits has no pull
+            policy, and a request that finds a sandbox that exists pulls
+            nothing.
              Default: SandboxCreatePull.MISSING.
         allow_network (list[str] | Unset): Hosts that the sandbox can connect to, as in a network rule, for
             example `api.example.com`, `*.example.com` or
@@ -147,6 +151,12 @@ class SandboxCreate:
             are not applied. It does not work with the restart policy
             `unless-stopped`.
              Default: False.
+        model (ModelServer | Unset): A model server for an agent: a server on the daemon host, for example
+            Ollama, a server on the network, or OpenRouter.
+        ask (bool | Unset): Keep the permission prompts of the agent in its agent session.
+            With no `ask`, a new sandbox gets the value of the setting
+            `agent_ask`, and a sandbox that exists keeps its value. A create
+            that uses a stopped sandbox changes the value.
     """
 
     agent: str
@@ -179,6 +189,8 @@ class SandboxCreate:
     restart_policy: RestartPolicy | Unset = UNSET
     idle_timeout_seconds: int | Unset = UNSET
     auto_remove: bool | Unset = False
+    model: ModelServer | Unset = UNSET
+    ask: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -287,6 +299,12 @@ class SandboxCreate:
 
         auto_remove = self.auto_remove
 
+        model: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.model, Unset):
+            model = self.model.to_dict()
+
+        ask = self.ask
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -352,6 +370,10 @@ class SandboxCreate:
             field_dict["idle_timeout_seconds"] = idle_timeout_seconds
         if auto_remove is not UNSET:
             field_dict["auto_remove"] = auto_remove
+        if model is not UNSET:
+            field_dict["model"] = model
+        if ask is not UNSET:
+            field_dict["ask"] = ask
 
         return field_dict
 
@@ -361,6 +383,7 @@ class SandboxCreate:
         from ..models.display_size import DisplaySize  # noqa: PLC0415
         from ..models.kit_options import KitOptions  # noqa: PLC0415
         from ..models.kit_ref_args import KitRefArgs  # noqa: PLC0415
+        from ..models.model_server import ModelServer  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -500,6 +523,15 @@ class SandboxCreate:
 
         auto_remove = d.pop("auto_remove", UNSET)
 
+        _model = d.pop("model", UNSET)
+        model: ModelServer | Unset
+        if isinstance(_model, Unset):
+            model = UNSET
+        else:
+            model = ModelServer.from_dict(_model)
+
+        ask = d.pop("ask", UNSET)
+
         sandbox_create = cls(
             agent=agent,
             name=name,
@@ -531,6 +563,8 @@ class SandboxCreate:
             restart_policy=restart_policy,
             idle_timeout_seconds=idle_timeout_seconds,
             auto_remove=auto_remove,
+            model=model,
+            ask=ask,
         )
 
         sandbox_create.additional_properties = d

@@ -23,11 +23,13 @@ export const API_VERSION = "1.0.0";
 
 /** The operations of the API, by operationId. */
 export const operations = {
+  addAgent: { method: "POST", path: "/v1/agents", scope: "admin", idempotencyKey: true },
   answerApproval: { method: "POST", path: "/v1/approvals/{id}", scope: "admin", idempotencyKey: false },
   applySandboxChanges: { method: "POST", path: "/v1/sandboxes/{id}/apply", scope: "run", idempotencyKey: true },
   approveMcpServer: { method: "POST", path: "/v1/mcp/servers/{scope}/{name}/approve", scope: "admin", idempotencyKey: true },
   attachExec: { method: "GET", path: "/v1/execs/{id}/attach", scope: "run", idempotencyKey: false },
   cancelOperation: { method: "DELETE", path: "/v1/operations/{id}", scope: "run", idempotencyKey: false },
+  checkModel: { method: "POST", path: "/v1/models/check", scope: "run", idempotencyKey: false },
   checkPolicy: { method: "POST", path: "/v1/policy/check", scope: "read", idempotencyKey: false },
   checkSandboxImport: { method: "POST", path: "/v1/sandboxes/import/check", scope: "admin", idempotencyKey: true },
   clearBuildCache: { method: "DELETE", path: "/v1/system/build-cache", scope: "admin", idempotencyKey: false },
@@ -49,6 +51,7 @@ export const operations = {
   deleteToken: { method: "DELETE", path: "/v1/tokens/{id}", scope: "admin", idempotencyKey: false },
   exportSandbox: { method: "GET", path: "/v1/sandboxes/{id}/export", scope: "admin", idempotencyKey: false },
   exportTemplate: { method: "GET", path: "/v1/templates/{id}/archive", scope: "admin", idempotencyKey: false },
+  getAgent: { method: "GET", path: "/v1/agents/{name}", scope: "read", idempotencyKey: false },
   getDaemonProfile: { method: "GET", path: "/v1/system/profile", scope: "admin", idempotencyKey: false },
   getDaemonSettings: { method: "GET", path: "/v1/system/settings", scope: "read", idempotencyKey: false },
   getDiskUsage: { method: "GET", path: "/v1/system/df", scope: "read", idempotencyKey: false },
@@ -76,6 +79,7 @@ export const operations = {
   importSandbox: { method: "POST", path: "/v1/sandboxes/import", scope: "admin", idempotencyKey: true },
   importTemplate: { method: "POST", path: "/v1/templates/import", scope: "run", idempotencyKey: true },
   inspectKit: { method: "POST", path: "/v1/kits/inspect", scope: "read", idempotencyKey: true },
+  listAgents: { method: "GET", path: "/v1/agents", scope: "read", idempotencyKey: false },
   listApprovals: { method: "GET", path: "/v1/approvals", scope: "read", idempotencyKey: false },
   listDriverPlugins: { method: "GET", path: "/v1/system/plugins", scope: "read", idempotencyKey: false },
   listEventSinks: { method: "GET", path: "/v1/system/sinks", scope: "read", idempotencyKey: false },
@@ -108,6 +112,7 @@ export const operations = {
   recreateSandbox: { method: "POST", path: "/v1/sandboxes/{id}/recreate", scope: "run", idempotencyKey: true },
   releaseBuilder: { method: "POST", path: "/v1/sandboxes/{id}/release", scope: "run", idempotencyKey: false },
   reloadOrgPolicy: { method: "POST", path: "/v1/policy/org/reload", scope: "admin", idempotencyKey: true },
+  removeAgent: { method: "DELETE", path: "/v1/agents/{name}", scope: "admin", idempotencyKey: false },
   removeHostMount: { method: "DELETE", path: "/v1/kits/host-mounts/{id}", scope: "run", idempotencyKey: false },
   removeKit: { method: "DELETE", path: "/v1/kits/{id}", scope: "run", idempotencyKey: false },
   removeVolume: { method: "DELETE", path: "/v1/volumes/{name}", scope: "run", idempotencyKey: false },

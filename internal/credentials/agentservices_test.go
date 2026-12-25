@@ -27,8 +27,8 @@ func agentSandbox(t *testing.T, svcs []string, values map[string]string) (*Sandb
 	return sb, NewInjector(newTestStore(t, values))
 }
 
-// TestAgentServiceHosts checks the hosts that the copilot and kiro
-// services bind.
+// TestAgentServiceHosts checks the hosts that the services of one agent
+// bind.
 func TestAgentServiceHosts(t *testing.T) {
 	tests := []struct {
 		service string
@@ -61,6 +61,13 @@ func TestAgentServiceHosts(t *testing.T) {
 		{"kiro", "telemetry.us-east-1.kiro.dev", false},
 		{"kiro", "client-telemetry.us-east-1.amazonaws.com", false},
 		{"kiro", "app.kiro.dev", false},
+		{"cursor", "api2.cursor.sh", true},
+		{"cursor", "api3.cursor.sh", false},
+		{"cursor", "agent.api5.cursor.sh", false},
+		{"cursor", "cursor.com", false},
+		{"factory", "api.factory.ai", true},
+		{"factory", "telemetry.factory.ai", false},
+		{"factory", "app.factory.ai", false},
 	}
 	for _, tt := range tests {
 		h, port := splitRequestHost(tt.host)
@@ -117,7 +124,7 @@ func TestAgentPlaceholders(t *testing.T) {
 	for _, s := range Services() {
 		prefixes[s.Name] = strings.TrimSuffix(s.PlaceholderFormat, "%s")
 	}
-	for _, n := range []string{"copilot", "kiro"} {
+	for _, n := range []string{"copilot", "kiro", "cursor", "factory"} {
 		for o, p := range prefixes {
 			if o != n && (strings.HasPrefix(p, prefixes[n]) || strings.HasPrefix(prefixes[n], p)) {
 				t.Errorf("the prefixes of %s (%q) and %s (%q) overlap", n, prefixes[n], o, p)
@@ -456,5 +463,25 @@ func TestSelectOwnerKeeps(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer "+placeholder(sb, "copilot"))
 	if got := names(selectOwner(req, ownersOf("api.github.com"), "api.github.com", 443)); !slices.Equal(got, []string{"copilot", "c2"}) {
 		t.Errorf("api.github.com: owners %v", got)
+	}
+}
+
+// TestInjectFactory checks the bearer injection of the factory service.
+func TestInjectFactory(t *testing.T) {
+	const real = "fk-REALFACTORYREALFACTORY"
+	sb, inj := agentSandbox(t, []string{"factory"}, map[string]string{"factory": real})
+	r := httptest.NewRequest("POST", "https://api.factory.ai/api/llm/a/v1/messages", strings.NewReader("{}"))
+	r.Header.Set("Authorization", "Bearer "+placeholder(sb, "factory"))
+	if m, err := inj.Prepare(r, sb, "api.factory.ai", true); m != nil || err != nil {
+		t.Fatalf("misuse %v, err %v", m, err)
+	}
+	if got := r.Header.Values("Authorization"); !slices.Equal(got, []string{"Bearer " + real}) {
+		t.Errorf("authorization %q", got)
+	}
+	// The telemetry host is not bound.
+	r = httptest.NewRequest("POST", "https://telemetry.factory.ai/api/ingest", nil)
+	r.Header.Set("Authorization", "Bearer "+placeholder(sb, "factory"))
+	if m, err := inj.Prepare(r, sb, "telemetry.factory.ai", true); err != nil || m == nil || m.Service != "factory" {
+		t.Errorf("telemetry host: misuse %v, err %v", m, err)
 	}
 }

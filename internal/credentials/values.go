@@ -42,6 +42,11 @@ func (v *Values) redactNeedles() []string {
 			}
 		}
 	}
+	for _, p := range v.session.secrets() {
+		if len(p.real) >= minRealLen {
+			out = append(out, p.real)
+		}
+	}
 	slices.SortFunc(out, func(a, b string) int {
 		if len(a) != len(b) {
 			return len(b) - len(a)

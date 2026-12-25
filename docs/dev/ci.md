@@ -33,10 +33,10 @@ commit SHAs.
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
 | `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in [Repository variables and secrets](#repository-variables-and-secrets)), the job only builds the template and shows a warning. |
 | `templates.yml` | Check `<template>` | After the base job: builds each agent template on the digest of the new base image, or on a base template that it builds itself when the base job pushed no image. It pushes no image. |
-| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke` and `TestAgentOAuth` on it. |
+| `templates.yml` | Smoke test `<template>` | On all events: builds each agent template for amd64 to a Docker archive, and runs `TestAgentSmoke`, `TestAgentOAuth` and `TestModelServerAgents` on it. |
 | `agents-latest.yml` | OAuth drift check | Each week and on a manual run: `scripts/oauth-drift.sh --latest`. See [The OAuth drift check](#the-oauth-drift-check). The repository variable `SANDPIT_AGENTS_LATEST=true` turns the workflow on. |
 | `agents-latest.yml` | MCP configuration check (latest) | `scripts/mcp-config-check.sh --latest`. See [The MCP configuration check](#the-mcp-configuration-check). |
-| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke` and `TestAgentOAuth` on them. It pushes no image. |
+| `agents-latest.yml` | Smoke test `<template>` (latest) | Builds the templates `claude-code`, `codex` and `gemini` with the latest npm version of the agent, and runs `TestAgentSmoke`, `TestAgentOAuth` and `TestModelServerAgents` on them. It pushes no image. |
 | `e2e-openvmm.yml` | Guest artefacts, `openvmm.exe` (amd64) | Calls `guest.yml`, and builds `openvmm.exe` on a GitHub Windows runner with `packaging/windows/build-openvmm.ps1`, or gets it from the cache. |
 | `e2e-openvmm.yml` | End-to-end tests (openvmm) | Each night and on a manual run (with an optional `-run` pattern): the probe of the openvmm backend, then the end-to-end tests with `SANDPIT_E2E_BACKEND=openvmm` on a self-hosted runner with the labels `self-hosted`, `Windows` and `X64` and the Windows Hypervisor Platform. The runner runs as a standard user. The repository variable `SANDPIT_E2E_WINDOWS=true` turns the job on. It never runs for a pull request. |
 | `desktop.yml` | Desktop unit tests (no GTK) | `go vet`, the unit tests (race) and the fuzz targets of the desktop packages that do not need Wails. |
@@ -166,9 +166,10 @@ $ scripts/mcp-config-check.sh
 $ scripts/mcp-config-check.sh --latest codex
 ```
 
-The agents are `claude`, `codex`, `gemini`, `copilot` and `opencode`. With
-no agent, the script checks all of them. It does not check Kiro CLI and
-Docker Agent. Without `--latest`, it installs the pinned version of the
+The agents are `claude`, `codex`, `gemini`, `copilot`, `droid`, `opencode`
+and `pi`. With no agent, the script checks all of them. It does not check the
+agents with no npm package: `antigravity`, `cursor`, `docker-agent`, `goose`,
+`grok` and `kiro`. Without `--latest`, it installs the pinned version of the
 Dockerfile of the official template. The script never logs in and sends
 no prompt. It runs only on Linux. The exit code is 0 when each agent reads
 both entries, 1 when a check or an install fails, and 2 for a usage error.

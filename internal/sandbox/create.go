@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
@@ -75,12 +76,20 @@ type createPlan struct {
 	pull    PullPolicy
 	// helper is the plan of a helper sandbox, or nil (mcphelper.go).
 	helper *helperPlan
+	// def is the definition of the agent, or nil for a built-in agent
+	// (useragents.go).
+	def *agentdef.Definition
+	// build makes the template tplRef when the store does not have it, or
+	// is nil (agentbuild.go).
+	build *agentBuild
 	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
 	// tplRef is then empty until the kits are composed.
 	kits *kitRequest
 	// move is the move import that makes the sandbox, or nil
 	// (move_import.go).
 	move *moveCreate
+	// model is the plan of the model server, or nil (model.go).
+	model *modelPlan
 }
 
 func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, error) {
@@ -111,7 +120,18 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, errOrgInvalid(oc)
 	}
 
-	ag, xerr := lookupAgent(req.Agent)
+	var (
+		ag   agents.Agent
+		def  *agentdef.Definition
+		xerr *Error
+	)
+	if req.helper != nil || req.Builder != nil {
+		// An agent file of the user does not change a helper sandbox or a
+		// builder sandbox.
+		ag, xerr = lookupAgent(req.Agent)
+	} else {
+		ag, def, xerr = m.resolveAgent(req.Agent)
+	}
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -166,6 +186,15 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// The kits: the references, the arguments and kits_allowed of the
 	// organisation policy, before a worktree or a disk exists.
 	var kitReq *kitRequest
+	if def != nil && len(def.Kits) > 0 && mv == nil {
+		// The kits of the agent file come first, because they have the
+		// workload kit.
+		if req.Template != "" {
+			return nil, errInvalid("Remove --template, or change the agent file.",
+				"the image of the agent %s comes from its kits, so the sandbox cannot have a template", ag.Name)
+		}
+		req.Kits = append(definitionKits(def), req.Kits...)
+	}
 	switch {
 	case len(req.Kits) > 0:
 		if req.helper != nil {
@@ -181,20 +210,35 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	case len(req.RejectCapabilities) > 0 || req.KitOptions != nil:
 		return nil, errInvalid("Give at least one kit.", "reject_capabilities and kit_options need kits")
 	}
+	// The model server and the permission prompts of the agent. A helper
+	// sandbox and a builder sandbox run no agent.
+	var (
+		model     *modelPlan
+		modelNote string
+		ask       bool
+	)
+	if req.helper == nil && req.Builder == nil {
+		if model, modelNote, xerr = planModel(ag, req.Model, s); xerr != nil {
+			return nil, xerr
+		}
+		if model != nil {
+			model.noCredentials = req.NoCredentials
+		}
+		if ask, xerr = planAsk(ag, kitReq != nil || mv.hasKits(), req.Ask, s); xerr != nil {
+			return nil, xerr
+		}
+	}
 	tplRef := ""
+	var build *agentBuild
 	if mv != nil {
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
 		ref := req.Template
 		if ref == "" {
-			ref = s.Agents[ag.Name]
-		}
-		if ref == "" {
-			ref = ag.TemplateFor(s.BaseImage())
-		}
-		if ref == "" {
-			return nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
+			if ref, build, xerr = defaultTemplate(ag, def, s); xerr != nil {
+				return nil, xerr
+			}
 		}
 		r, err := templates.NormaliseRef(ref)
 		if err != nil {
@@ -261,7 +305,14 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		if req.Worktree != "" {
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
-			} else if xerr := m.checkOfficialWorktree(tplRef, s.BaseImage(), ws, req.Worktree); xerr != nil {
+			} else if xerr := m.checkOfficialWorktree(m.neededTemplate(tplRef, build), s.BaseImage(), ws, req.Worktree); xerr != nil {
+				return nil, xerr
+			}
+			// Before the worktree exists.
+			next := ws
+			next.Path = predictWorktree(ws, req.Worktree)
+			next.RealPath = next.Path
+			if xerr := m.checkNewModel(ctx, model, req.Name, ag.Name, mode, next, kitReq); xerr != nil {
 				return nil, xerr
 			}
 			// A folder that does not exist fails before git makes the
@@ -300,13 +351,21 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr != nil {
 		return nil, xerr
 	}
+	if mv != nil {
+		xerr = m.assumeModel(ctx, model)
+	} else {
+		xerr = m.checkNewModel(ctx, model, req.Name, ag.Name, mode, ws, kitReq)
+	}
+	if xerr != nil {
+		return nil, xerr
+	}
 	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start,
-		workdir: req.Workdir, pull: req.Pull, helper: req.helper, kits: kitReq, move: mv}
+		workdir: req.Workdir, pull: req.Pull, helper: req.helper, def: def, build: build, kits: kitReq, move: mv, model: model}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
 	var missing *Error
 	if kitReq == nil && mv == nil {
-		missing = m.checkOfficial(tplRef, s.BaseImage())
+		missing = m.checkOfficial(m.neededTemplate(tplRef, build), s.BaseImage())
 	}
 	// A mount over the Docker folder of a microVM guest also stops only a
 	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
@@ -372,12 +431,23 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		// The model server is also fixed at create.
+		if xerr := checkReuseModel(reuse.sb, req.Model); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
-		add := reuseAdds{ports: ports, rules: rules, start: req.Start}
+		add := reuseAdds{ports: ports, rules: rules, def: def, ask: req.Ask, start: req.Start}
 		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 			return m.runReuse(ctx, reuse, add, opID)
 		})
+	}
+	if model != nil && !model.checked {
+		// A sandbox for the workspace existed, and somebody removed it
+		// after checkNewModel.
+		m.mu.Unlock()
+		return nil, newError(CodeConflict, "Try again.", "the sandbox for the workspace was removed during the create")
 	}
 	if missing != nil {
 		m.mu.Unlock()
@@ -430,6 +500,18 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		RestartPolicy: normalPolicy(req.RestartPolicy),
 		IdleTimeout:   req.IdleTimeout,
 		AutoRemove:    req.AutoRemove,
+
+		// The store made the definition for this request, so nobody else
+		// changes it.
+		Definition: def,
+		Ask:        ask,
+	}
+	if model != nil {
+		sb.Model = model.cfg.clone()
+		sb.Warnings = append(sb.Warnings, model.warnings...)
+	}
+	if modelNote != "" {
+		sb.Warnings = append(sb.Warnings, modelNote)
 	}
 	mv.moveShadowDirs(sb)
 	setHelperFields(sb, req.helper)
@@ -587,6 +669,11 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 		tpl, release = cp.tpl, cp.release
 		p.tplRef = composedRef(cp)
+	} else if p.build != nil {
+		// The first use of an agent with install lines makes its template.
+		if tpl, release, err = m.buildAgentTemplate(ctx, e, p.build, p.tplRef, p.pull, progress); err != nil {
+			return fail(err)
+		}
 	} else if tpl, release, err = m.resolveTemplate(ctx, e, p.tplRef, p.pull, progress); err != nil {
 		return fail(err)
 	}
@@ -603,8 +690,13 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		// The agent labels of a kit image do not apply: they could add
 		// network rules and credential services that no kit approval
 		// covers. ensureServices has the same rule.
-		ag = ag.WithLabels(tpl.Config.Labels)
+		if p.def != nil {
+			ag = p.def.Adapter(tpl.Config.Labels)
+		} else {
+			ag = ag.WithLabels(tpl.Config.Labels)
+		}
 	}
+	ag = snap.Model.apply(ag)
 	services, skipped := availableServices(ag.Services)
 	if p.helper != nil {
 		// A helper binds only the services of the secrets of its server.
@@ -617,6 +709,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err != nil {
 		return fail(newError(CodeInternal, "", "cannot make the credential placeholders: %s", cleanText(err.Error(), maxErrText)))
 	}
+	creds.SetKeyOnly(ag.KeyOnly)
 	// The custom secrets of the global scope. A client can also define
 	// custom secrets of the sandbox scope while the create runs. The start
 	// adds the bindings of later definitions.
@@ -633,6 +726,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if w := copilotSecretWarning(m.sec, name, services); w != "" {
 		warnings = append(warnings, w)
 	}
+	warnings = append(warnings, keyOnlyWarnings(m.sec, name, ag)...)
 	if p.mode == ModeDirect || p.mode == ModeReview {
 		progress("checking the workspace")
 		var rel []string
@@ -650,9 +744,17 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if p.helper != nil {
 		rules = helperRules(rules, p.helper.allow)
 	}
-	if err := m.setTemplateRules(name, rules); err != nil {
+	if err := m.setTemplateRules(name, rules, snap.Model); err != nil {
 		warnings = append(warnings, "The network rules of the template are not valid, so the sandbox has no template rules: "+cleanText(err.Error(), maxErrText))
 		rules = nil
+		if snap.Model != nil {
+			if err := m.setTemplateRules(name, nil, snap.Model); err != nil {
+				return fail(newError(CodeInternal, "", "cannot set the network rules of the model server: %s", cleanText(err.Error(), maxErrText)))
+			}
+		}
+	}
+	if xerr := m.checkModelPolicy(ctx, name, snap.Model); xerr != nil {
+		return fail(xerr)
 	}
 	if cp != nil {
 		if err := m.createKits(ctx, e, snap, p.kits, cp); err != nil {
@@ -706,7 +808,12 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 			return m.answer(e), nil, err
 		}
 	}
-	return m.answer(e), nil, nil
+	sb = m.answer(e)
+	if p.start && p.move != nil {
+		// The import did not ask the model server.
+		m.warnModel(ctx, sb)
+	}
+	return sb, nil, nil
 }
 
 // removeCancelled removes the new sandbox of a create that CancelOperation
@@ -729,18 +836,25 @@ func (m *manager) removeCancelled(e *entry) (*Sandbox, *templates.Template, erro
 type reuseAdds struct {
 	ports []portfwd.Mapping
 	rules []policy.Rule
+	// def is the definition that the agent has now, or nil.
+	def *agentdef.Definition
+	// ask is Ask of the request.
+	ask   *bool
 	start bool
 }
 
-// runReuse is the create operation for a sandbox that exists. It adds the
-// network rules and publishes the ports that the sandbox does not have. A
-// cancel stops the start, and the sandbox stays.
+// runReuse is the create operation for a sandbox that exists. It changes the
+// permission prompts, adds the network rules and publishes the ports that the
+// sandbox does not have. A cancel stops the start, and the sandbox stays.
 func (m *manager) runReuse(ctx context.Context, e *entry, add reuseAdds, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
 	defer unlockEntry(e)
 	if xerr := m.checkGone(e); xerr != nil {
+		return nil, nil, xerr
+	}
+	if xerr := m.reuseAsk(e, add.ask); xerr != nil {
 		return nil, nil, xerr
 	}
 	sb, _ := m.snapshot(e)
@@ -762,7 +876,14 @@ func (m *manager) runReuse(ctx context.Context, e *entry, add reuseAdds, opID st
 			return m.answer(e), nil, err
 		}
 	}
-	return m.answer(e), nil, nil
+	sb = m.answer(e)
+	if w := definitionWarning(sb, add.def); w != "" {
+		sb.Warnings = append(sb.Warnings, w)
+	}
+	if add.start {
+		m.warnModel(ctx, sb)
+	}
+	return sb, nil, nil
 }
 
 // checkGone returns a not-found error when the sandbox was removed.
@@ -813,7 +934,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 			m.log.Warn("cannot remove the policy rules of a sandbox whose create failed", "sandbox", name, "err", err)
 		}
 	}
-	_ = m.setTemplateRules(name, nil)
+	_ = m.setTemplateRules(name, nil, nil)
 	// As in doRemove, the OAuth placeholders go before the secrets: a
 	// client can start a host login for a sandbox that is being created,
 	// and Forget cancels it, so that a new sandbox with the same name
@@ -860,7 +981,8 @@ func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pul
 	if m.tpl == nil {
 		return nil, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
-	if _, _, official := officialtemplates.ParseRef(ref); pull != PullAlways || official {
+	_, _, official := officialtemplates.ParseRef(ref)
+	if _, built := agentdef.IsBuildRef(ref); pull != PullAlways || official || built {
 		if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
 			return t, release, nil
 		}
@@ -906,6 +1028,9 @@ func checkPullPolicy(p PullPolicy, hasKits bool) *Error {
 // The pull makes the artefact that the backend of e starts a sandbox from
 // (pullOptions).
 func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(string)) (*templates.Template, error) {
+	if xerr := refuseAgentPull(ref); xerr != nil {
+		return nil, xerr
+	}
 	if xerr := refuseOfficialPull(ref, m.settings().BaseImage()); xerr != nil {
 		return nil, xerr
 	}
@@ -1134,6 +1259,30 @@ func availableServices(names []string) (ok, skipped []string) {
 	return ok, skipped
 }
 
+// keyOnlyWarnings are the warnings for the secrets that the agent cannot
+// use: an OAuth login of a service whose API key the agent needs (see
+// agents.Agent.KeyOnly).
+func keyOnlyWarnings(store secrets.Store, sandbox string, ag agents.Agent) []string {
+	if store == nil {
+		return nil
+	}
+	var out []string
+	for _, n := range ag.KeyOnly {
+		all, err := credentials.NewSandbox(sandbox, []string{n})
+		if err != nil {
+			continue
+		}
+		keys := &credentials.Sandbox{Name: all.Name, Bindings: slices.Clone(all.Bindings)}
+		keys.SetKeyOnly([]string{n})
+		if len(all.Services(store)) == 0 || len(keys.Services(store)) > 0 {
+			continue
+		}
+		out = append(out, fmt.Sprintf("The %s secret is an OAuth login. The %s agent cannot use this login, so the sandbox does not get it. "+
+			"Log in from the agent, or set an API key for this sandbox: sandpit secret set %s --sandbox %s", n, ag.Name, n, sandbox))
+	}
+	return out
+}
+
 // copilotSecretWarning is the warning for a sandbox with the copilot
 // service when the copilot service has no secret and the github service
 // has one. The copilot service never uses the github secret. When the
@@ -1172,16 +1321,23 @@ func availableAgents() []string {
 // the error for an adapter that is not available.
 var lookupBuiltinAgent = agents.Lookup
 
+// unknownAgentHint is the hint for an agent that is not in names. It starts
+// with the names that the user probably means.
+func unknownAgentHint(name string, names []string) string {
+	hint := "Use one of the agents: " + cleanText(strings.Join(names, ", "), maxErrText) + "."
+	if near := nearest.Matches(name, names); len(near) > 0 {
+		hint = "Did you mean " + cleanText(strings.Join(near, " or "), maxErrText) + "? " + hint
+	}
+	return hint
+}
+
 func lookupAgent(name string) (agents.Agent, *Error) {
-	hint := "Use one of the agents: " + strings.Join(availableAgents(), ", ") + "."
+	hint := unknownAgentHint(name, availableAgents())
 	if name == "" {
 		return agents.Agent{}, errInvalid(hint, "no agent; name the agent of the sandbox")
 	}
 	ag, ok := lookupBuiltinAgent(name)
 	if !ok {
-		if near := nearest.Matches(name, availableAgents()); len(near) > 0 {
-			hint = "Did you mean " + strings.Join(near, " or ") + "? " + hint
-		}
 		return agents.Agent{}, errInvalid(hint, "unknown agent %q", cleanText(name, 64))
 	}
 	if !ag.Available() {

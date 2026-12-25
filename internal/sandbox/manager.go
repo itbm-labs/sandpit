@@ -2,12 +2,14 @@ package sandbox
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"io"
 	"io/fs"
 	"log/slog"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
@@ -193,6 +196,15 @@ type manager struct {
 	oauthAll func() []string
 	// mirror is Options.Mirror (lifecycle.go), or nil.
 	mirror *mirror.Mirror
+	// agents is Options.Agents (useragents.go), or nil.
+	agents *agentdef.Store
+	// modelProxy and modelRoots are Options.UpstreamProxy and
+	// Options.UpstreamRoots (model.go), or nil.
+	modelProxy func(*url.URL) (*url.URL, error)
+	modelRoots *x509.CertPool
+	// agentBuildTimeout limits a build of the template of an agent file
+	// (agentbuild.go). Tests change it.
+	agentBuildTimeout time.Duration
 
 	// ctx ends at Close. Operations and background loops use it.
 	ctx    context.Context
@@ -326,10 +338,14 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		helperKick:     make(chan struct{}, 1),
 		helperInterval: defaultHelperInterval,
 		leaseSecond:    time.Second,
+
+		agentBuildTimeout: defaultAgentBuildTimeout,
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
 	m.org = opts.Org
+	m.agents = opts.Agents
+	m.modelProxy, m.modelRoots = opts.UpstreamProxy, opts.UpstreamRoots
 	if m.settings == nil {
 		m.settings = config.Defaults
 	}
@@ -517,7 +533,7 @@ func oldLastUse(dir string, created time.Time) time.Time {
 // remove is finished or marked as an error.
 func (m *manager) recover(ctx context.Context, e *entry) {
 	sb, ag := m.snapshot(e)
-	m.setTemplateRules(sb.Name, ag.Rules)
+	m.setTemplateRules(sb.Name, ag.Rules, sb.Model)
 	m.addBaselineRun(sb)
 	drv := m.drivers[sb.Backend]
 	st := backend.Status{State: backend.StateStopped}
@@ -954,8 +970,9 @@ func (m *manager) recreating(except string) bool {
 }
 
 // setTemplateRules sets the template rules of a sandbox: one network allow
-// rule for each host pattern of the agent. An empty list removes them.
-func (m *manager) setTemplateRules(name string, hosts []string) error {
+// rule for each host pattern of the agent, and the rules of its model server
+// (modelRules). An empty list and no model server remove them.
+func (m *manager) setTemplateRules(name string, hosts []string, model *ModelConfig) error {
 	if m.pol == nil {
 		return nil
 	}
@@ -969,6 +986,7 @@ func (m *manager) setTemplateRules(name string, hosts []string) error {
 			Source:  policy.SourceTemplate,
 		})
 	}
+	rules = append(rules, modelRules(name, model)...)
 	if err := m.pol.SetTemplateRules(name, rules); err != nil {
 		m.log.Warn("cannot set the template rules of a sandbox", "sandbox", name, "err", err)
 		return err
@@ -983,6 +1001,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	}
 	sb, ag := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
+	sb.AgentChanged = m.agentChanged(e)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
 	}

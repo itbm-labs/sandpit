@@ -35,6 +35,10 @@
 // The limits are 32 MiB for one body and 128 MiB for the bodies that one
 // sandbox has in the proxy at the same time. A larger body gets HTTP 413.
 //
+// The cursor service has an exchange endpoint: the agent sends its API key
+// one time, and gets session tokens. The guest gets placeholders for these
+// tokens also (see SessionExchange).
+//
 // The services anthropic, openai and google also take an OAuth record
 // (ValueOAuth) in place of an API key: the tokens of an agent login, which
 // the daemon keeps on the host (see package oauth). The guest never gets a
@@ -98,6 +102,12 @@ const (
 	// types. It does not change the path, the trailers or a body with a
 	// content coding.
 	InjectReplace = "replace"
+	// InjectSession writes Authorization: Bearer <value> only for the
+	// exchange endpoint of the service (Service.Session). The endpoint
+	// gives session tokens for the value. For the other requests, it
+	// changes the placeholder of a session token to the token. See
+	// SessionExchange.
+	InjectSession = "session"
 )
 
 // Value formats of a service (Service.ValueFormat).
@@ -165,6 +175,9 @@ type Service struct {
 	// record (ValueOAuth) in place of an API key. The API hosts and the
 	// token hosts of the provider are then the hosts of the value.
 	OAuth string `json:"oauth,omitempty"`
+	// Session is the exchange endpoint of a service with the injection
+	// kind InjectSession, or nil.
+	Session *SessionExchange `json:"session,omitempty"`
 
 	// available is true when this version of Sandpit supports the service.
 	// Only the built-in table sets it.
@@ -209,6 +222,10 @@ type Binding struct {
 	// CustomLookup at request time. The binding has no Vars: all guest
 	// variables of the custom secret get Placeholder.
 	Custom bool `json:"custom,omitempty"`
+	// KeyOnly is true when the agent of the sandbox can use only an API
+	// key of the service, and not the OAuth login of the service (see
+	// SetKeyOnly).
+	KeyOnly bool `json:"key_only,omitempty"`
 	// Kit is set for the binding of a kit credential (see ServiceFromKit).
 	// Service is then KitBindingName of the secret. Copies of a Sandbox
 	// share the KitBinding, so that a phase change reaches each copy.
@@ -246,6 +263,16 @@ func (s *Sandbox) Services(store secrets.Store) []string { return s.servicesWith
 // safe for concurrent changes: the caller holds the lock of the sandbox,
 // or changes a copy.
 func (s *Sandbox) EnsureServices(services []string) bool { return s.ensureServices(services) }
+
+// SetKeyOnly sets KeyOnly of each binding: true for the services in
+// services, and false for the others. The binding of such a service uses
+// only an API key. The gateway does not give the OAuth login of the
+// service to the sandbox, and it does not change a request to the login
+// hosts of the OAuth provider. So a login that the agent makes itself in
+// the sandbox does not get the token of another account. It returns true
+// when it changed a binding. The rules of EnsureServices for concurrent
+// changes apply.
+func (s *Sandbox) SetKeyOnly(services []string) bool { return s.setKeyOnly(services) }
 
 // EnsureCustom adds a binding with a new placeholder for each custom
 // secret of the global scope and of the sandbox scope that the sandbox has
@@ -419,6 +446,8 @@ type Values struct {
 	sandbox string
 	// limits are the rate limits of the bindings, or nil.
 	limits *RateLimiter
+	// session has the session tokens of the request (see session.go).
+	session sessionState
 }
 
 // Prepare is Injector.Prepare with these values.

@@ -20,6 +20,10 @@ port on a loopback address only.
 
 | Operation | Method | Path | Scope |
 |---|---|---|---|
+| `listAgents` | GET | `/v1/agents` | `read` |
+| `addAgent` | POST | `/v1/agents` | `admin` |
+| `removeAgent` | DELETE | `/v1/agents/{name}` | `admin` |
+| `getAgent` | GET | `/v1/agents/{name}` | `read` |
 | `listApprovals` | GET | `/v1/approvals` | `read` |
 | `answerApproval` | POST | `/v1/approvals/{id}` | `admin` |
 | `getEvents` | GET | `/v1/events` | `read` |
@@ -41,6 +45,7 @@ port on a loopback address only.
 | `approveMcpServer` | POST | `/v1/mcp/servers/{scope}/{name}/approve` | `admin` |
 | `deleteMcpLogin` | DELETE | `/v1/mcp/servers/{scope}/{name}/login` | `admin` |
 | `startMcpLogin` | POST | `/v1/mcp/servers/{scope}/{name}/login` | `admin` |
+| `checkModel` | POST | `/v1/models/check` | `run` |
 | `cancelOperation` | DELETE | `/v1/operations/{id}` | `run` |
 | `getOperation` | GET | `/v1/operations/{id}` | `read` |
 | `submitOperationCode` | POST | `/v1/operations/{id}/code` | `admin` |

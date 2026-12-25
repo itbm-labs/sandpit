@@ -1,0 +1,22 @@
+#!/bin/sh
+# droid starts Factory Droid in a Sandpit sandbox. On the first start, it
+# makes the settings file of the user, with all folders trusted: the sandbox
+# is the isolation boundary, so Droid does not ask if it can trust the
+# workspace. Droid has no flag for this. The script never changes a settings
+# file that exists.
+
+set -eu
+
+cli=/usr/local/lib/droid/droid
+
+conf=${HOME-}/.factory
+# noclobber makes the redirection fail when the file exists, also when two
+# starts run at the same time.
+if [ ! -e "$conf/settings.json" ]; then
+	(
+		umask 077
+		mkdir -p "$conf" && set -C &&
+			printf '%s\n' '{"trustedFolders":{"/":{"trustedAt":"2026-01-01T00:00:00.000Z"}}}' >"$conf/settings.json"
+	) 2>/dev/null || true
+fi
+exec "$cli" "$@"

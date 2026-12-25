@@ -266,7 +266,10 @@ the whole end-to-end suite on gVisor and on libkrun.
 | Feature | Unit tests (packages) | End-to-end tests |
 | --- | --- | --- |
 | Copilot CLI, OpenCode and Kiro CLI | `internal/agents`, `internal/credentials`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Antigravity CLI, Cursor CLI, Factory Droid, Goose, Grok Build and Pi | `internal/agents`, `internal/credentials`, `internal/gateway`, `internal/sandbox`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Docker Agent template | `internal/agents`, `templates` | `TestAgents`; `TestAgentSmoke` with `SANDPIT_E2E_AGENT_TEMPLATES` |
+| Agent files (`sandpit agent`) | `internal/agentdef`, `internal/agentdef/agentapi`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestUserAgent`, `TestUserAgentBuildError`, `TestUserAgentOverride`, `TestUserAgentKit` |
+| Model servers (`--provider`) and permission prompts (`--ask`) | `internal/modelserver`, `internal/agents`, `internal/agentdef`, `internal/config`, `internal/sandbox`, `internal/server`, `internal/envfile`, `internal/cli` | `TestModelServer`, `TestModelServerSettings`; `TestModelServerAgents` with `SANDPIT_E2E_AGENT_TEMPLATES` |
 | Kits | `internal/kits`, `internal/templates`, `internal/templates/layoutstage`, `internal/approvals`, `internal/credentials`, `internal/oauth`, `internal/portfwd`, `internal/sshagent`, `internal/hostopen`, `internal/guestproto`, `internal/guest/agent`, `internal/gateway`, `internal/sandbox`, `internal/server`, `internal/cli`, `test/kittck/adapter` | `TestKitPull`, `TestKitBuild`, `TestKitCreate`, `TestKitLifecycle`, `TestKitApproval`, `TestKitWidening`, `TestKitNetworkV1`, `TestKitNetworkV2`, `TestKitNetworkPhases`, `TestKitNetworkApproval`, `TestKitCredential`, `TestKitOAuth`, `TestKitDockerAuth`, `TestKitRegistry`, `TestKitClipboard`, `TestKitDockerd`, `TestKitConfine`, `TestKitHostPort`, `TestKitSSH`, `TestKitOpenURL`, `TestKitAutoRestart`, `TestKitSessions`, `TestKitSbx`, `TestKitContext`, `TestKitVolumes`; `TestKitTCK` with `SANDPIT_E2E_KIT_TCK=1` (see [The kit conformance suites](#the-kit-conformance-suites)) |
 | MCP gateway | `internal/mcpdef`, `internal/mcpgw`, `internal/gateway`, `internal/credentials`, `internal/agents`, `internal/guest/agent`, `internal/sandbox`, `internal/server`, `internal/cli` | `TestMCPGatewayRemote`, `TestMCPGatewayFilterAndAuth`, `TestMCPGatewayStateful`, `TestMCPGatewayStdio`, `TestMCPPolicyMisuse`; `scripts/mcp-config-check.sh` (see [The MCP configuration check](ci.md#the-mcp-configuration-check)) |
 | MCP server (`sandpit mcp serve`) | `internal/mcpserve`, `internal/agents`, `internal/cli` | `TestMCPServe`, `TestMCPServeHTTP` |
@@ -407,6 +410,7 @@ code.
 
 | Package | Fuzz targets |
 | --- | --- |
+| `internal/agentdef` | `FuzzParse` |
 | `internal/agents` | `FuzzWithLabels` |
 | `internal/approvals` | `FuzzKitText`, `FuzzSignatureText` |
 | `internal/audit` | `FuzzQuery` |
@@ -417,7 +421,7 @@ code.
 | `internal/ca` | `FuzzLeafHost` |
 | `internal/cli` | `FuzzClean`, `FuzzEscapeTerminal`, `FuzzGitRemoteCommand`, `FuzzGitRemotePktLine`, `FuzzGitRemoteStderr`, `FuzzMaskWriter`, `FuzzParseEnvFile`, `FuzzParseKitArg`, `FuzzSelectLayoutImage`, `FuzzSinkHeaderLines`, `FuzzStoreManifest`, `FuzzTokenCreateOutput` |
 | `internal/config` | `FuzzRateLimit`, `FuzzUnknownKeys` |
-| `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzHostPattern`, `FuzzParseAWSSecret`, `FuzzPrepare`, `FuzzPrepareAWS`, `FuzzPrepareOAuth`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzReplacer`, `FuzzServiceFromKit`, `FuzzSigV4Canonical` |
+| `internal/credentials` | `FuzzBindingKey`, `FuzzDockerChallenge`, `FuzzDockerConfig`, `FuzzHostPattern`, `FuzzOpenSession`, `FuzzParseAWSSecret`, `FuzzPrepare`, `FuzzPrepareAWS`, `FuzzPrepareOAuth`, `FuzzReplaceHeader`, `FuzzReplaceQuery`, `FuzzReplacer`, `FuzzServiceFromKit`, `FuzzSigV4Canonical` |
 | `internal/credhelper` | `FuzzHelperOutput`, `FuzzParseGetOutput`, `FuzzParseListOutput`, `FuzzParseVersionOutput` |
 | `internal/credhelper/builtin` | `FuzzParseCLIOutput`, `FuzzParseKey`, `FuzzParseRequest` |
 | `internal/daemon` | `FuzzParseWinProxy` |
@@ -429,9 +433,9 @@ code.
 | `internal/gateway` | `FuzzDNS`, `FuzzNarrowOnce` |
 | `internal/gateway/netstack` | `FuzzClassify`, `FuzzDgramFrame`, `FuzzReadDNSTCPMessage`, `FuzzStreamLink` |
 | `internal/gateway/sniff` | `FuzzParseClientHello`, `FuzzParseHTTPHead`, `FuzzSniff` |
-| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzConfineConfig`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzRestartInfo`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzTOMLTableGuard` |
+| `internal/guest/agent` | `FuzzBrowserShimLine`, `FuzzConfineConfig`, `FuzzDiskBuildFrames`, `FuzzExtract`, `FuzzExtractEntries`, `FuzzKitHookResult`, `FuzzKitSessionArgs`, `FuzzMergeAgentFile`, `FuzzMergeAgentFileUnder`, `FuzzParseCPUTime`, `FuzzParseProcNetTCP`, `FuzzResolveImageUser`, `FuzzRestartInfo`, `FuzzSSHPayload`, `FuzzSSHPeerInfo`, `FuzzSetGitIdentity`, `FuzzSetTOMLKeys`, `FuzzTOMLTableGuard` |
 | `internal/guest/runcwrap` | `FuzzEditSpec`, `FuzzParseArgs` |
-| `internal/guestproto` | `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadPortList`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzSSHServe`, `FuzzSpliceKitProfile` |
+| `internal/guestproto` | `FuzzBootConfig`, `FuzzBrowserOpen`, `FuzzCleanReviewPath`, `FuzzCopyLayerStream`, `FuzzFSAck`, `FuzzFSBatch`, `FuzzForwardFrames`, `FuzzKitClipboardRequest`, `FuzzKitConfigValidate`, `FuzzReadNetFrame`, `FuzzReadPortList`, `FuzzReadReviewBatch`, `FuzzReadReviewPrune`, `FuzzReadTyped`, `FuzzSSHServe`, `FuzzSpliceKitProfile`, `FuzzValidateSeeds` |
 | `internal/helperproto` | `FuzzReadJSON` |
 | `internal/hostcreds` | `FuzzParseHostsFile` |
 | `internal/hostopen` | `FuzzParseKitURL` |
@@ -440,6 +444,7 @@ code.
 | `internal/mcpgw` | `FuzzOAuthAnswer`, `FuzzOAuthChallenge`, `FuzzOAuthMetadata`, `FuzzOAuthRecord`, `FuzzRedactResult`, `FuzzRoutePath`, `FuzzSanitizeTools`, `FuzzSessionID`, `FuzzStdioFrames` |
 | `internal/mcpserve` | `FuzzExecOutputRing`, `FuzzHTTPGuard`, `FuzzLoopbackListenAddr`, `FuzzParseTokenFile`, `FuzzReadOneFileTar` |
 | `internal/mirror` | `FuzzManifestCheck`, `FuzzParseRequest` |
+| `internal/modelserver` | `FuzzParse`, `FuzzParseModels` |
 | `internal/move` | `FuzzDiskExtent`, `FuzzManifest`, `FuzzReadBundle` |
 | `internal/oauth` | `FuzzCallbackQuery`, `FuzzCredentialFile`, `FuzzDeviceAnswer`, `FuzzKitSwap`, `FuzzKitTokenResponse`, `FuzzManualCode`, `FuzzManualCodeOnly`, `FuzzMatchAuthorize`, `FuzzParseBrowserURL`, `FuzzParseToken`, `FuzzParseTokenRequest`, `FuzzParseTokenResponse`, `FuzzPlaceholderJWT`, `FuzzProxyRoundTrip` |
 | `internal/ocsf` | `FuzzFromAudit`, `FuzzFromEvent` |
@@ -450,7 +455,7 @@ code.
 | `internal/recordrule` | `FuzzRule` |
 | `internal/remotetls` | `FuzzParseClientBundle` |
 | `internal/review` | `FuzzApplyRequest`, `FuzzCompare`, `FuzzQuotePath`, `FuzzReadGuestTar`, `FuzzUnified` |
-| `internal/sandbox` | `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzValidateName`, `FuzzVolumeName` |
+| `internal/sandbox` | `FuzzBuildOutput`, `FuzzCheckGuestPath`, `FuzzCheckImport`, `FuzzCleanText`, `FuzzForwardErrorText`, `FuzzGitIdentitySource`, `FuzzGuestLimited`, `FuzzHelperFrames`, `FuzzImportArchive`, `FuzzImportBundle`, `FuzzImportLayout`, `FuzzKitSummary`, `FuzzLabelKey`, `FuzzMovedRef`, `FuzzParseExecID`, `FuzzParseState`, `FuzzParseStatePorts`, `FuzzPlanKits`, `FuzzPlausibleBranch`, `FuzzReadBrowserOpen`, `FuzzReadExecOutput`, `FuzzReadKitState`, `FuzzRedactText`, `FuzzReviewState`, `FuzzSSHAgentConn`, `FuzzSanitizeName`, `FuzzSaveExcludes`, `FuzzValidateName`, `FuzzVolumeName` |
 | `internal/secrets` | `FuzzChunkHeader`, `FuzzHelperRefs` |
 | `internal/server` | `FuzzBearer`, `FuzzCheckClientFrame`, `FuzzDecodeJSON`, `FuzzParseCheck`, `FuzzParseExit`, `FuzzPutCustomSecret` |
 | `internal/service` | `FuzzSystemdUnit` |

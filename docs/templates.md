@@ -39,7 +39,7 @@ See [Agent templates on first use](#agent-templates-on-first-use).
 
 | Template | Contents | Agent | Published |
 | --- | --- | --- | --- |
-| `ghcr.io/itbm-labs/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, make, jq, ripgrep, curl, the C compiler. Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby with Bundler, Java with Maven, Rust. PostgreSQL, MariaDB, Valkey (a fork of Redis), SQLite. Playwright with Chromium. The non-root user `agent` with `sudo`. See [Contents of the base template](#contents-of-the-base-template). | `shell` | Yes |
+| `ghcr.io/itbm-labs/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, make, jq, ripgrep, fdfind, curl, the C compiler. Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby with Bundler, Java with Maven, Rust. PostgreSQL, MariaDB, Valkey (a fork of Redis), SQLite. Playwright with Chromium. The non-root user `agent` with `sudo`. See [Contents of the base template](#contents-of-the-base-template). | `shell` | Yes |
 | `claude-code` | The base template and Claude Code. | `claude` | No |
 | `codex` | The base template and the OpenAI Codex CLI. | `codex` | No |
 | `gemini` | The base template and Gemini CLI. | `gemini` | No |
@@ -47,6 +47,12 @@ See [Agent templates on first use](#agent-templates-on-first-use).
 | `opencode` | The base template and OpenCode. | `opencode` | No |
 | `kiro` | The base template and Kiro CLI. | `kiro` | No |
 | `docker-agent` | The base template and Docker Agent. | `docker-agent` | No |
+| `antigravity` | The base template and the Antigravity CLI. | `antigravity` | No |
+| `cursor` | The base template and Cursor CLI. | `cursor` | No |
+| `droid` | The base template and Factory Droid. | `droid` | No |
+| `goose` | The base template and Goose. | `goose` | No |
+| `grok` | The base template and Grok Build. | `grok` | No |
+| `pi` | The base template and Pi. | `pi` | No |
 
 The base template:
 
@@ -69,6 +75,10 @@ The agent templates:
 - The `kiro` template downloads the Kiro CLI release archive from
   `prod.download.cli.kiro.dev` and checks its SHA-256. The Sandpit project
   does not redistribute Kiro CLI.
+- The templates `antigravity`, `cursor`, `droid`, `goose`, `grok` and `pi`
+  download the program from its vendor, or from the npm package of its
+  vendor. Each Dockerfile pins the checksum of the download. The Sandpit
+  project does not redistribute these programs.
 - The `docker-agent` template downloads the Docker Agent release binary
   from GitHub and checks its SHA-256. GitHub sends the download to
   `release-assets.githubusercontent.com`. The Sandpit project does not
@@ -81,7 +91,7 @@ versions, the build arguments and the environment variables.
 
 | Group | Tools |
 | --- | --- |
-| System | Debian 13 "trixie" (slim), Docker Engine with Buildx and Compose, Git, GitHub CLI, `make`, `jq`, `ripgrep`, `curl`, the OpenSSH client, `build-essential`, `pkg-config` |
+| System | Debian 13 "trixie" (slim), Docker Engine with Buildx and Compose, Git, GitHub CLI, `make`, `jq`, `ripgrep`, `fdfind`, `curl`, the OpenSSH client, `build-essential`, `pkg-config` |
 | Languages | Node.js LTS with npm, Python 3 with pip, venv and uv, Go, PHP 8.4 with Composer, Ruby 3.3 with Bundler, OpenJDK 21 with Maven, Rust (stable) with rustup, Cargo, Clippy and rustfmt |
 | Databases | PostgreSQL 17, MariaDB 11.8, Valkey 8.1 (the BSD-licensed fork of Redis) and SQLite 3, with their clients |
 | Browser | Playwright 1.65 with Chromium (Chrome for Testing), and the system libraries and fonts of Chromium |
@@ -225,7 +235,10 @@ allow:
 | Template | Hosts |
 | --- | --- |
 | All | Docker Hub, for the Dockerfile frontend `docker/dockerfile:1`: `registry-1.docker.io`, `auth.docker.io`, `production.cloudflare.docker.com`, `production.cloudfront.docker.com` |
-| `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
+| `claude-code`, `codex`, `gemini`, `copilot`, `droid`, `goose`, `opencode`, `pi` | `registry.npmjs.org` |
+| `antigravity` | `storage.googleapis.com` |
+| `cursor` | `downloads.cursor.com` |
+| `grok` | `x.ai` |
 | `kiro` | `prod.download.cli.kiro.dev` |
 | `docker-agent` | `github.com`, `release-assets.githubusercontent.com` |
 
@@ -233,11 +246,22 @@ On an AWS computer, Docker Hub can also send downloads to
 `docker-images-prod.s3.dualstack.us-east-1.amazonaws.com`. The CLI does not
 check this host.
 
-The `balanced` preset allows all these hosts except
-`prod.download.cli.kiro.dev`. For the `kiro` template, add a rule:
+The `balanced` preset does not allow the download hosts of four templates.
+Add the rule of the template before its first build:
+
+| Template | Command |
+| --- | --- |
+| `antigravity` | `sandpit policy allow network storage.googleapis.com:443` |
+| `cursor` | `sandpit policy allow network downloads.cursor.com:443` |
+| `grok` | `sandpit policy allow network x.ai:443` |
+| `kiro` | `sandpit policy allow network prod.download.cli.kiro.dev:443` |
+
+Anyone can store files on `storage.googleapis.com`, so a sandbox can send
+data out through this host. Remove this rule after the build. To see the ID
+of the rule, use `sandpit policy ls`:
 
 ```console
-$ sandpit policy allow network prod.download.cli.kiro.dev:443
+$ sandpit policy rm ID
 ```
 
 The CLI reads the base template from the template store of the daemon.
@@ -906,6 +930,8 @@ a pull of a private image needs a registry login in the guest.
 OCI labels of a template tell Sandpit how to start the agent. The labels
 of an image apply when you use it with `--template` or as the default
 template of an agent. A label with a value that is not valid has no effect.
+The labels do not change an agent whose
+[agent file](agents.md#install-the-agent) gives the image.
 
 | Label | Value | Effect |
 | --- | --- | --- |
@@ -939,6 +965,12 @@ The labels of the official templates:
 | `opencode` | `opencode` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `models.opencode.ai:443`, `opencode.ai:443`, and the API hosts of the model providers on port 443 |
 | `kiro` | `kiro-cli chat --trust-all-tools` | `kiro`, `github` | The six hosts of the `kiro` service on port 443 |
 | `docker-agent` | `docker-agent run --yolo /etc/docker-agent/sandpit.yaml` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | The API hosts of the model providers and `models.dev`, on port 443 |
+| `antigravity` | `agy --dangerously-skip-permissions` | `google`, `github` | `generativelanguage.googleapis.com:443`, `oauth2.googleapis.com:443`, `cloudcode-pa.googleapis.com:443`, `daily-cloudcode-pa.googleapis.com:443` |
+| `cursor` | `cursor-agent --force --trust --approve-mcps` | `cursor`, `github` | `api2.cursor.sh:443` |
+| `droid` | `droid --auto high` | `factory`, `github` | `api.factory.ai:443` |
+| `goose` | `goose session` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | The API hosts of the model providers on port 443 |
+| `grok` | `grok --always-approve` | `xai`, `github` | `api.x.ai:443` |
+| `pi` | `pi --approve` | `anthropic`, `openai`, `google`, `aws`, `openrouter`, `groq`, `mistral`, `xai`, `github` | `pi.dev:443`, and the API hosts of the model providers on port 443 |
 
 The `env` labels of the agent templates:
 
@@ -949,6 +981,11 @@ The `env` labels of the agent templates:
 | `opencode` | `OPENCODE_DISABLE_AUTOUPDATE=1` |
 | `kiro` | `KIRO_DEFAULT_SETTINGS=/etc/kiro-cli/defaults.json` |
 | `docker-agent` | `TELEMETRY_ENABLED=false`, `DOCKER_AGENT_HIDE_TELEMETRY_BANNER=1`, `DOCKER_AGENT_NO_TOUR=1` |
+| `antigravity` | `AGY_CLI_DISABLE_AUTO_UPDATE=1` |
+| `droid` | `FACTORY_DROID_AUTO_UPDATE_ENABLED=false` |
+| `goose` | `GOOSE_MODE=auto`, `GOOSE_DISABLE_KEYRING=1`, `GOOSE_TELEMETRY_OFF=1` |
+| `grok` | `GROK_DISABLE_AUTOUPDATER=1`, `GROK_TELEMETRY_ENABLED=0`, `DISABLE_TELEMETRY=1` |
+| `pi` | `PI_SKIP_VERSION_CHECK=1` |
 
 `COPILOT_ALLOW_ALL=true` trusts the working folder, so Copilot CLI does not
 show its folder-trust prompt. It then loads the skills, plugins, MCP servers
@@ -964,10 +1001,18 @@ private address. Without this field, Docker Agent does not connect to the
 gateway. See [Agents in the sandbox](mcp.md#agents-in-the-sandbox).
 Docker Agent gets its model catalogue from `models.dev`.
 
+The commands `agy`, `cursor-agent`, `droid` and `goose` of their templates
+are short scripts that start the program of the vendor. [Agents](agents.md)
+tells what they set.
+
 ### Other agents
 
-To run an agent that has no adapter, make a template with the agent and a
-command label, and use it with the `shell` agent:
+To run an agent that has no adapter, write an agent file: one YAML file with
+the install lines and the commands of the agent. You then make no image. See
+[Your own agents](agents.md#your-own-agents).
+
+You can also make a template with the agent and a command label, and use it
+with the `shell` agent:
 
 ```dockerfile
 FROM ghcr.io/itbm-labs/sandpit/base:1

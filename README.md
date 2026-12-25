@@ -70,8 +70,9 @@ first one is the next item of the [roadmap](ROADMAP.md). It will have:
 - the egress gateway with presets, host, CIDR, HTTP method and path rules,
   DNS filtering, approvals and a policy log,
 - credential injection for the built-in services (Anthropic, OpenAI, Google,
-  GitHub, GitHub Copilot, Kiro, Mistral, Groq, xAI, OpenRouter, and Amazon
-  Bedrock with AWS SigV4), and custom secrets for one host,
+  GitHub, GitHub Copilot, Cursor, Factory, Kiro, Mistral, Groq, xAI,
+  OpenRouter, and Amazon Bedrock with AWS SigV4), and custom secrets for
+  one host,
 - OAuth logins for Claude Code (a Claude account), Codex (a ChatGPT
   account) and Gemini CLI (a Google account), on the host or in the
   sandbox,
@@ -80,8 +81,11 @@ first one is the next item of the [roadmap](ROADMAP.md). It will have:
 - direct-mount, mountless, clone and review workspaces, and the replay of
   host file events in direct mode,
 - published ports,
-- the agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode, Kiro
-  CLI and Docker Agent, and a plain shell,
+- the [agents](docs/agents.md) Claude Code, Codex, Gemini CLI, Antigravity
+  CLI, Copilot CLI, Cursor CLI, Grok Build, OpenCode, Pi, Goose, Factory
+  Droid, Kiro CLI and Docker Agent, and a plain shell,
+- [local models](docs/local-models.md): Ollama, LM Studio, llama.cpp, vLLM
+  and other servers, with one option and one narrow network rule,
 - Docker Engine in each sandbox: the full Docker Engine in a microVM, and
   Docker with bridge networks and Compose service names on gVisor,
 - a pull-through registry mirror on the host, so that the Docker Engines
@@ -256,6 +260,8 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Install](docs/install.md) | Requirements, packages, build from source, the daemon service, macOS and Windows. |
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
 | [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, kits, the daemon, the gateway, remote daemons and the other parts of Sandpit. |
+| [Agents](docs/agents.md) | The built-in agents: their vendors, licences and logins, one prompt with no terminal, and old sessions. Add an agent of your own with one YAML file. |
+| [Local models](docs/local-models.md) | Use an agent with a model on your computer: Ollama, LM Studio, llama.cpp, vLLM, each other compatible server, and OpenRouter. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
 | [Editors](docs/editors.md) | Open a sandbox in VS Code or Cursor over SSH. |

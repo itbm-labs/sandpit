@@ -44,7 +44,7 @@ import (
 // The agent template folders and the bake file. A folder name that starts
 // with "." or "_" is not embedded, so the folders keep to plain names.
 //
-//go:embed docker-bake.hcl claude-code codex copilot docker-agent gemini kiro opencode
+//go:embed docker-bake.hcl antigravity claude-code codex copilot cursor docker-agent droid gemini goose grok kiro opencode pi
 var files embed.FS
 
 // defaultBaseImage is the default base image reference. Packagers set it
@@ -86,19 +86,26 @@ type Template struct {
 	Hosts []string
 }
 
-// npmHosts are the hosts of an agent that the build installs with npm.
+// npmHosts are the hosts of an agent that the build gets from the npm
+// registry.
 var npmHosts = []string{"registry.npmjs.org:443"}
 
 // templates is the table of the official agent templates, sorted by name.
 var templates = []Template{
+	{Name: "antigravity", Agent: "antigravity", Hosts: []string{"storage.googleapis.com:443"}},
 	{Name: "claude-code", Agent: "claude", Hosts: npmHosts},
 	{Name: "codex", Agent: "codex", Hosts: npmHosts},
 	{Name: "copilot", Agent: "copilot", Hosts: npmHosts},
+	{Name: "cursor", Agent: "cursor", Hosts: []string{"downloads.cursor.com:443"}},
 	// GitHub sends the release download to its asset host.
 	{Name: "docker-agent", Agent: "docker-agent", Hosts: []string{"github.com:443", "release-assets.githubusercontent.com:443"}},
+	{Name: "droid", Agent: "droid", Hosts: npmHosts},
 	{Name: "gemini", Agent: "gemini", Hosts: npmHosts},
+	{Name: "goose", Agent: "goose", Hosts: npmHosts},
+	{Name: "grok", Agent: "grok", Hosts: []string{"x.ai:443"}},
 	{Name: "kiro", Agent: "kiro", Hosts: []string{"prod.download.cli.kiro.dev:443"}},
 	{Name: "opencode", Agent: "opencode", Hosts: npmHosts},
+	{Name: "pi", Agent: "pi", Hosts: npmHosts},
 }
 
 func init() {

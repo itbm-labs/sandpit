@@ -180,7 +180,8 @@ func (d Disk) Has(format string) bool { return slices.Contains(d.Formats, format
 
 // Extensions hold data of other features of the sandbox.
 type Extensions struct {
-	Kit *KitExtension `json:"kit,omitempty"`
+	Kit   *KitExtension   `json:"kit,omitempty"`
+	Agent *AgentExtension `json:"agent,omitempty"`
 	// Access is set for a sandbox that has less access than the default. It
 	// is an extension and not a field of Sandbox, because an earlier version
 	// of Sandpit ignores a field that it does not know, but refuses such an
@@ -219,6 +220,33 @@ type KitExtension struct {
 	Phase string `json:"phase,omitempty"`
 }
 
+// AgentExtension holds the settings of the agent that an older version of
+// Sandpit must not ignore: the agent would then send the prompts and the
+// code to another service, or work with no permission prompts.
+type AgentExtension struct {
+	// FileSHA256 is the digest of the agent file that the sandbox was made
+	// with, or empty for a built-in agent that no file changed. The bundle
+	// does not have the file: the user of the target host decides what an
+	// agent gets there.
+	FileSHA256 string `json:"file_sha256,omitempty"`
+	// Model is the model server of the agent, or nil for the model service
+	// of the agent.
+	Model *ModelServer `json:"model,omitempty"`
+	// Ask is true when the agent keeps its permission prompts.
+	Ask bool `json:"ask,omitempty"`
+}
+
+// ModelServer is the model server of an agent. The manager checks the
+// values.
+type ModelServer struct {
+	Provider string `json:"provider"`
+	Name     string `json:"name"`
+	// BaseURL is the URL of the server as a program on the source host uses
+	// it. localhost is then the target host.
+	BaseURL       string `json:"base_url"`
+	ContextWindow int    `json:"context_window,omitempty"`
+}
+
 // MaxKitRejected is the largest number of types in KitExtension.Rejected.
 const MaxKitRejected = 128
 
@@ -250,6 +278,10 @@ func (e *Extensions) UnmarshalJSON(data []byte) error {
 				return err
 			}
 			e.Access = access
+		case "agent":
+			if err := json.Unmarshal(v, &e.Agent); err != nil {
+				return err
+			}
 		default:
 			e.Unknown = append(e.Unknown, k)
 		}
@@ -437,6 +469,11 @@ func (m *Manifest) Validate() error {
 				return fmt.Errorf("the kit extension turns off %d capability types: %w", n, ErrLimit)
 			}
 		}
+		if e.Agent != nil && e.Agent.Model != nil {
+			if ms := e.Agent.Model; ms.Provider == "" || ms.Name == "" || ms.BaseURL == "" {
+				return fmt.Errorf("%w: the model server of the manifest has no provider, no model or no URL", ErrFormat)
+			}
+		}
 	}
 	return m.checkText()
 }
@@ -538,6 +575,12 @@ func (m *Manifest) checkText() error {
 		for _, k := range e.Kit.Refs {
 			str("extensions.kit", k.Ref)
 			dict("extensions.kit", k.Args)
+		}
+	}
+	if e := m.Extensions; e != nil && e.Agent != nil {
+		str("extensions.agent", e.Agent.FileSHA256)
+		if c := e.Agent.Model; c != nil {
+			str("extensions.agent", c.Provider+c.Name+c.BaseURL)
 		}
 	}
 	if bad != "" {

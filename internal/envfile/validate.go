@@ -258,6 +258,7 @@ func (v *validator) spec(s *Spec, field string) {
 			v.add(field+".display", "%s", err.Error())
 		}
 	}
+	v.model(s, field+".model")
 	if len(s.Setup) > MaxSetupLines {
 		v.add(field+".setup", "the entry has %d setup lines; the limit is %d", len(s.Setup), MaxSetupLines)
 	}

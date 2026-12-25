@@ -341,6 +341,14 @@ for each agent. The adapter gives:
 | `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/itbm-labs/sandpit/base:1` |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
 | `docker-agent` | Docker Agent | The official template `docker-agent` |
+| `antigravity`, `cursor`, `droid`, `goose`, `grok`, `pi` | Antigravity CLI, Cursor CLI, Factory Droid, Goose, Grok Build, Pi | The official template with the name of the agent |
+
+[Agents](agents.md) tells how to log in to each agent, and what is special
+for it.
+
+An **agent file** adds an agent of your own, or changes a built-in agent. It
+is one YAML file with the values of the adapter, and the install lines that
+make the template. See [Your own agents](agents.md#your-own-agents).
 
 Claude Code, Codex and Gemini CLI can use an account in place of an API
 key. With an OAuth login, the real tokens stay on the host, and the

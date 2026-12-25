@@ -427,6 +427,24 @@ The real OAuth tokens stay on the host. See
   Gemini CLI is the public secret of an installed application. It does not
   protect the login.
 
+### Logins that stay in the sandbox
+
+Sandpit keeps the tokens of three logins on the host: Claude Code, Codex and
+Gemini CLI. Another agent can have a login of its own, for example the
+Google login of the Antigravity CLI. The real tokens of such a login are in
+the sandbox, and each program in the sandbox can read them. When you can,
+use an API key: the sandbox then gets only a placeholder. See
+[Agents](agents.md).
+
+### Session tokens of Cursor
+
+Cursor CLI exchanges its API key for session tokens. The gateway makes the
+exchange, and the sandbox gets only encrypted copies of the tokens. The
+gateway refuses the requests that make or read other credentials of the
+account. It finds these requests by the last part of the path. A new version
+of the API of Cursor can have such a request under a name that the gateway
+does not know. See [Cursor CLI](credentials.md#cursor-cli).
+
 ### URLs from the sandbox
 
 The browser shim (`BROWSER` in the sandbox) sends each URL to the daemon.
@@ -641,6 +659,76 @@ Risks that stay:
   check the wrong process.
 - Each process of your user at Medium integrity can use the API, as on
   Linux and macOS.
+
+## Agent files
+
+An [agent file](agents.md#your-own-agents) adds an agent of the user, or
+changes a built-in agent. It can come from the internet.
+
+- The file cannot run a command on the host. Its install lines, its commands
+  and its files work only in a sandbox.
+- A file can name an image or a kit in a path of the host (`oci-layout:`,
+  `docker-archive:`), and the daemon then reads this path. So
+  `sandpit agent add` refuses such a path in a file from a URL or from the
+  standard input.
+- The file gives the agent hosts and credential services. A bad file can
+  thus send the workspace to its own host. `sandpit agent add` shows the
+  commands, the install lines, the credentials and the hosts as escaped
+  text. For a file from a URL or from the standard input, it also shows the
+  content of the files and all other values, and it asks before the daemon
+  keeps the file.
+- With no terminal, `sandpit agent add` shows the SHA-256 of the file and
+  stops. `--yes --digest DIGEST` accepts only the file with this digest, so a
+  server cannot give another file to the second download.
+- The labels of an image in the file do not change the agent. A new image
+  with the same tag thus gives the agent no more hosts or credentials.
+- The CLI downloads a file only from an `https` address, and it follows
+  only redirects to an `https` address. It stops after 256 KiB.
+- The install lines run in a builder sandbox with no workspace, no
+  credentials, no MCP gateway and no Docker Engine. `build.hosts` applies
+  only to this sandbox. The daemon removes the sandbox after the build.
+- The daemon refuses a file that gives a variable of a credential service a
+  value that looks like a key. The error does not repeat the value.
+- To add or remove an agent file, a token needs the `admin` scope. The files
+  are in `<config>/agents/`, with mode 0600 for a file that the daemon
+  writes.
+- A sandbox keeps the values that it was made with. A change of the file does
+  not give a sandbox that exists more hosts or credentials.
+- The rules of an agent file have the same rank as the rules of a built-in
+  agent. A deny rule of the user and the organisation policy win over them.
+- An export of a sandbox does not have the agent file. The user of the target
+  host decides what an agent gets there. The export has the digest of the
+  file: a target with no file for the agent refuses the import, and a target
+  with another file shows a warning.
+
+## Model servers
+
+With `--provider`, or with the setting `agent_models`, a sandbox uses a
+[model server](local-models.md) that you select. These rules apply:
+
+- Only the user selects a server: with an option, in the settings, or in an
+  environment file. The plan of `sandpit env up` marks a server of the file,
+  because the server gets the prompts and the code. An agent file cannot
+  name a server. A token below the scope `admin` can select only the server
+  of the settings, OpenRouter, or none.
+- The sandbox gets rules for the host and the port of this server only. For
+  a server on the host, in the local network or at a private address, the
+  gateway reads each request and lets only the calls of an agent through. So
+  a sandbox cannot get, change or remove the models of the server.
+- A base URL cannot name a link-local address, such as the metadata service
+  of a cloud. A host name gets a rule for a private address only when it had
+  a private address at the create. So a public name cannot later open an
+  address of your network.
+- The daemon asks a server for its models before the create. It sends no
+  key, follows no redirect, and limits the size of the answer.
+- A key stays on the host. The sandbox gets the placeholder of a secret that
+  is bound to the host of the server. The gateway writes the key only into
+  an HTTPS request.
+
+A local model server has no protection between its clients: all sandboxes with
+a rule and all programs on the host share it. A hostile sandbox can send
+many requests and use the memory and the time of the server. It can also
+attack the server with a bad request. Keep the server up to date.
 
 ## Kits
 
@@ -1099,7 +1187,8 @@ Risks that stay:
   file through an apply.
 - The agent opens a URL in your host browser that the policy denies, or
   that you did not approve.
-- The agent gets a real OAuth token from a login in the sandbox.
+- The agent gets a real OAuth token from a login of a service that Sandpit
+  has a login for.
 - The agent reads the registry credentials of the host.
 - The agent leaves a known secret value or placeholder in a saved
   template.

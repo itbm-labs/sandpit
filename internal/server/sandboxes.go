@@ -170,6 +170,8 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		Workdir:   deref(b.Workdir),
 		Pull:      sandbox.PullPolicy(deref(b.Pull)),
 		Start:     true,
+		Ask:       b.Ask,
+		Model:     modelRequest(b.Model),
 
 		AllowNetwork: deref(b.AllowNetwork),
 		DenyNetwork:  deref(b.DenyNetwork),

@@ -2,7 +2,9 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,23 +14,28 @@ import (
 	"charm.land/bubbles/v2/key"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef/agentapi"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
 func init() { registerTab(6, newSystemTab) }
 
 // systemMsg is the result of a read of the daemon: its information, its
-// health, its use of disk space and its settings. Each call has its own
-// error.
+// health, its agents, its use of disk space and its settings. Each call has
+// its own error.
 type systemMsg struct {
-	t                                      *systemTab
-	info                                   *api.SystemInfo
-	health                                 *api.Health
-	df                                     *api.DiskUsage
-	settings                               *api.DaemonSettings
-	infoErr, healthErr, dfErr, settingsErr error
-	at                                     time.Time
+	t        *systemTab
+	info     *api.SystemInfo
+	health   *api.Health
+	agents   []api.AgentInfo
+	df       *api.DiskUsage
+	settings *api.DaemonSettings
+
+	infoErr, healthErr, agentsErr, dfErr, settingsErr error
+
+	at time.Time
 }
 
 // systemKeys are the keys of the System tab.
@@ -37,8 +44,8 @@ type systemKeys struct {
 }
 
 // systemTab shows the daemon: the information of sandpit system info, the
-// health, the use of disk space of sandpit df and the settings. It reads
-// them when it starts and when the user presses r.
+// health, the agents of sandpit agent ls, the use of disk space of sandpit
+// df and the settings. It reads them when it starts and when the user presses r.
 type systemTab struct {
 	e       *env
 	last    *systemMsg
@@ -64,7 +71,7 @@ func (t *systemTab) keys() []key.Binding {
 
 func (t *systemTab) fullKeys() []key.Binding { return t.keyMap.nav.all() }
 
-// load returns the command that reads the daemon. The four calls run at
+// load returns the command that reads the daemon. The five calls run at
 // the same time. When a read runs, the tab reads again at its end.
 func (t *systemTab) load() tea.Cmd {
 	if t.reading {
@@ -79,9 +86,10 @@ func (t *systemTab) load() tea.Cmd {
 		defer cancel()
 		msg := systemMsg{t: t}
 		var wg sync.WaitGroup
-		wg.Add(4)
+		wg.Add(5)
 		go func() { defer wg.Done(); msg.info, msg.infoErr = c.SystemInfo(ctx) }()
 		go func() { defer wg.Done(); msg.health, msg.healthErr = c.Health(ctx) }()
+		go func() { defer wg.Done(); msg.agents, msg.agentsErr = c.ListAgents(ctx) }()
 		go func() { defer wg.Done(); msg.df, msg.dfErr = c.DiskUsage(ctx) }()
 		go func() { defer wg.Done(); msg.settings, msg.settingsErr = c.DaemonSettings(ctx) }()
 		wg.Wait()
@@ -197,6 +205,17 @@ func (t *systemTab) lines() []sysLine {
 		t.infoLines(info, row, head)
 	}
 
+	switch {
+	case noAgents(m.agentsErr):
+		// An older daemon, which does not tell its agents.
+	case m.agentsErr != nil:
+		head("Agents")
+		failed("Agents", m.agentsErr)
+	default:
+		head("Agents")
+		agentLines(m.agents, row)
+	}
+
 	head("Disk use")
 	switch {
 	case m.dfErr != nil:
@@ -227,6 +246,30 @@ func (t *systemTab) lines() []sysLine {
 		t.settingsLines(m.settings, row)
 	}
 	return out
+}
+
+// noAgents tells that the daemon does not have the call that lists the
+// agents.
+func noAgents(err error) bool {
+	var e *client.Error
+	return errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented)
+}
+
+// agentLines add one line for each agent. The text of an agent file can come
+// from the internet.
+func agentLines(list []api.AgentInfo, row func(label, value, style string)) {
+	for i, ag := range list {
+		if i == maxRows {
+			row("", fmt.Sprintf("and %d more agents", len(list)-maxRows), "")
+			break
+		}
+		name := termtext.OneLine(ag.Name, maxName)
+		if ag.Error != nil {
+			row(name, "the agent file is not valid: "+termtext.OneLine(*ag.Error, maxErrorText), "bad")
+			continue
+		}
+		row(name, pad(agentapi.SourceText(ag), 11)+agentapi.TemplateText(ag), "")
+	}
 }
 
 // infoLines add the lines of the system information.

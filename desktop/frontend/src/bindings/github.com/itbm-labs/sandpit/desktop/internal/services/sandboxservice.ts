@@ -19,6 +19,15 @@ import * as api$0 from "../../../pkg/api/models.js";
 import * as $models from "./models.js";
 
 /**
+ * Agents returns the agents that a new sandbox can use: the built-in agents
+ * and the agent files of the user. It returns an empty list for an older
+ * daemon, which has only the built-in agents.
+ */
+export function Agents(): $CancellablePromise<$models.AgentChoice[] | null> {
+    return $Call.ByID(107388899);
+}
+
+/**
  * Apply applies or discards changes of a sandbox in review mode.
  */
 export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<api$0.ReviewApplyResult | null> {

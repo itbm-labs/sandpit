@@ -43,6 +43,10 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Limited:   slicePtr(sb.Limited),
 		Warnings:  slicePtr(sb.Warnings),
 		Services:  slicePtr(sb.Services),
+
+		AgentChanged: ptrIf(sb.AgentChanged),
+		Ask:          ptrIf(sb.Ask),
+		Model:        apiModel(sb.Model),
 	}
 	out.StopReason = ptrIf(sb.StopReason)
 	if n := sb.DiskStop; n > 0 && sb.State == sandbox.StateRunning {

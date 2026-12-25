@@ -19,6 +19,15 @@
 //	  kernel_path: ""         # libkrunfw.so.5 on Linux, kernel Image on macOS
 //	  openvmm_path: ""        # openvmm.exe on Windows
 //	  windows_appcontainer: false
+//	agent_models:             # model servers for new sandboxes
+//	  claude:
+//	    provider: ollama      # "none": the model service of the agent
+//	    name: coder:30b       # empty: the only model of the server
+//	    base_url: ""          # empty: the usual address of the provider
+//	    context_window: 65536 # 0: the value that the server tells
+//	agent_ask:                # the permission prompts of the agent
+//	  claude: true
+//	  "*": false              # each other agent
 //	hooks:
 //	  start: ["/home/me/bin/notify-start"]
 //	decision_hooks:
@@ -137,6 +146,13 @@ type Settings struct {
 	// Agents maps an agent name to a template reference, to override the
 	// default template of an agent.
 	Agents map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// AgentModels maps an agent name, or AnyAgent, to the model server of
+	// the new sandboxes of the agent. Use ModelFor to read it.
+	AgentModels map[string]AgentModel `yaml:"agent_models,omitempty" json:"agent_models,omitempty"`
+	// AgentAsk maps an agent name, or AnyAgent, to true when the agent
+	// asks for its own permissions in its new sandboxes. Use AskFor to read
+	// it.
+	AgentAsk map[string]bool `yaml:"agent_ask,omitempty" json:"agent_ask,omitempty"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -997,6 +1013,9 @@ func (s Settings) Validate() error {
 	}
 	if s.Approvals.Timeout < 0 {
 		return errors.New("approvals.timeout must not be negative")
+	}
+	if err := s.validateAgents(); err != nil {
+		return err
 	}
 	if err := s.validateHooks(); err != nil {
 		return err

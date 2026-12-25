@@ -58,6 +58,57 @@ func TestSystem(t *testing.T) {
 	}
 }
 
+// TestSystemAgents checks the agents in the System tab: the source and the
+// template of each agent, an agent file that is not valid, and an older
+// daemon.
+func TestSystemAgents(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddAgentFile("version: 1\nname: mine\nimage: alpine:3.22\ncommand: [mine]\n")
+	h.srv.AddAgentFile("version: 1\nname: claude\nenv: {A: b}\n")
+	h.srv.SetAgentInfo(api.AgentInfo{Name: "broken", Source: api.AgentSourceUser, Error: ptr("broken.yaml:3:1:\x1b[2J unknown key")})
+	h.start()
+	h.waitReady()
+	h.press("6")
+	h.waitText("Agents")
+	h.inspect(func(m *model) {
+		tb := systemTabOf(m)
+		got := map[string]sysLine{}
+		in := false
+		for _, l := range tb.lines() {
+			if l.head != "" {
+				in = l.head == "Agents"
+			}
+			if in && l.label != "" {
+				got[l.label] = l
+			}
+		}
+		for name, want := range map[string]sysLine{
+			"mine":   {label: "mine", value: "agent file pull at first use"},
+			"claude": {label: "claude", value: "changed    build at first use"},
+			"codex":  {label: "codex", value: "built-in   build at first use"},
+			"broken": {label: "broken", value: `the agent file is not valid: broken.yaml:3:1:\x1b[2J unknown key`, style: "bad"},
+		} {
+			if got[name] != want {
+				t.Errorf("%s: got %+v, want %+v", name, got[name], want)
+			}
+		}
+	})
+
+	h.srv.SetNoAgents()
+	h.press("r")
+	h.waitFor("a read of an older daemon", func(m *model) bool {
+		tb := systemTabOf(m)
+		return !tb.reading && noAgents(tb.last.agentsErr)
+	})
+	h.inspect(func(m *model) {
+		for _, l := range systemTabOf(m).lines() {
+			if l.head == "Agents" || strings.HasPrefix(l.value, "cannot read") {
+				t.Errorf("an older daemon gives the line %+v", l)
+			}
+		}
+	})
+}
+
 // TestNewTabsHostileText checks that the Secrets, Templates and System tabs
 // show text from the daemon only after termtext cleans it.
 func TestNewTabsHostileText(t *testing.T) {
@@ -68,6 +119,9 @@ func TestNewTabsHostileText(t *testing.T) {
 	h.srv.Templates = []api.Template{{Id: "id\x07", Ref: "evil\x1b[2J:1", Digest: "sha256:\u2066", Agent: ptr("claude\x9b"),
 		Labels: &map[string]string{"k\x1b": "v\u202e"}}}
 	h.srv.Info.Version = "1.0\x1b[31m"
+	h.srv.Unlock()
+	h.srv.SetAgentInfo(api.AgentInfo{Name: "evil\x1b[2J", Source: api.AgentSourceUser})
+	h.srv.Lock()
 	h.srv.Info.Backends = []api.BackendInfo{{Name: "gvisor\x07", Reason: ptr("no\u202e")}}
 	h.srv.Info.Paths = map[string]string{"socket\x1b": "/run/\u2066x"}
 	h.srv.Unlock()

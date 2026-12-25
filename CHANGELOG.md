@@ -17,8 +17,14 @@ Sandboxes and workspaces:
 
 - Sandboxes for coding agents on Linux: microVMs with libkrun on hosts with
   KVM, and gVisor on other hosts. The setting `auto` selects the backend.
-- The agents Claude Code, Codex, Gemini CLI, Copilot CLI, OpenCode, Kiro
-  CLI and Docker Agent, and a plain shell.
+- The agents Claude Code, Codex, Gemini CLI, Antigravity CLI, Copilot CLI,
+  Cursor CLI, Grok Build, OpenCode, Pi, Goose, Factory Droid, Kiro CLI and
+  Docker Agent, and a plain shell.
+- Agent files: one YAML file adds an agent of your own, or changes a
+  built-in agent. See `sandpit agent` and [Agents](docs/agents.md).
+- Model servers for the agents with `--provider` and `--model`, for example
+  Ollama on your computer. See [Local models](docs/local-models.md).
+- The option `--ask`, which keeps the permission prompts of the agent.
 - The workspace modes direct, mountless, clone and review. In review mode,
   `sandpit diff` shows the changes and `sandpit apply` copies them to the
   host.

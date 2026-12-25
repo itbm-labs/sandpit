@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
@@ -54,7 +53,11 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 			return nil, nil, xerr
 		}
 		err := m.doStart(ctx, e, opID)
-		return m.answer(e), nil, err
+		sb := m.answer(e)
+		if err == nil {
+			m.warnModel(ctx, sb)
+		}
+		return sb, nil, err
 	})
 }
 
@@ -157,6 +160,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if tpl, err = m.templateArtefact(ctx, e, drv, tpl, progress); err != nil {
 		return fail(err)
 	}
+	if m.refreshModel(ctx, e) {
+		sb, ag = m.snapshot(e)
+	}
 	if m.ensureServices(e, tpl) {
 		sb, ag = m.snapshot(e)
 	}
@@ -196,6 +202,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
 	spec.Guest.Files = m.startFiles(sb)
+	spec.Guest.Seeds = m.seedFiles(sb)
+	m.modelFiles(sb, spec)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		m.kitStopped(e)
@@ -264,16 +272,22 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 // the sandbox got a binding. The caller holds the operation lock.
 func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	m.mu.Lock()
-	agentName, helper, kit, none := e.sb.Agent, e.sb.Helper, e.sb.Kit != nil, e.sb.NoCredentials
+	// The definition and the model server do not change after the create.
+	who := &Sandbox{Agent: e.sb.Agent, Definition: e.sb.Definition, Model: e.sb.Model.clone()}
+	helper, kit, none := e.sb.Helper, e.sb.Kit != nil, e.sb.NoCredentials
 	m.mu.Unlock()
-	ag, ok := agents.Lookup(agentName)
-	if !ok || tpl == nil || none {
+	if tpl == nil || none {
 		return false
 	}
-	if !kit {
+	labels := tpl.Config.Labels
+	if kit {
 		// A kit sandbox does not use the agent labels of its kit image,
 		// as at create.
-		ag = ag.WithLabels(tpl.Config.Labels)
+		labels = nil
+	}
+	ag, ok := who.adapter(labels)
+	if !ok {
+		return false
 	}
 	services, _ := availableServices(ag.Services)
 	if helper != nil {
@@ -283,6 +297,7 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 		return false
 	}
 	var added []string
+	changed := false
 	m.mu.Lock()
 	if !e.gone {
 		creds := &credentials.Sandbox{Name: e.sb.Name, Bindings: []credentials.Binding{}}
@@ -290,7 +305,8 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 			creds.Bindings = slices.Clone(e.sb.Creds.Bindings)
 		}
 		before := len(creds.Bindings)
-		if creds.EnsureServices(services) {
+		ensured := creds.EnsureServices(services)
+		if changed = creds.SetKeyOnly(ag.KeyOnly) || ensured; changed {
 			for _, b := range creds.Bindings[before:] {
 				added = append(added, b.Service)
 			}
@@ -307,11 +323,14 @@ func (m *manager) ensureServices(e *entry, tpl *templates.Template) bool {
 	}
 	name := e.sb.Name
 	m.mu.Unlock()
-	if len(added) == 0 {
+	if !changed {
 		return false
 	}
 	if err := m.save(e); err != nil {
 		m.log.Warn("cannot write the sandbox state", "sandbox", name, "err", err)
+	}
+	if len(added) == 0 {
+		return false
 	}
 	m.log.Info("the sandbox got new credential services", "sandbox", name, "services", added)
 	return true
@@ -450,7 +469,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	if m.gitIdentity != nil {
 		gitName, gitEmail = m.gitIdentity(ctx)
 	}
-	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
+	cmd := sb.agentCommand(ag)
 	user, home, uid, gid := m.agentIdentity(sb)
 	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil && sb.Builder == nil
 	// In clone mode, the agent starts after the clone (finishClone). A
@@ -576,6 +595,7 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 		env["BROWSER"] = guestproto.BrowserShim
 	}
 	maps.Copy(env, ag.Env)
+	maps.Copy(env, modelEnv(sb, env, custom))
 	maps.Copy(env, sb.Env)
 	maps.Copy(env, helperSecretEnv(sb))
 	maps.Copy(env, mcp)
@@ -929,7 +949,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 		if err := m.pol.ForgetSandbox(sb.Name); err != nil {
 			return nil, policyFail(err)
 		}
-		_ = m.setTemplateRules(sb.Name, nil)
+		_ = m.setTemplateRules(sb.Name, nil, nil)
 	}
 	// The OAuth placeholders go with the secrets, so that a new sandbox
 	// with the same name never gets them. They go before the secrets:
@@ -977,8 +997,12 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// The template that the import of a moved sandbox made goes with it
 	// (move_import.go).
 	m.removeMovedTemplate(sb)
-	// The sandbox can be the last user of a template that lost its tag.
+	// The sandbox can be the last user of a template that lost its tag, or
+	// of the template of an agent file that changed.
 	m.goBackground(m.pruneTemplates)
+	if sb.Definition != nil && sb.Definition.Build != nil {
+		m.goBackground(func() { m.pruneAgentTemplates(sb.Agent) })
+	}
 	return warnings, nil
 }
 

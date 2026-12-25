@@ -31,6 +31,7 @@ export {
 };
 
 export type {
+    AgentChoice,
     AppInfo,
     ApprovalAlert,
     ApprovalItem,

@@ -14,9 +14,9 @@ that you change:
 | Backends | [gVisor](#oci-spec), [microVMs](#microvm-backend), [Windows](#windows), [driver plug-ins](#driver-plug-ins) |
 | Docker Engine in a sandbox | [Docker Engine on gVisor](#docker-engine-on-gvisor), [registry mirror](#registry-mirror) |
 | Workspaces | [File event replay](#file-event-replay), [clone mode](#clone-mode), [review mode](#review-mode) |
-| Templates and kits | [Official agent templates](#official-agent-templates), [template save](#template-save), [kits](#kits) |
+| Agents, templates and kits | [Agent files](#agent-files), [official agent templates](#official-agent-templates), [template save](#template-save), [kits](#kits) |
 | Network | [Published ports](#published-ports), [organisation policy and hooks](#organisation-policy-and-hooks) |
-| Credentials | [Credential services](#credential-services), [rate limits](#rate-limits-of-bindings), [OAuth logins](#oauth-logins), [credential helpers](#credential-helpers), [SSH agent forwarding](#ssh-agent-forwarding) |
+| Credentials | [Credential services](#credential-services), [session tokens](#session-tokens), [rate limits](#rate-limits-of-bindings), [OAuth logins](#oauth-logins), [credential helpers](#credential-helpers), [SSH agent forwarding](#ssh-agent-forwarding) |
 | MCP | [MCP gateway](#mcp-gateway), [MCP server](#mcp-server) |
 | Other computers | [API tokens and scopes](#api-tokens-and-scopes), [remote daemons](#remote-daemons), [move](#move) |
 | Clients | [Desktop app](#desktop-app), [terminal dashboard and SDKs](#terminal-dashboard-and-sdks), [SSH endpoint and editors](#ssh-endpoint-and-editors), [display](#display) |
@@ -137,6 +137,7 @@ their job object, and Windows ends the job when the daemon ends.
   env-trust.json        accepted environment files and plan digests, mode 0600
   desktop.yaml          desktop app settings; the daemon does not read them
   tokens.json           API tokens: ID, name, scope and SHA-256 hash, no value, mode 0600
+  agents/<name>.yaml    agent files of the user (package agentdef), mode 0600
   mcp.yaml              MCP server definitions with no secret values, mode 0600
   kit-grants.json       kit grants (trust data), mode 0600
   secret-helpers.json   helper and key of each helper secret, no values, mode 0600
@@ -147,6 +148,8 @@ their job object, and Windows ends the job when the daemon ends.
   oauth-placeholders.json
                         placeholders of OAuth logins (no tokens), mode 0600
   org-policy.json       digest and serial of the last valid organisation bundle
+  agent-builds/<name>.log
+                        output of the last build of an agent file (at most 8 MiB)
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
@@ -1027,6 +1030,49 @@ A binding that its placeholder selects never gets the secret of the other
 binding, also when it has no secret of its own. Custom secret owners always
 stay, because each one replaces only its own placeholder.
 
+### Session tokens
+
+Cursor CLI sends its API key only one time, to an exchange endpoint that
+gives session tokens. A service with such an endpoint has a `Session`
+(`SessionExchange`), and its rule has the kind `InjectSession`. The code is
+in `internal/credentials/session.go`.
+
+1. Only a `POST` to exactly the exchange path gets the API key. The proxy
+   compares the path with no cleaning, so another endpoint never gets the
+   key.
+2. `sealResponse` makes a new answer. It has only the fields of
+   `SessionExchange.Tokens`, with a placeholder in each one. An answer that
+   the proxy cannot read, or that has more than 64 KiB, becomes the status
+   502, because it can hold a token.
+3. `openSession` reads the placeholder in the `Authorization` header of
+   another request, and the proxy writes the real token. Another
+   `Authorization` header stays as it is.
+4. A request whose last path segment has a text of
+   `SessionExchange.Blocked` gets the status 403. Its answer would give a
+   real credential to the guest.
+
+The placeholder holds the token, sealed with AES-256-GCM. The key comes from
+the API key (HKDF-SHA-256), and the guest does not have the API key. So the
+daemon keeps no state: a placeholder works after a restart, and it stops
+to work when the API key changes. For a JSON Web Token, only the signature is
+sealed. The header and the claims stay readable, because the agent reads the
+expiry time. The proxy also looks for the real token and its signature in
+the answers, as it does for an API key.
+
+### Services with only the API key
+
+`agents.Agent.KeyOnly` lists the services whose OAuth login the agent cannot
+use. The Antigravity CLI is the only one: it has its own Google login, with
+another OAuth client than Gemini CLI. `credentials.Sandbox.SetKeyOnly` sets
+`Binding.KeyOnly` at create and at start. For such a binding:
+
+- The sandbox gets no value of an OAuth login, and `POST /v1/sandboxes` adds
+  a warning.
+- The gateway does not change a request to the login and token hosts of the
+  OAuth provider. A login that the agent makes itself then works, and it
+  never gets the token of the host.
+- The `BROWSER` shim does not start a login on the host for the service.
+
 ## SSH agent forwarding
 
 Package `sshagent` is the filter agent. Package `approvals` imports it for
@@ -1284,6 +1330,37 @@ and `sandpit template build --official`.
   `/etc/docker-agent/sandpit.yaml` with the toolset `mcp-gateway`, which
   reads `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME` when the agent
   runs. The file holds no token.
+
+## Agent files
+
+Package `agentdef` reads the agent files of the user, and its package
+documentation gives the format. `Definition.Adapter` makes an
+`agents.Agent`, so the rest of the daemon does not know where an agent comes
+from.
+
+- `Manager.resolveAgent` finds the agent of a create: the agent file wins
+  over the built-in agent. It reads the file for each create. The state of
+  the sandbox has a copy (`Sandbox.Definition`), and each start uses the
+  copy (`Sandbox.adapter`).
+- The files of the definition go to the guest in `guestproto.Config.Seeds`,
+  at each start. The guest writes a file that does not exist, as the user of
+  the agent, and it follows no symbolic link. An older guest ignores the
+  field.
+- With `build`, the template has the name
+  `sandpit.invalid/agent/<name>:<12 hex digits>`. The tag is the start of a
+  SHA-256 over the base image reference and the install lines. The create
+  that does not find the name in the store makes the template: a helper
+  sandbox of the kind `build` starts from the base image, runs each line with
+  `sh -ec`, and stops. A template save of its disk gives the template.
+- Two creates that need the same template make it one time
+  (`lockHelperKey`). The builder has a time limit of one hour, with the pull
+  of the base image. A cancel or a forced remove of the sandbox stops the
+  build.
+- The daemon removes the old templates of an agent file after a build, a
+  change and a removal. A template that a sandbox uses stays.
+- The daemon cannot build an official agent template. When the base of an
+  agent file is one, `AgentInfo.official_template` names it, and the CLI
+  builds it before the create.
 
 ## Review mode
 

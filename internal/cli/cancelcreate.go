@@ -21,23 +21,25 @@ const (
 	createCancelWait = 2 * time.Minute
 )
 
-// runCreateOp runs the create request req (createOnce). When its kits need an
-// approval, it can ask and run the request one more time (runKitOp).
-func (a *app) runCreateOp(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Operation, error) {
-	if len(deref(req.Kits)) == 0 {
-		op, _, err := a.createOnce(ctx, c, req)
+// runCreateOp runs the create request req (createOnce). kits are the kits of
+// the sandbox, from its agent file and from req (requestKits). When they need
+// an approval, runCreateOp can ask and run the request one more time
+// (runKitOp).
+func (a *app) runCreateOp(ctx context.Context, c *client.Client, req api.SandboxCreate, kits []api.KitRefArgs) (*api.Operation, error) {
+	if len(kits) == 0 {
+		op, _, err := a.createOnce(ctx, c, req, false)
 		return op, err
 	}
-	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), kits: *req.Kits, reject: &req.RejectCapabilities,
-		run: func() (*api.Operation, bool, error) { return a.createOnce(ctx, c, req) }})
+	return a.runKitOp(ctx, c, kitOp{name: str(req.Name), kits: kits, reject: &req.RejectCapabilities,
+		run: func() (*api.Operation, bool, error) { return a.createOnce(ctx, c, req, true) }})
 }
 
 // createOnce sends the create request req and waits for the end of the
 // operation. Ctrl-C cancels the create, and the daemon removes the new
 // sandbox. The result is then an error that tells what happened to the
-// sandbox. A second Ctrl-C stops the wait. asked tells that a kit approval
-// of the daemon came.
-func (a *app) createOnce(ctx context.Context, c *client.Client, req api.SandboxCreate) (final *api.Operation, asked bool, err error) {
+// sandbox. A second Ctrl-C stops the wait. hasKits tells that the sandbox has
+// kits. asked tells that a kit approval of the daemon came.
+func (a *app) createOnce(ctx context.Context, c *client.Client, req api.SandboxCreate, hasKits bool) (final *api.Operation, asked bool, err error) {
 	ctx, cancel := a.signalContext(ctx)
 	defer cancel()
 	op, err := a.startCreate(ctx, c, req)
@@ -45,7 +47,7 @@ func (a *app) createOnce(ctx context.Context, c *client.Client, req api.SandboxC
 		return nil, false, err
 	}
 	if ctx.Err() == nil {
-		if len(deref(req.Kits)) > 0 {
+		if hasKits {
 			final, asked, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
 		} else {
 			final, err = a.waitOp(ctx, c, op.Id, "create")
@@ -104,6 +106,10 @@ func createOption(f string) string {
 		return "--idle-timeout"
 	case "auto_remove":
 		return "--rm"
+	case "model":
+		return "--provider and --model"
+	case "ask":
+		return "--ask"
 	}
 	return fmt.Sprintf("the setting %q", clean(f))
 }

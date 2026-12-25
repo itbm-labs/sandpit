@@ -194,6 +194,10 @@ service("SandboxService", {
     needDaemon();
     return findSandbox(id);
   },
+  Agents: () => {
+    needDaemon();
+    return state.agents;
+  },
   Create: (req: api.SandboxCreate) => {
     needDaemon();
     if (!req.agent) {

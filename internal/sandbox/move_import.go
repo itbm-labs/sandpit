@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -254,9 +255,10 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		return nil, nil, errInvalid("", "the manifest of the bundle is not valid: %s", cleanText(err.Error(), maxErrText))
 	}
 	var kitExt *move.KitExtension
+	var agentExt *move.AgentExtension
 	var access move.AccessExtension
 	if ext := man.Extensions; ext != nil {
-		kitExt = ext.Kit
+		kitExt, agentExt = ext.Kit, ext.Agent
 		if ext.Access != nil {
 			access = *ext.Access
 		}
@@ -295,9 +297,16 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 	}
 
 	// The agent and the mode.
-	ag, agErr := lookupAgent(man.Sandbox.Agent)
+	ag, agDef, agErr := m.resolveAgent(man.Sandbox.Agent)
 	if agErr != nil {
+		if a := man.Sandbox.Agent; agentdef.ValidName(a) && !m.agents.Has(a) {
+			// The user of this host decides what an agent gets, so a
+			// bundle does not carry the agent file.
+			agErr.Hint = "If " + a + " is an agent of your own: " + addAgentHint(a)
+		}
 		pl.problem(ProblemAgentUnknown, agErr.Hint, "%s", agErr.Message)
+	} else {
+		checkMovedFile(pl, ag.Name, agentExt, agDef)
 	}
 	mode := Mode(man.Sandbox.Mode)
 	workdir := ""
@@ -497,6 +506,14 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 		return nil, nil, xerr
 	}
 
+	// The model server and the permission prompts.
+	model, ask := movedAgent(agentExt)
+	if agErr == nil {
+		if xerr := checkMovedAgent(pl, ag, model, ask, kitExt != nil, s); xerr != nil {
+			return nil, nil, xerr
+		}
+	}
+
 	// The resources.
 	mr := man.Sandbox.Resources
 	res := backend.Resources{CPUs: mr.CPUs, MemoryBytes: mr.MemoryBytes, DiskBytes: mr.DiskBytes}
@@ -639,6 +656,8 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			Labels:    labels,
 			Workdir:   startDir,
 			NoMCP:     access.NoMCP,
+			Model:     model,
+			Ask:       ask,
 
 			NoCredentials: access.NoCredentials,
 			RestartPolicy: policy,

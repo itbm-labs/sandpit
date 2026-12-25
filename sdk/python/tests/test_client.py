@@ -129,6 +129,36 @@ def test_update_and_restart(sp: Client) -> None:
     assert "pending" not in got.to_dict()
 
 
+def test_agents(sp: Client) -> None:
+    text = "version: 1\nname: sdk-agent\nimage: acme/agent:1\ncommand: [agent]\npermission_flags: [--yes]\n"
+    agent = sp.add_agent({"definition": text, "origin": "a test"})
+    assert (agent.name, agent.source, agent.command) == ("sdk-agent", "user", ["agent", "--yes"])
+    assert sp.agent("sdk-agent").definition == text
+    assert {"claude", "shell", "sdk-agent"} <= {a.name for a in sp.list_agents()}
+    with pytest.raises(SandpitError) as info:
+        sp.add_agent({"definition": text})
+    assert is_conflict(info.value)
+    with pytest.raises(SandpitError) as info:
+        sp.add_agent({"definition": "version: 1\nname: sdk-agent\ncomand: [x]\n", "replace": True})
+    assert info.value.status == 400
+    assert "3:1" in str(info.value)
+    sp.remove_agent("sdk-agent")
+    with pytest.raises(SandpitError) as info:
+        sp.agent("sdk-agent")
+    assert is_not_found(info.value)
+
+
+def test_check_model(sp: Client) -> None:
+    got = sp.check_model({"agent": "claude", "model": {"provider": "ollama"}, "list": True})
+    assert [m.name for m in got.models or []] == ["coder:30b", "tiny:latest"]
+    got = sp.check_model({"agent": "claude", "model": {"provider": "ollama", "name": "coder:30b"}})
+    assert got.model
+    assert (got.model.base_url, got.model.context_window) == ("http://localhost:11434", 65536)
+    with pytest.raises(SandpitError) as info:
+        sp.check_model({"agent": "claude", "model": {"provider": "vllm", "name": "coder"}})
+    assert "does not answer" in str(info.value)
+
+
 def test_command_session(sp: Client) -> None:
     ex = sp.create_exec("sdk-claude", {"cmd": ["echo", "hi"]})
     assert ex.id

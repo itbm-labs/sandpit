@@ -1107,6 +1107,40 @@ export interface MirrorInfo {
 }
 
 /**
+ * ModelServer A model server for an agent: a server on the daemon host, for example
+ * Ollama, a server on the network, or OpenRouter.
+ */
+export interface ModelServer {
+    /**
+     * BaseUrl The URL of the server, as a program on the daemon host uses it,
+     * for example `http://localhost:11434`. In a create, an empty value
+     * selects the usual address of the provider.
+     */
+    "base_url"?: string | null;
+
+    /**
+     * ContextWindow The context window of the model in tokens. In a create, 0 selects
+     * the value that the server tells. Not set in a sandbox when the
+     * daemon does not know it.
+     */
+    "context_window"?: number | null;
+
+    /**
+     * Name The name of the model on the server. In a create, an empty value
+     * selects the only model of a local server.
+     */
+    "name"?: string | null;
+
+    /**
+     * Provider The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+     * `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+     * create, an empty value selects the provider of the setting
+     * `agent_models`, and `none` selects the model service of the agent.
+     */
+    "provider"?: string | null;
+}
+
+/**
  * Mount defines model for Mount.
  */
 export interface Mount {
@@ -2349,7 +2383,19 @@ export interface SSHSignRequest {
  */
 export interface Sandbox {
     "agent": string;
+
+    /**
+     * AgentChanged True when the agent file of the agent changed after this sandbox
+     * was made. The sandbox keeps the earlier values. A new sandbox
+     * gets the new values. Set only in the answer of `getSandbox`.
+     */
+    "agent_changed"?: boolean | null;
     "agent_session"?: AgentSession | null;
+
+    /**
+     * Ask True when the agent session keeps the permission prompts of the agent.
+     */
+    "ask"?: boolean | null;
 
     /**
      * AutoRemove The daemon removes the sandbox when it stops.
@@ -2390,7 +2436,7 @@ export interface Sandbox {
     "error"?: string | null;
 
     /**
-     * Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
+     * Helper Set only for a helper sandbox that the daemon made.
      */
     "helper"?: SandboxHelper | null;
     "id": string;
@@ -2482,6 +2528,11 @@ export interface Sandbox {
      * does not fail.
      */
     "mode": WorkspaceMode;
+
+    /**
+     * Model The model server of the agent. Not set when the agent uses its own model service.
+     */
+    "model"?: ModelServer | null;
 
     /**
      * Mounts The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace.
@@ -2604,7 +2655,7 @@ export interface SandboxBuilder {
  */
 export interface SandboxCreate {
     /**
-     * Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
+     * Agent Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`).
      */
     "agent": string;
     "agent_args"?: string[] | null;
@@ -2619,6 +2670,14 @@ export interface SandboxCreate {
      * rule does.
      */
     "allow_network"?: string[] | null;
+
+    /**
+     * Ask Keep the permission prompts of the agent in its agent session.
+     * With no `ask`, a new sandbox gets the value of the setting
+     * `agent_ask`, and a sandbox that exists keeps its value. A create
+     * that uses a stopped sandbox changes the value.
+     */
+    "ask"?: boolean | null;
 
     /**
      * AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
@@ -2731,6 +2790,17 @@ export interface SandboxCreate {
      * does not fail.
      */
     "mode"?: WorkspaceMode | null;
+
+    /**
+     * Model The model server that the agent uses, in the place of its own
+     * model service. It is fixed at create. With no `model`, the
+     * setting `agent_models` applies. The provider `none` selects the
+     * model service of the agent. The daemon asks the server for its
+     * models, and the create fails when the server does not answer or
+     * does not have the model. A server that is not OpenRouter with
+     * its usual URL needs a token with the scope `admin`.
+     */
+    "model"?: ModelServer | null;
     "mounts"?: Mount[] | null;
 
     /**
@@ -2753,9 +2823,11 @@ export interface SandboxCreate {
      * host does not have it. `always` pulls it each time, and the
      * create fails when the pull fails. `never` does not pull it: the
      * create fails with `not_found` when the host does not have it.
-     * The daemon never pulls an official agent template. A sandbox
-     * with kits has no pull policy, and a request that finds a sandbox
-     * that exists pulls nothing.
+     * The daemon never pulls an official agent template. For an agent
+     * file with install lines, the value is for the base image, when
+     * the daemon makes the template. A sandbox with kits has no pull
+     * policy, and a request that finds a sandbox that exists pulls
+     * nothing.
      */
     "pull"?: SandboxCreatePull | null;
 
@@ -2817,9 +2889,11 @@ export interface SandboxCreate {
  * host does not have it. `always` pulls it each time, and the
  * create fails when the pull fails. `never` does not pull it: the
  * create fails with `not_found` when the host does not have it.
- * The daemon never pulls an official agent template. A sandbox
- * with kits has no pull policy, and a request that finds a sandbox
- * that exists pulls nothing.
+ * The daemon never pulls an official agent template. For an agent
+ * file with install lines, the value is for the base image, when
+ * the daemon makes the template. A sandbox with kits has no pull
+ * policy, and a request that finds a sandbox that exists pulls
+ * nothing.
  */
 export enum SandboxCreatePull {
     /**
@@ -2910,9 +2984,12 @@ export enum SandboxDisplayState {
 };
 
 /**
- * SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
+ * SandboxHelper Set only for a helper sandbox that the daemon made.
  */
 export interface SandboxHelper {
+    /**
+     * Kind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
+     */
     "kind": SandboxHelperKind;
 
     /**
@@ -2921,13 +2998,13 @@ export interface SandboxHelper {
     "parent": string;
 
     /**
-     * Server The MCP server, as `<scope>/<name>`.
+     * Server The MCP server, as `<scope>/<name>`. Empty for the kind `build`.
      */
     "server": string;
 }
 
 /**
- * SandboxHelperKind defines model for SandboxHelper.Kind.
+ * SandboxHelperKind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
  */
 export enum SandboxHelperKind {
     /**
@@ -2938,6 +3015,7 @@ export enum SandboxHelperKind {
     /**
      * Defines values for SandboxHelperKind.
      */
+    SandboxHelperKindBuild = "build",
     SandboxHelperKindMcp = "mcp",
 };
 

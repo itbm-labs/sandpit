@@ -118,7 +118,7 @@ func TestInterruptCreateRequest(t *testing.T) {
 		h.srv.Lock() // the daemon does not answer
 		done := make(chan error, 1)
 		go func() {
-			_, err := a.runCreateOp(t.Context(), c, api.SandboxCreate{Agent: "shell", Name: ptr("box")})
+			_, err := a.runCreateOp(t.Context(), c, api.SandboxCreate{Agent: "shell", Name: ptr("box")}, nil)
 			done <- err
 		}()
 		waitUntil(t, "the CLI waits for a signal", func() bool { return h.signal(os.Interrupt) })

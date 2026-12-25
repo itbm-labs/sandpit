@@ -19,6 +19,42 @@ import (
 	"github.com/oapi-codegen/runtime"
 )
 
+// Defines values for AgentInfoSource.
+const (
+	AgentSourceBuiltin AgentInfoSource = "builtin"
+	AgentSourceUser    AgentInfoSource = "user"
+)
+
+// Valid indicates whether the value is a known member of the AgentInfoSource enum.
+func (e AgentInfoSource) Valid() bool {
+	switch e {
+	case AgentSourceBuiltin:
+		return true
+	case AgentSourceUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for AgentInstallUser.
+const (
+	AgentInstallUserAgent AgentInstallUser = "agent"
+	AgentInstallUserRoot  AgentInstallUser = "root"
+)
+
+// Valid indicates whether the value is a known member of the AgentInstallUser enum.
+func (e AgentInstallUser) Valid() bool {
+	switch e {
+	case AgentInstallUserAgent:
+		return true
+	case AgentInstallUserRoot:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ApprovalState.
 const (
 	ApprovalStateAllowed ApprovalState = "allowed"
@@ -1068,12 +1104,15 @@ func (e SandboxDisplayState) Valid() bool {
 
 // Defines values for SandboxHelperKind.
 const (
-	SandboxHelperKindMcp SandboxHelperKind = "mcp"
+	SandboxHelperKindBuild SandboxHelperKind = "build"
+	SandboxHelperKindMcp   SandboxHelperKind = "mcp"
 )
 
 // Valid indicates whether the value is a known member of the SandboxHelperKind enum.
 func (e SandboxHelperKind) Valid() bool {
 	switch e {
+	case SandboxHelperKindBuild:
+		return true
 	case SandboxHelperKindMcp:
 		return true
 	default:
@@ -1393,6 +1432,132 @@ func (e ImportTemplateParamsFormat) Valid() bool {
 	}
 }
 
+// AgentAdd defines model for AgentAdd.
+type AgentAdd struct {
+	// Definition The text of the agent file (YAML or JSON), at most 256 KiB.
+	Definition string `json:"definition"`
+
+	// Origin Where the file comes from, for example its URL. A comment at the start of the stored file has it.
+	Origin *string `json:"origin,omitempty"`
+
+	// Replace Replace the agent file with the same name.
+	Replace *bool `json:"replace,omitempty"`
+}
+
+// AgentBuild How the daemon makes the template of an agent file at the first use.
+type AgentBuild struct {
+	// Base The base image of the agent file. Not set when the file has none.
+	Base *string `json:"base,omitempty"`
+
+	// Hosts The host patterns that the build can reach, in addition to the network policy.
+	Hosts *[]string `json:"hosts,omitempty"`
+
+	// Install The shell lines that install the agent, in this order.
+	Install []AgentInstall `json:"install"`
+}
+
+// AgentInfo An agent that `createSandbox` accepts. The texts of an agent of the
+// user come from its agent file, so they are untrusted. Show them only
+// as escaped text.
+type AgentInfo struct {
+	// Build How the daemon makes the template of an agent file at the first use.
+	Build *AgentBuild `json:"build,omitempty"`
+
+	// CanAsk True when a sandbox can keep the permission prompts of the agent (`ask` of `createSandbox`).
+	CanAsk *bool `json:"can_ask,omitempty"`
+
+	// Command The start command, with the permission flags.
+	Command *[]string `json:"command,omitempty"`
+
+	// CustomTemplate True when the settings (`agents.<name>`) or the agent file give the template, and not Sandpit.
+	CustomTemplate bool `json:"custom_template"`
+
+	// Definition The text of the agent file. Set only in the answers of `getAgent` and `addAgent`.
+	Definition *string `json:"definition,omitempty"`
+
+	// Description One line that tells what the agent is. It can be empty.
+	Description string `json:"description"`
+
+	// Env The environment variables that the agent gives the sandbox.
+	Env *map[string]string `json:"env,omitempty"`
+
+	// Error Why the agent file is not valid, with the line and the column of
+	// the first errors. A create with the agent then fails, and the
+	// other fields have no values of the file.
+	Error *string `json:"error,omitempty"`
+
+	// Extends The built-in agent that gives the values that the agent file does not set.
+	Extends *string `json:"extends,omitempty"`
+
+	// File The path of the agent file on the daemon host.
+	File *string `json:"file,omitempty"`
+
+	// Files The paths of the files that the agent file writes into the home folder of the agent.
+	Files *[]string `json:"files,omitempty"`
+
+	// Hosts The host patterns that the network policy allows for the agent.
+	Hosts *[]string `json:"hosts,omitempty"`
+
+	// Kits The kits of an agent that kits make, with the workload kit first.
+	Kits *[]KitRefArgs `json:"kits,omitempty"`
+
+	// ModelProviders The model providers that a sandbox can give the agent (`model` of
+	// `createSandbox`). Not set when the agent cannot use another model
+	// server.
+	ModelProviders *[]string `json:"model_providers,omitempty"`
+	Name           string    `json:"name"`
+
+	// OfficialTemplate The name of the official template that must be built before a
+	// create with the agent (`sandpit template build --official`). The
+	// CLI builds it at `sandpit run`. Not set when the host has it, or
+	// when the agent does not need it.
+	OfficialTemplate *string `json:"official_template,omitempty"`
+
+	// Overrides True when the agent file changes the built-in agent with the same name.
+	Overrides *bool `json:"overrides,omitempty"`
+
+	// PermissionFlags The flags that let the agent work with no question to the user. They are a part of `command` and of `prompt`.
+	PermissionFlags *[]string `json:"permission_flags,omitempty"`
+
+	// Prompt The command that runs the agent for one task, with no terminal.
+	// The item `{prompt}` stands for the task. Not set for an agent
+	// with no such command.
+	Prompt *[]string `json:"prompt,omitempty"`
+
+	// Resume The arguments after the start command that open the last
+	// conversation. Set only when the agent file gives them.
+	Resume *[]string `json:"resume,omitempty"`
+
+	// Services The credential services of the agent.
+	Services *[]string `json:"services,omitempty"`
+
+	// Source `builtin`: an agent of this Sandpit version. `user`: the agent has an agent file of the user.
+	Source AgentInfoSource `json:"source"`
+
+	// Template The reference of the template of a new sandbox. Not set for an
+	// agent that kits make.
+	Template *string `json:"template,omitempty"`
+
+	// TemplateId The ID of the template. Set only when `template_ready` is true.
+	TemplateId *string `json:"template_id,omitempty"`
+
+	// TemplateReady True when the template is on the host. If not, the next create
+	// makes it or pulls it.
+	TemplateReady bool `json:"template_ready"`
+}
+
+// AgentInfoSource `builtin`: an agent of this Sandpit version. `user`: the agent has an agent file of the user.
+type AgentInfoSource string
+
+// AgentInstall defines model for AgentInstall.
+type AgentInstall struct {
+	Run  string           `json:"run"`
+	User AgentInstallUser `json:"user"`
+}
+
+// AgentInstallUser defines model for AgentInstall.User.
+type AgentInstallUser string
+
 // AgentSession defines model for AgentSession.
 type AgentSession struct {
 	ExecId   string `json:"exec_id"`
@@ -1618,6 +1783,21 @@ type BundleAccessExtension struct {
 	NoMcp         *bool `json:"no_mcp,omitempty"`
 }
 
+// BundleAgentExtension The settings of the agent of a sandbox in a move bundle.
+type BundleAgentExtension struct {
+	// Ask True when the agent keeps its permission prompts.
+	Ask *bool `json:"ask,omitempty"`
+
+	// FileSha256 The SHA-256 of the values of the agent file that the sandbox was
+	// made with. The bundle does not have the file. A target that has
+	// no file for the agent gives the problem `agent_unknown`, and a
+	// target with another file gives a warning.
+	FileSha256 *string `json:"file_sha256,omitempty"`
+
+	// Model The model server of the agent. A server on localhost is then a server on the target host.
+	Model *ModelServer `json:"model,omitempty"`
+}
+
 // BundleDisk defines model for BundleDisk.
 type BundleDisk struct {
 	// Formats The disk forms in the bundle: `rootfs-layer` or `disk-image`.
@@ -1632,6 +1812,9 @@ type BundleExtensions struct {
 	// `mcp: false`. The new sandbox gets the same values. A daemon that does
 	// not know this extension refuses the import.
 	Access *BundleAccessExtension `json:"access,omitempty"`
+
+	// Agent The settings of the agent of a sandbox in a move bundle.
+	Agent *BundleAgentExtension `json:"agent,omitempty"`
 
 	// Kit The kits of a sandbox in a move bundle. The target daemon needs a grant for them.
 	Kit *BundleKitExtension `json:"kit,omitempty"`
@@ -2574,6 +2757,65 @@ type MirrorInfo struct {
 	Url string `json:"url"`
 }
 
+// ModelCheck defines model for ModelCheck.
+type ModelCheck struct {
+	// Agent The name of the agent, as in `createSandbox`.
+	Agent string `json:"agent"`
+
+	// List Get only the models of the server. A model name that is empty,
+	// or that the server does not have, is then no error.
+	List *bool `json:"list,omitempty"`
+
+	// Model The model server, as in `createSandbox`.
+	Model *ModelServer `json:"model,omitempty"`
+}
+
+// ModelCheckResult defines model for ModelCheckResult.
+type ModelCheckResult struct {
+	// Model The model server of a new sandbox. Not set when the agent uses
+	// its own model service.
+	Model *ModelServer `json:"model,omitempty"`
+
+	// Models The models of the server. Not set when the server does not give
+	// them, for example because the list needs a key. The names come
+	// from the server, so they are untrusted.
+	Models *[]ModelInfo `json:"models,omitempty"`
+
+	// Warnings The warnings that the new sandbox gets.
+	Warnings *[]string `json:"warnings,omitempty"`
+}
+
+// ModelInfo defines model for ModelInfo.
+type ModelInfo struct {
+	// ContextWindow The context window in tokens. Not set when the server does not tell it.
+	ContextWindow *int   `json:"context_window,omitempty"`
+	Name          string `json:"name"`
+}
+
+// ModelServer A model server for an agent: a server on the daemon host, for example
+// Ollama, a server on the network, or OpenRouter.
+type ModelServer struct {
+	// BaseUrl The URL of the server, as a program on the daemon host uses it,
+	// for example `http://localhost:11434`. In a create, an empty value
+	// selects the usual address of the provider.
+	BaseUrl *string `json:"base_url,omitempty"`
+
+	// ContextWindow The context window of the model in tokens. In a create, 0 selects
+	// the value that the server tells. Not set in a sandbox when the
+	// daemon does not know it.
+	ContextWindow *int `json:"context_window,omitempty"`
+
+	// Name The name of the model on the server. In a create, an empty value
+	// selects the only model of a local server.
+	Name *string `json:"name,omitempty"`
+
+	// Provider The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+	// `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+	// create, an empty value selects the provider of the setting
+	// `agent_models`, and `none` selects the model service of the agent.
+	Provider *string `json:"provider,omitempty"`
+}
+
 // Mount defines model for Mount.
 type Mount struct {
 	// Destination Absolute guest path.
@@ -3266,8 +3508,16 @@ type SSHSignRequest struct {
 
 // Sandbox defines model for Sandbox.
 type Sandbox struct {
-	Agent        string        `json:"agent"`
+	Agent string `json:"agent"`
+
+	// AgentChanged True when the agent file of the agent changed after this sandbox
+	// was made. The sandbox keeps the earlier values. A new sandbox
+	// gets the new values. Set only in the answer of `getSandbox`.
+	AgentChanged *bool         `json:"agent_changed,omitempty"`
 	AgentSession *AgentSession `json:"agent_session,omitempty"`
+
+	// Ask True when the agent session keeps the permission prompts of the agent.
+	Ask *bool `json:"ask,omitempty"`
 
 	// AutoRemove The daemon removes the sandbox when it stops.
 	AutoRemove *bool  `json:"auto_remove,omitempty"`
@@ -3295,7 +3545,7 @@ type Sandbox struct {
 	Display *DisplaySize `json:"display,omitempty"`
 	Error   *string      `json:"error,omitempty"`
 
-	// Helper Set only for a helper sandbox that the daemon made to run a local MCP server.
+	// Helper Set only for a helper sandbox that the daemon made.
 	Helper *SandboxHelper `json:"helper,omitempty"`
 	Id     string         `json:"id"`
 
@@ -3368,6 +3618,9 @@ type Sandbox struct {
 	// removes the remote. If the daemon cannot remove the remote, the remove
 	// does not fail.
 	Mode WorkspaceMode `json:"mode"`
+
+	// Model The model server of the agent. Not set when the agent uses its own model service.
+	Model *ModelServer `json:"model,omitempty"`
 
 	// Mounts The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace.
 	Mounts []Mount `json:"mounts"`
@@ -3488,7 +3741,7 @@ type SandboxBundleManifestFormat string
 
 // SandboxCreate defines model for SandboxCreate.
 type SandboxCreate struct {
-	// Agent Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent` or `shell`.
+	// Agent Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`).
 	Agent     string    `json:"agent"`
 	AgentArgs *[]string `json:"agent_args,omitempty"`
 
@@ -3500,6 +3753,12 @@ type SandboxCreate struct {
 	// are missing. This field needs the `admin` scope, as a policy
 	// rule does.
 	AllowNetwork *[]string `json:"allow_network,omitempty"`
+
+	// Ask Keep the permission prompts of the agent in its agent session.
+	// With no `ask`, a new sandbox gets the value of the setting
+	// `agent_ask`, and a sandbox that exists keeps its value. A create
+	// that uses a stopped sandbox changes the value.
+	Ask *bool `json:"ask,omitempty"`
 
 	// AutoRemove Remove the sandbox and its disk when it stops: after a stop, after
 	// the idle timeout, and when the agent ends. It stays when it stopped
@@ -3587,8 +3846,17 @@ type SandboxCreate struct {
 	// `sandpit::<name>`. When you remove the sandbox, the daemon also
 	// removes the remote. If the daemon cannot remove the remote, the remove
 	// does not fail.
-	Mode   *WorkspaceMode `json:"mode,omitempty"`
-	Mounts *[]Mount       `json:"mounts,omitempty"`
+	Mode *WorkspaceMode `json:"mode,omitempty"`
+
+	// Model The model server that the agent uses, in the place of its own
+	// model service. It is fixed at create. With no `model`, the
+	// setting `agent_models` applies. The provider `none` selects the
+	// model service of the agent. The daemon asks the server for its
+	// models, and the create fails when the server does not answer or
+	// does not have the model. A server that is not OpenRouter with
+	// its usual URL needs a token with the scope `admin`.
+	Model  *ModelServer `json:"model,omitempty"`
+	Mounts *[]Mount     `json:"mounts,omitempty"`
 
 	// Name Sandbox name. The default is `<agent>-<workspace folder name>`.
 	Name *string `json:"name,omitempty"`
@@ -3605,9 +3873,11 @@ type SandboxCreate struct {
 	// host does not have it. `always` pulls it each time, and the
 	// create fails when the pull fails. `never` does not pull it: the
 	// create fails with `not_found` when the host does not have it.
-	// The daemon never pulls an official agent template. A sandbox
-	// with kits has no pull policy, and a request that finds a sandbox
-	// that exists pulls nothing.
+	// The daemon never pulls an official agent template. For an agent
+	// file with install lines, the value is for the base image, when
+	// the daemon makes the template. A sandbox with kits has no pull
+	// policy, and a request that finds a sandbox that exists pulls
+	// nothing.
 	Pull *SandboxCreatePull `json:"pull,omitempty"`
 
 	// RejectCapabilities Optional capability types of the kits to turn off, for example `ssh-agent@1`.
@@ -3651,9 +3921,11 @@ type SandboxCreate struct {
 // host does not have it. `always` pulls it each time, and the
 // create fails when the pull fails. `never` does not pull it: the
 // create fails with `not_found` when the host does not have it.
-// The daemon never pulls an official agent template. A sandbox
-// with kits has no pull policy, and a request that finds a sandbox
-// that exists pulls nothing.
+// The daemon never pulls an official agent template. For an agent
+// file with install lines, the value is for the base image, when
+// the daemon makes the template. A sandbox with kits has no pull
+// policy, and a request that finds a sandbox that exists pulls
+// nothing.
 type SandboxCreatePull string
 
 // SandboxDisplay The virtual display of a sandbox.
@@ -3695,18 +3967,19 @@ type SandboxDisplay struct {
 // template has no X server with VNC. The guest agent tries again.
 type SandboxDisplayState string
 
-// SandboxHelper Set only for a helper sandbox that the daemon made to run a local MCP server.
+// SandboxHelper Set only for a helper sandbox that the daemon made.
 type SandboxHelper struct {
+	// Kind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
 	Kind SandboxHelperKind `json:"kind"`
 
 	// Parent The name of the sandbox that uses the helper.
 	Parent string `json:"parent"`
 
-	// Server The MCP server, as `<scope>/<name>`.
+	// Server The MCP server, as `<scope>/<name>`. Empty for the kind `build`.
 	Server string `json:"server"`
 }
 
-// SandboxHelperKind defines model for SandboxHelper.Kind.
+// SandboxHelperKind `mcp`: the helper runs a local MCP server. `build`: the helper makes the template of an agent file, and the daemon removes it after that.
 type SandboxHelperKind string
 
 // SandboxImportCheck defines model for SandboxImportCheck.
@@ -4382,6 +4655,14 @@ type McpScope = string
 // SandboxID defines model for SandboxID.
 type SandboxID = string
 
+// AddAgentParams defines parameters for AddAgent.
+type AddAgentParams struct {
+	// IdempotencyKey A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+	// repeated key returns the first response again (the API description
+	// gives the exceptions). The daemon ignores the key on a `PUT`.
+	IdempotencyKey *IdempotencyKey `json:"Idempotency-Key,omitempty"`
+}
+
 // GetEventsParams defines parameters for GetEvents.
 type GetEventsParams struct {
 	// Types Comma-separated event types. Empty means all types.
@@ -4853,6 +5134,9 @@ type RemoveVolumeParams struct {
 	Sandbox *string `form:"sandbox,omitempty" json:"sandbox,omitempty"`
 }
 
+// AddAgentJSONRequestBody defines body for AddAgent for application/json ContentType.
+type AddAgentJSONRequestBody = AgentAdd
+
 // AnswerApprovalJSONRequestBody defines body for AnswerApproval for application/json ContentType.
 type AnswerApprovalJSONRequestBody = ApprovalAnswer
 
@@ -4870,6 +5154,9 @@ type PutMcpServerJSONRequestBody = McpServerSpec
 
 // StartMcpLoginJSONRequestBody defines body for StartMcpLogin for application/json ContentType.
 type StartMcpLoginJSONRequestBody = McpLoginRequest
+
+// CheckModelJSONRequestBody defines body for CheckModel for application/json ContentType.
+type CheckModelJSONRequestBody = ModelCheck
 
 // SubmitOperationCodeJSONRequestBody defines body for SubmitOperationCode for application/json ContentType.
 type SubmitOperationCodeJSONRequestBody = LoginCode
@@ -5019,6 +5306,80 @@ func WithRequestEditorFn(fn RequestEditorFn) ClientOption {
 
 // The interface specification for the client above.
 type ClientInterface interface {
+
+	// ListAgents List the agents.
+	//
+	// Lists the agents that `createSandbox` accepts, sorted by name: the
+	// built-in agents and the agents of the user. An agent of the user
+	// comes from an agent file (`addAgent`). A file with the name of a
+	// built-in agent changes that agent.
+	//
+	// The texts of an agent file can come from the internet, so they are
+	// untrusted. Show them only as escaped text.
+	//
+	// Corresponds with GET /v1/agents (the `ListAgents` operationId).
+	ListAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddAgentWithBody Add an agent of the user.
+	//
+	// Checks an agent file and keeps it on the daemon host. New sandboxes
+	// can then use the agent. The sandboxes that exist do not change.
+	//
+	// The file gives the agent network hosts, credential services and
+	// commands. Before a client sends a file that the user did not write,
+	// it must show them (`AgentInfo`) and ask the user. It must also show
+	// the content of `files` and `workspace_trust`, and refuse an image or
+	// a kit in a path of the daemon host (`oci-layout:`,
+	// `docker-archive:`).
+	//
+	// A file that is not valid gives `invalid_argument`. The message has
+	// the line and the column of the first errors. When an agent file with
+	// the same name exists, the answer is `conflict`, unless `replace` is
+	// true.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+	AddAgentWithBody(ctx context.Context, params *AddAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// AddAgent Add an agent of the user.
+	//
+	// Checks an agent file and keeps it on the daemon host. New sandboxes
+	// can then use the agent. The sandboxes that exist do not change.
+	//
+	// The file gives the agent network hosts, credential services and
+	// commands. Before a client sends a file that the user did not write,
+	// it must show them (`AgentInfo`) and ask the user. It must also show
+	// the content of `files` and `workspace_trust`, and refuse an image or
+	// a kit in a path of the daemon host (`oci-layout:`,
+	// `docker-archive:`).
+	//
+	// A file that is not valid gives `invalid_argument`. The message has
+	// the line and the column of the first errors. When an agent file with
+	// the same name exists, the answer is `conflict`, unless `replace` is
+	// true.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+	AddAgent(ctx context.Context, params *AddAgentParams, body AddAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// RemoveAgent Remove the agent file of an agent.
+	//
+	// Removes the file, and the templates that the daemon made from it and
+	// that no sandbox uses. The sandboxes that exist keep the agent. A
+	// built-in agent that the file changed gets its own values back. A
+	// built-in agent with no agent file gives `not_found`.
+	//
+	// Corresponds with DELETE /v1/agents/{name} (the `RemoveAgent` operationId).
+	RemoveAgent(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetAgent Get one agent.
+	//
+	// Also returns the text of the agent file, in `definition`.
+	//
+	// Corresponds with GET /v1/agents/{name} (the `GetAgent` operationId).
+	GetAgent(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// ListApprovals List connections that wait for approval.
 	//
@@ -5364,6 +5725,40 @@ type ClientInterface interface {
 	//
 	// Corresponds with POST /v1/mcp/servers/{scope}/{name}/login (the `StartMcpLogin` operationId).
 	StartMcpLogin(ctx context.Context, scope McpScope, name McpName, params *StartMcpLoginParams, body StartMcpLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckModelWithBody Check a model server for an agent.
+	//
+	// Does the check of `createSandbox` for the model server of a new
+	// sandbox, and makes no sandbox. The answer has the server and the
+	// model that the sandbox gets, and the models of the server.
+	//
+	// The error is the error of the create: `unavailable` when the server
+	// does not answer, and `invalid_argument` when it does not have the
+	// model or when the agent cannot use it. The message names the server
+	// and the model. As for `createSandbox`, a server that is not
+	// OpenRouter with its usual URL needs a token with the scope `admin`.
+	//
+	// Takes any type of body and a specified content type.
+	//
+	// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+	CheckModelWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CheckModel Check a model server for an agent.
+	//
+	// Does the check of `createSandbox` for the model server of a new
+	// sandbox, and makes no sandbox. The answer has the server and the
+	// model that the sandbox gets, and the models of the server.
+	//
+	// The error is the error of the create: `unavailable` when the server
+	// does not answer, and `invalid_argument` when it does not have the
+	// model or when the agent cannot use it. The message names the server
+	// and the model. As for `createSandbox`, a server that is not
+	// OpenRouter with its usual URL needs a token with the scope `admin`.
+	//
+	// Takes a body of the `application/json` content type.
+	//
+	// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+	CheckModel(ctx context.Context, body CheckModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// CancelOperation Cancel a long operation.
 	//
@@ -6598,6 +6993,130 @@ type ClientInterface interface {
 	RemoveVolume(ctx context.Context, name string, params *RemoveVolumeParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 }
 
+// ListAgents List the agents.
+//
+// Lists the agents that `createSandbox` accepts, sorted by name: the
+// built-in agents and the agents of the user. An agent of the user
+// comes from an agent file (`addAgent`). A file with the name of a
+// built-in agent changes that agent.
+//
+// The texts of an agent file can come from the internet, so they are
+// untrusted. Show them only as escaped text.
+//
+// Corresponds with GET /v1/agents (the `ListAgents` operationId).
+func (c *Client) ListAgents(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewListAgentsRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddAgentWithBody Add an agent of the user.
+//
+// Checks an agent file and keeps it on the daemon host. New sandboxes
+// can then use the agent. The sandboxes that exist do not change.
+//
+// The file gives the agent network hosts, credential services and
+// commands. Before a client sends a file that the user did not write,
+// it must show them (`AgentInfo`) and ask the user. It must also show
+// the content of `files` and `workspace_trust`, and refuse an image or
+// a kit in a path of the daemon host (`oci-layout:`,
+// `docker-archive:`).
+//
+// A file that is not valid gives `invalid_argument`. The message has
+// the line and the column of the first errors. When an agent file with
+// the same name exists, the answer is `conflict`, unless `replace` is
+// true.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+func (c *Client) AddAgentWithBody(ctx context.Context, params *AddAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddAgentRequestWithBody(c.Server, params, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// AddAgent Add an agent of the user.
+//
+// Checks an agent file and keeps it on the daemon host. New sandboxes
+// can then use the agent. The sandboxes that exist do not change.
+//
+// The file gives the agent network hosts, credential services and
+// commands. Before a client sends a file that the user did not write,
+// it must show them (`AgentInfo`) and ask the user. It must also show
+// the content of `files` and `workspace_trust`, and refuse an image or
+// a kit in a path of the daemon host (`oci-layout:`,
+// `docker-archive:`).
+//
+// A file that is not valid gives `invalid_argument`. The message has
+// the line and the column of the first errors. When an agent file with
+// the same name exists, the answer is `conflict`, unless `replace` is
+// true.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+func (c *Client) AddAgent(ctx context.Context, params *AddAgentParams, body AddAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewAddAgentRequest(c.Server, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// RemoveAgent Remove the agent file of an agent.
+//
+// Removes the file, and the templates that the daemon made from it and
+// that no sandbox uses. The sandboxes that exist keep the agent. A
+// built-in agent that the file changed gets its own values back. A
+// built-in agent with no agent file gives `not_found`.
+//
+// Corresponds with DELETE /v1/agents/{name} (the `RemoveAgent` operationId).
+func (c *Client) RemoveAgent(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewRemoveAgentRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetAgent Get one agent.
+//
+// Also returns the text of the agent file, in `definition`.
+//
+// Corresponds with GET /v1/agents/{name} (the `GetAgent` operationId).
+func (c *Client) GetAgent(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetAgentRequest(c.Server, name)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // ListApprovals List connections that wait for approval.
 //
 // Returns the approvals that wait for an answer. Below the scope
@@ -7203,6 +7722,60 @@ func (c *Client) StartMcpLoginWithBody(ctx context.Context, scope McpScope, name
 // Corresponds with POST /v1/mcp/servers/{scope}/{name}/login (the `StartMcpLogin` operationId).
 func (c *Client) StartMcpLogin(ctx context.Context, scope McpScope, name McpName, params *StartMcpLoginParams, body StartMcpLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewStartMcpLoginRequest(c.Server, scope, name, params, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckModelWithBody Check a model server for an agent.
+//
+// Does the check of `createSandbox` for the model server of a new
+// sandbox, and makes no sandbox. The answer has the server and the
+// model that the sandbox gets, and the models of the server.
+//
+// The error is the error of the create: `unavailable` when the server
+// does not answer, and `invalid_argument` when it does not have the
+// model or when the agent cannot use it. The message names the server
+// and the model. As for `createSandbox`, a server that is not
+// OpenRouter with its usual URL needs a token with the scope `admin`.
+//
+// Takes any type of body and a specified content type.
+//
+// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+func (c *Client) CheckModelWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckModelRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CheckModel Check a model server for an agent.
+//
+// Does the check of `createSandbox` for the model server of a new
+// sandbox, and makes no sandbox. The answer has the server and the
+// model that the sandbox gets, and the models of the server.
+//
+// The error is the error of the create: `unavailable` when the server
+// does not answer, and `invalid_argument` when it does not have the
+// model or when the agent cannot use it. The message names the server
+// and the model. As for `createSandbox`, a server that is not
+// OpenRouter with its usual URL needs a token with the scope `admin`.
+//
+// Takes a body of the `application/json` content type.
+//
+// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+func (c *Client) CheckModel(ctx context.Context, body CheckModelJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCheckModelRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -9495,6 +10068,156 @@ func (c *Client) RemoveVolume(ctx context.Context, name string, params *RemoveVo
 	return c.Client.Do(req)
 }
 
+// NewListAgentsRequest constructs an http.Request for the ListAgents method
+func NewListAgentsRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewAddAgentRequest calls the generic AddAgent builder with application/json body
+func NewAddAgentRequest(server string, params *AddAgentParams, body AddAgentJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewAddAgentRequestWithBody(server, params, "application/json", bodyReader)
+}
+
+// NewAddAgentRequestWithBody constructs an http.Request for the AddAgent method, with any body, and a specified content type
+func NewAddAgentRequestWithBody(server string, params *AddAgentParams, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	if params != nil {
+
+		if params.IdempotencyKey != nil {
+			var headerParam0 string
+
+			headerParam0, err = runtime.StyleParamWithOptions("simple", false, "Idempotency-Key", *params.IdempotencyKey, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return nil, err
+			}
+
+			req.Header.Set("Idempotency-Key", headerParam0)
+		}
+
+	}
+
+	return req, nil
+}
+
+// NewRemoveAgentRequest constructs an http.Request for the RemoveAgent method
+func NewRemoveAgentRequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodDelete, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewGetAgentRequest constructs an http.Request for the GetAgent method
+func NewGetAgentRequest(server string, name string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "name", name, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/agents/" + pathParam0
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewListApprovalsRequest constructs an http.Request for the ListApprovals method
 func NewListApprovalsRequest(server string) (*http.Request, error) {
 	var err error
@@ -10484,6 +11207,46 @@ func NewStartMcpLoginRequestWithBody(server string, scope McpScope, name McpName
 		}
 
 	}
+
+	return req, nil
+}
+
+// NewCheckModelRequest calls the generic CheckModel builder with application/json body
+func NewCheckModelRequest(server string, body CheckModelJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := runtime.JSONMarshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCheckModelRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCheckModelRequestWithBody constructs an http.Request for the CheckModel method, with any body, and a specified content type
+func NewCheckModelRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/v1/models/check"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
 
 	return req, nil
 }
@@ -14582,6 +15345,86 @@ func WithBaseURL(baseURL string) ClientOption {
 // ClientWithResponsesInterface is the interface specification for the client with responses above.
 type ClientWithResponsesInterface interface {
 
+	// ListAgentsWithResponse List the agents.
+	//
+	// Lists the agents that `createSandbox` accepts, sorted by name: the
+	// built-in agents and the agents of the user. An agent of the user
+	// comes from an agent file (`addAgent`). A file with the name of a
+	// built-in agent changes that agent.
+	//
+	// The texts of an agent file can come from the internet, so they are
+	// untrusted. Show them only as escaped text.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/agents (the `ListAgents` operationId).
+	ListAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAgentsResponse, error)
+
+	// AddAgentWithBodyWithResponse Add an agent of the user.
+	//
+	// Checks an agent file and keeps it on the daemon host. New sandboxes
+	// can then use the agent. The sandboxes that exist do not change.
+	//
+	// The file gives the agent network hosts, credential services and
+	// commands. Before a client sends a file that the user did not write,
+	// it must show them (`AgentInfo`) and ask the user. It must also show
+	// the content of `files` and `workspace_trust`, and refuse an image or
+	// a kit in a path of the daemon host (`oci-layout:`,
+	// `docker-archive:`).
+	//
+	// A file that is not valid gives `invalid_argument`. The message has
+	// the line and the column of the first errors. When an agent file with
+	// the same name exists, the answer is `conflict`, unless `replace` is
+	// true.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+	AddAgentWithBodyWithResponse(ctx context.Context, params *AddAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddAgentResponse, error)
+
+	// AddAgentWithResponse Add an agent of the user.
+	//
+	// Checks an agent file and keeps it on the daemon host. New sandboxes
+	// can then use the agent. The sandboxes that exist do not change.
+	//
+	// The file gives the agent network hosts, credential services and
+	// commands. Before a client sends a file that the user did not write,
+	// it must show them (`AgentInfo`) and ask the user. It must also show
+	// the content of `files` and `workspace_trust`, and refuse an image or
+	// a kit in a path of the daemon host (`oci-layout:`,
+	// `docker-archive:`).
+	//
+	// A file that is not valid gives `invalid_argument`. The message has
+	// the line and the column of the first errors. When an agent file with
+	// the same name exists, the answer is `conflict`, unless `replace` is
+	// true.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+	AddAgentWithResponse(ctx context.Context, params *AddAgentParams, body AddAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*AddAgentResponse, error)
+
+	// RemoveAgentWithResponse Remove the agent file of an agent.
+	//
+	// Removes the file, and the templates that the daemon made from it and
+	// that no sandbox uses. The sandboxes that exist keep the agent. A
+	// built-in agent that the file changed gets its own values back. A
+	// built-in agent with no agent file gives `not_found`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with DELETE /v1/agents/{name} (the `RemoveAgent` operationId).
+	RemoveAgentWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*RemoveAgentResponse, error)
+
+	// GetAgentWithResponse Get one agent.
+	//
+	// Also returns the text of the agent file, in `definition`.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with GET /v1/agents/{name} (the `GetAgent` operationId).
+	GetAgentWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*GetAgentResponse, error)
+
 	// ListApprovalsWithResponse List connections that wait for approval.
 	//
 	// Returns the approvals that wait for an answer. Below the scope
@@ -14956,6 +15799,40 @@ type ClientWithResponsesInterface interface {
 	//
 	// Corresponds with POST /v1/mcp/servers/{scope}/{name}/login (the `StartMcpLogin` operationId).
 	StartMcpLoginWithResponse(ctx context.Context, scope McpScope, name McpName, params *StartMcpLoginParams, body StartMcpLoginJSONRequestBody, reqEditors ...RequestEditorFn) (*StartMcpLoginResponse, error)
+
+	// CheckModelWithBodyWithResponse Check a model server for an agent.
+	//
+	// Does the check of `createSandbox` for the model server of a new
+	// sandbox, and makes no sandbox. The answer has the server and the
+	// model that the sandbox gets, and the models of the server.
+	//
+	// The error is the error of the create: `unavailable` when the server
+	// does not answer, and `invalid_argument` when it does not have the
+	// model or when the agent cannot use it. The message names the server
+	// and the model. As for `createSandbox`, a server that is not
+	// OpenRouter with its usual URL needs a token with the scope `admin`.
+	//
+	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+	CheckModelWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckModelResponse, error)
+
+	// CheckModelWithResponse Check a model server for an agent.
+	//
+	// Does the check of `createSandbox` for the model server of a new
+	// sandbox, and makes no sandbox. The answer has the server and the
+	// model that the sandbox gets, and the models of the server.
+	//
+	// The error is the error of the create: `unavailable` when the server
+	// does not answer, and `invalid_argument` when it does not have the
+	// model or when the agent cannot use it. The message names the server
+	// and the model. As for `createSandbox`, a server that is not
+	// OpenRouter with its usual URL needs a token with the scope `admin`.
+	//
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+	CheckModelWithResponse(ctx context.Context, body CheckModelJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckModelResponse, error)
 
 	// CancelOperationWithResponse Cancel a long operation.
 	//
@@ -16294,6 +17171,191 @@ type ClientWithResponsesInterface interface {
 	RemoveVolumeWithResponse(ctx context.Context, name string, params *RemoveVolumeParams, reqEditors ...RequestEditorFn) (*RemoveVolumeResponse, error)
 }
 
+type ListAgentsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *[]AgentInfo
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ListAgentsResponse) GetJSON200() *[]AgentInfo {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r ListAgentsResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r ListAgentsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ListAgentsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ListAgentsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ListAgentsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type AddAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *AgentInfo
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r AddAgentResponse) GetJSON201() *AgentInfo {
+	return r.JSON201
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r AddAgentResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r AddAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r AddAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r AddAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r AddAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type RemoveAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r RemoveAgentResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r RemoveAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r RemoveAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r RemoveAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r RemoveAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetAgentResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *AgentInfo
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetAgentResponse) GetJSON200() *AgentInfo {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r GetAgentResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r GetAgentResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetAgentResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetAgentResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetAgentResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type ListApprovalsResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -17247,6 +18309,54 @@ func (r StartMcpLoginResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r StartMcpLoginResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CheckModelResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ModelCheckResult
+	// JSONDefault the response for an HTTP default `application/json` response
+	JSONDefault *Error
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r CheckModelResponse) GetJSON200() *ModelCheckResult {
+	return r.JSON200
+}
+
+// GetJSONDefault returns the response for an HTTP default `application/json` response
+func (r CheckModelResponse) GetJSONDefault() *Error {
+	return r.JSONDefault
+}
+
+// GetBody returns the raw response body bytes
+func (r CheckModelResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CheckModelResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CheckModelResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CheckModelResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -21002,6 +22112,116 @@ func (r RemoveVolumeResponse) ContentType() string {
 	return ""
 }
 
+// ListAgentsWithResponse List the agents.
+//
+// Lists the agents that `createSandbox` accepts, sorted by name: the
+// built-in agents and the agents of the user. An agent of the user
+// comes from an agent file (`addAgent`). A file with the name of a
+// built-in agent changes that agent.
+//
+// The texts of an agent file can come from the internet, so they are
+// untrusted. Show them only as escaped text.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/agents (the `ListAgents` operationId).
+func (c *ClientWithResponses) ListAgentsWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*ListAgentsResponse, error) {
+	rsp, err := c.ListAgents(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseListAgentsResponse(rsp)
+}
+
+// AddAgentWithBodyWithResponse Add an agent of the user.
+//
+// Checks an agent file and keeps it on the daemon host. New sandboxes
+// can then use the agent. The sandboxes that exist do not change.
+//
+// The file gives the agent network hosts, credential services and
+// commands. Before a client sends a file that the user did not write,
+// it must show them (`AgentInfo`) and ask the user. It must also show
+// the content of `files` and `workspace_trust`, and refuse an image or
+// a kit in a path of the daemon host (`oci-layout:`,
+// `docker-archive:`).
+//
+// A file that is not valid gives `invalid_argument`. The message has
+// the line and the column of the first errors. When an agent file with
+// the same name exists, the answer is `conflict`, unless `replace` is
+// true.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+func (c *ClientWithResponses) AddAgentWithBodyWithResponse(ctx context.Context, params *AddAgentParams, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*AddAgentResponse, error) {
+	rsp, err := c.AddAgentWithBody(ctx, params, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddAgentResponse(rsp)
+}
+
+// AddAgentWithResponse Add an agent of the user.
+//
+// Checks an agent file and keeps it on the daemon host. New sandboxes
+// can then use the agent. The sandboxes that exist do not change.
+//
+// The file gives the agent network hosts, credential services and
+// commands. Before a client sends a file that the user did not write,
+// it must show them (`AgentInfo`) and ask the user. It must also show
+// the content of `files` and `workspace_trust`, and refuse an image or
+// a kit in a path of the daemon host (`oci-layout:`,
+// `docker-archive:`).
+//
+// A file that is not valid gives `invalid_argument`. The message has
+// the line and the column of the first errors. When an agent file with
+// the same name exists, the answer is `conflict`, unless `replace` is
+// true.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/agents (the `AddAgent` operationId).
+func (c *ClientWithResponses) AddAgentWithResponse(ctx context.Context, params *AddAgentParams, body AddAgentJSONRequestBody, reqEditors ...RequestEditorFn) (*AddAgentResponse, error) {
+	rsp, err := c.AddAgent(ctx, params, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAddAgentResponse(rsp)
+}
+
+// RemoveAgentWithResponse Remove the agent file of an agent.
+//
+// Removes the file, and the templates that the daemon made from it and
+// that no sandbox uses. The sandboxes that exist keep the agent. A
+// built-in agent that the file changed gets its own values back. A
+// built-in agent with no agent file gives `not_found`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with DELETE /v1/agents/{name} (the `RemoveAgent` operationId).
+func (c *ClientWithResponses) RemoveAgentWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*RemoveAgentResponse, error) {
+	rsp, err := c.RemoveAgent(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseRemoveAgentResponse(rsp)
+}
+
+// GetAgentWithResponse Get one agent.
+//
+// Also returns the text of the agent file, in `definition`.
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with GET /v1/agents/{name} (the `GetAgent` operationId).
+func (c *ClientWithResponses) GetAgentWithResponse(ctx context.Context, name string, reqEditors ...RequestEditorFn) (*GetAgentResponse, error) {
+	rsp, err := c.GetAgent(ctx, name, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetAgentResponse(rsp)
+}
+
 // ListApprovalsWithResponse List connections that wait for approval.
 //
 // Returns the approvals that wait for an answer. Below the scope
@@ -21537,6 +22757,52 @@ func (c *ClientWithResponses) StartMcpLoginWithResponse(ctx context.Context, sco
 		return nil, err
 	}
 	return ParseStartMcpLoginResponse(rsp)
+}
+
+// CheckModelWithBodyWithResponse Check a model server for an agent.
+//
+// Does the check of `createSandbox` for the model server of a new
+// sandbox, and makes no sandbox. The answer has the server and the
+// model that the sandbox gets, and the models of the server.
+//
+// The error is the error of the create: `unavailable` when the server
+// does not answer, and `invalid_argument` when it does not have the
+// model or when the agent cannot use it. The message names the server
+// and the model. As for `createSandbox`, a server that is not
+// OpenRouter with its usual URL needs a token with the scope `admin`.
+//
+// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+func (c *ClientWithResponses) CheckModelWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CheckModelResponse, error) {
+	rsp, err := c.CheckModelWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckModelResponse(rsp)
+}
+
+// CheckModelWithResponse Check a model server for an agent.
+//
+// Does the check of `createSandbox` for the model server of a new
+// sandbox, and makes no sandbox. The answer has the server and the
+// model that the sandbox gets, and the models of the server.
+//
+// The error is the error of the create: `unavailable` when the server
+// does not answer, and `invalid_argument` when it does not have the
+// model or when the agent cannot use it. The message names the server
+// and the model. As for `createSandbox`, a server that is not
+// OpenRouter with its usual URL needs a token with the scope `admin`.
+//
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+//
+// Corresponds with POST /v1/models/check (the `CheckModel` operationId).
+func (c *ClientWithResponses) CheckModelWithResponse(ctx context.Context, body CheckModelJSONRequestBody, reqEditors ...RequestEditorFn) (*CheckModelResponse, error) {
+	rsp, err := c.CheckModel(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCheckModelResponse(rsp)
 }
 
 // CancelOperationWithResponse Cancel a long operation.
@@ -23505,6 +24771,134 @@ func (c *ClientWithResponses) RemoveVolumeWithResponse(ctx context.Context, name
 	return ParseRemoveVolumeResponse(rsp)
 }
 
+// ParseListAgentsResponse parses an HTTP response from a ListAgentsWithResponse call
+func ParseListAgentsResponse(rsp *http.Response) (*ListAgentsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ListAgentsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest []AgentInfo
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseAddAgentResponse parses an HTTP response from a AddAgentWithResponse call
+func ParseAddAgentResponse(rsp *http.Response) (*AddAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &AddAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest AgentInfo
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseRemoveAgentResponse parses an HTTP response from a RemoveAgentWithResponse call
+func ParseRemoveAgentResponse(rsp *http.Response) (*RemoveAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &RemoveAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetAgentResponse parses an HTTP response from a GetAgentWithResponse call
+func ParseGetAgentResponse(rsp *http.Response) (*GetAgentResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetAgentResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest AgentInfo
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
 // ParseListApprovalsResponse parses an HTTP response from a ListApprovalsWithResponse call
 func ParseListApprovalsResponse(rsp *http.Response) (*ListApprovalsResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
@@ -24154,6 +25548,39 @@ func ParseStartMcpLoginResponse(rsp *http.Response) (*StartMcpLoginResponse, err
 			return nil, err
 		}
 		response.JSON202 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
+		var dest Error
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSONDefault = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCheckModelResponse parses an HTTP response from a CheckModelWithResponse call
+func ParseCheckModelResponse(rsp *http.Response) (*CheckModelResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CheckModelResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ModelCheckResult
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && true:
 		var dest Error
@@ -26751,6 +28178,18 @@ func ParseRemoveVolumeResponse(rsp *http.Response) (*RemoveVolumeResponse, error
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListAgents List the agents.
+	// (GET /v1/agents)
+	ListAgents(w http.ResponseWriter, r *http.Request)
+	// AddAgent Add an agent of the user.
+	// (POST /v1/agents)
+	AddAgent(w http.ResponseWriter, r *http.Request, params AddAgentParams)
+	// RemoveAgent Remove the agent file of an agent.
+	// (DELETE /v1/agents/{name})
+	RemoveAgent(w http.ResponseWriter, r *http.Request, name string)
+	// GetAgent Get one agent.
+	// (GET /v1/agents/{name})
+	GetAgent(w http.ResponseWriter, r *http.Request, name string)
 	// ListApprovals List connections that wait for approval.
 	// (GET /v1/approvals)
 	ListApprovals(w http.ResponseWriter, r *http.Request)
@@ -26814,6 +28253,9 @@ type ServerInterface interface {
 	// StartMcpLogin Start the OAuth login of a remote MCP server on the host.
 	// (POST /v1/mcp/servers/{scope}/{name}/login)
 	StartMcpLogin(w http.ResponseWriter, r *http.Request, scope McpScope, name McpName, params StartMcpLoginParams)
+	// CheckModel Check a model server for an agent.
+	// (POST /v1/models/check)
+	CheckModel(w http.ResponseWriter, r *http.Request)
 	// CancelOperation Cancel a long operation.
 	// (DELETE /v1/operations/{id})
 	CancelOperation(w http.ResponseWriter, r *http.Request, id string)
@@ -27064,6 +28506,113 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListAgents operation middleware
+func (siw *ServerInterfaceWrapper) ListAgents(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAgents(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddAgent operation middleware
+func (siw *ServerInterfaceWrapper) AddAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params AddAgentParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = &IdempotencyKey
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddAgent(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveAgent operation middleware
+func (siw *ServerInterfaceWrapper) RemoveAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveAgent(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetAgent operation middleware
+func (siw *ServerInterfaceWrapper) GetAgent(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "name" -------------
+	var name string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "name", r.PathValue("name"), &name, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: true})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "name", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetAgent(w, r, name)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListApprovals operation middleware
 func (siw *ServerInterfaceWrapper) ListApprovals(w http.ResponseWriter, r *http.Request) {
@@ -27818,6 +29367,20 @@ func (siw *ServerInterfaceWrapper) StartMcpLogin(w http.ResponseWriter, r *http.
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.StartMcpLogin(w, r, scope, name, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CheckModel operation middleware
+func (siw *ServerInterfaceWrapper) CheckModel(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CheckModel(w, r)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -30952,6 +32515,11 @@ func HandlerWithOptions(si ServerInterface, options StdHTTPServerOptions) http.H
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/sandboxes/{id}/export", wrapper.ExportSandbox)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/import/check", wrapper.CheckSandboxImport)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/sandboxes/import", wrapper.ImportSandbox)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents", wrapper.ListAgents)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/agents", wrapper.AddAgent)
+	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/models/check", wrapper.CheckModel)
+	m.HandleFunc(http.MethodDelete+" "+options.BaseURL+"/v1/agents/{name}", wrapper.RemoveAgent)
+	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/agents/{name}", wrapper.GetAgent)
 	m.HandleFunc(http.MethodGet+" "+options.BaseURL+"/v1/kits", wrapper.ListKits)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/kits/pull", wrapper.PullKit)
 	m.HandleFunc(http.MethodPost+" "+options.BaseURL+"/v1/kits/inspect", wrapper.InspectKit)

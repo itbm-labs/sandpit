@@ -63,11 +63,12 @@ ENV LANG=C.UTF-8
 
 # Debian packages. apt-get install does not upgrade the packages of the
 # pinned image, so full-upgrade comes first and gets their security fixes.
-# The Node.js binaries from nodejs.org need libatomic1.
+# The Node.js binaries from nodejs.org need libatomic1. Pi (the template
+# "pi") uses fdfind, and downloads the program when the image has none.
 RUN apt-get update \
  && apt-get full-upgrade -y --no-install-recommends \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl gnupg git make jq ripgrep sudo less procps \
+      ca-certificates curl gnupg git make jq ripgrep fd-find sudo less procps \
       openssh-client unzip xz-utils iproute2 libatomic1 \
       python3 python3-venv python3-pip python-is-python3 \
  && rm -rf /var/lib/apt/lists/*
