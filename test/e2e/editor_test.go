@@ -409,6 +409,7 @@ func TestEditorOpenSSH(t *testing.T) {
 	// allow the hosts of the server download, else open shows the
 	// commands that allow them.
 	code, _ := editor.Lookup("code")
+	opened := 1
 	r = d.MustRun(t, "editor", "open", name, "--editor", "code")
 	if strings.Contains(r.Stderr, "Warning: the network policy of sandbox "+name) {
 		for _, cmd := range editor.AllowCommands(name, code.ServerHosts) {
@@ -418,6 +419,7 @@ func TestEditorOpenSSH(t *testing.T) {
 			d.MustRun(t, strings.Fields(strings.TrimPrefix(cmd, "sandpit "))...)
 		}
 		r = d.MustRun(t, "editor", "open", name, "--editor", "code")
+		opened++
 	}
 	if strings.Contains(r.Stderr, "Warning:") {
 		t.Errorf("editor open shows a warning when the policy allows the hosts:\n%s", r)
@@ -426,13 +428,13 @@ func TestEditorOpenSSH(t *testing.T) {
 		t.Errorf("editor open output has no %q:\n%s", want, r)
 	}
 	uri := "vscode-remote://ssh-remote+" + alias + *ep.Workdir
+	// Each editor program writes its line after open ends, so wait for all.
 	Poll(t, portTimeout, "the editor program", func() error {
-		if got := openedURIs(t, codeLog); len(got) == 0 || got[len(got)-1] != uri {
-			return fmt.Errorf("opened %q, want %s", got, uri)
+		if got := openedURIs(t, codeLog); len(got) != opened || got[len(got)-1] != uri {
+			return fmt.Errorf("opened %q, want %s %d times", got, uri, opened)
 		}
 		return nil
 	})
-	opened := len(openedURIs(t, codeLog))
 
 	// The key e of the dashboard does the same.
 	t.Run("tui", func(t *testing.T) {
