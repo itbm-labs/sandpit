@@ -249,7 +249,7 @@ export function ruleNow(
       continue;
     }
     if (rule.decision === ("deny" as api.RuleDecision)) {
-      if (denies(rule, { host: r.host, ip: r.ip, port: r.port })) {
+      if (denies(rule, { host: r.host, ip: r.ip ?? undefined, port: r.port })) {
         return "deny";
       }
     } else if ((rule.hosts ?? []).some((h) => h.toLowerCase() === target || h.toLowerCase() === host)) {
