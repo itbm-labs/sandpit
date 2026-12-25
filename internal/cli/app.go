@@ -56,6 +56,9 @@ type Deps struct {
 	// ProxyCommand of the SSH entries of sandpit editor. Nil:
 	// os.Executable.
 	Executable func() (string, error)
+	// GitHubToken returns the token of the GitHub CLI for github.com, or ""
+	// (sandpit secret import). Nil: the output of "gh auth token".
+	GitHubToken func(context.Context) string
 	// LookPath finds a program in PATH: the editors of sandpit editor and
 	// the sandpit program. Nil: exec.LookPath.
 	LookPath func(string) (string, error)

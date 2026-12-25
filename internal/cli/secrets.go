@@ -48,7 +48,7 @@ A secret is for all sandboxes (the global scope), for one sandbox
 (--sandbox), or for an account (--account). An account has another secret
 for a service, for example a key for your work. Only the sandboxes that you
 make with --account use it.`
-	cmd.AddCommand(a.secretSetCmd(), a.secretSetCustomCmd(), a.secretLsCmd(), a.secretVerifyCmd(), a.secretRmCmd(), a.secretLoginCmd(), a.secretImportEnvCmd(), a.servicesCmd(), a.secretHelpersCmd())
+	cmd.AddCommand(a.secretSetCmd(), a.secretSetCustomCmd(), a.secretLsCmd(), a.secretVerifyCmd(), a.secretRmCmd(), a.secretLoginCmd(), a.secretImportCmd(), a.secretImportEnvCmd(), a.servicesCmd(), a.secretHelpersCmd())
 	return cmd
 }
 
@@ -1405,6 +1405,8 @@ VAR, for example anthropic for ANTHROPIC_API_KEY.
 For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.
 AWS_SESSION_TOKEN is optional.
+
+To find and import many secrets at a time, use "sandpit secret import".
 
 The organisation policy can turn import-env off (secrets.import_env: off).`,
 		Example: `  sandpit secret import-env ANTHROPIC_API_KEY

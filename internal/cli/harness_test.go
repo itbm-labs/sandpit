@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -89,6 +90,8 @@ type harness struct {
 	wd     string
 	paths  paths.Paths
 	probes *probes
+	// ghToken is the token of the GitHub CLI.
+	ghToken string
 
 	mu    sync.Mutex
 	notif map[chan<- os.Signal][]os.Signal
@@ -144,6 +147,8 @@ func (h *harness) deps() Deps {
 			delete(h.notif, c)
 		},
 		Paths: func() (paths.Paths, error) { return h.paths, nil },
+		// The tests never run the gh program of the computer.
+		GitHubToken: func(context.Context) string { return h.ghToken },
 	}
 }
 
