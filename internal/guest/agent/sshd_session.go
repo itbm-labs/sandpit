@@ -404,7 +404,7 @@ func (s *sshSession) run() {
 	go func() {
 		defer recoverLog(s.c.a.log, "ssh exit")
 		<-s.exited
-		drainOutput(pipes, drainTimeout)
+		drainOutput(pipes, s.c.a.drainTimeout())
 		s.sendExit()
 		_ = s.ch.CloseWrite()
 		_ = s.ch.Close()

@@ -66,6 +66,10 @@ type options struct {
 	// it, sandpit-init reads no config, runs no boot steps and serves only
 	// the layer export.
 	export *exportTarget
+	// drainTimeout and attachWait replace the constants with these names
+	// (exec.go) when they are not 0. Tests use them.
+	drainTimeout time.Duration
+	attachWait   time.Duration
 }
 
 func main(args []string) int {

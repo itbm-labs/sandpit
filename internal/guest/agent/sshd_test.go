@@ -4,6 +4,7 @@ package agent
 
 import (
 	"bufio"
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -208,10 +209,9 @@ func TestSSHExec(t *testing.T) {
 // the command exits, and a background process keeps the pipe open. The
 // client gets the output before the end of the channel.
 func TestSSHExecSlowClientGetsAllOutput(t *testing.T) {
-	defer func(d time.Duration) { drainTimeout = d }(drainTimeout)
-	drainTimeout = 50 * time.Millisecond
-	g := startGuest(t, guestproto.Config{}, nil)
-	c := sshDial(t, g, "agent")
+	const drain = 50 * time.Millisecond
+	g := startGuest(t, guestproto.Config{}, func(o *options) { o.drainTimeout = drain })
+	c := sshDial(t, g, cmp.Or(execUser(), "agent"))
 	s, err := c.NewSession()
 	if err != nil {
 		t.Fatal(err)
@@ -222,13 +222,15 @@ func TestSSHExecSlowClientGetsAllOutput(t *testing.T) {
 	s.Stdout = fast
 	var errOut testWriter
 	s.Stderr = &errOut
-	if err := s.Start("sleep 60 & " + fillPipe); err != nil {
+	cmd, record := fillPipeCommand(t)
+	if err := s.Start(cmd); err != nil {
 		t.Fatal(err)
 	}
+	want := filledBytes(t, record)
+	time.Sleep(10 * drain) // the command exits, and nobody reads
 	read := make(chan struct{})
 	go func() {
 		defer close(read)
-		time.Sleep(3 * time.Second) // the command exits, and nobody reads
 		_, _ = io.Copy(&out, slow)
 	}()
 	if err := s.Wait(); err != nil {
@@ -236,8 +238,8 @@ func TestSSHExecSlowClientGetsAllOutput(t *testing.T) {
 	}
 	_ = fast.Close()
 	<-read
-	if want := filledBytes(t, errOut.String()); out.n != want {
-		t.Fatalf("got %d bytes, want %d", out.n, want)
+	if out.n != want {
+		t.Fatalf("got %d bytes, want %d; error output %q", out.n, want, errOut.String())
 	}
 }
 

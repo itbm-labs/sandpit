@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -41,10 +42,6 @@ const (
 	// not read it. When more waits, the attach clients wait too, so that a
 	// fast sender slows down to the speed of the command, as with a pipe.
 	maxStdinPending = 1 << 20
-)
-
-// Variables, so that tests can change them.
-var (
 	// drainTimeout is how long an exec waits for the end of its output
 	// after the process exits. A background process can keep the output
 	// open.
@@ -134,6 +131,8 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	m.seq++
 	s := newSession(req.ExecID, spec.tty, m.seq, m.a.log, m.a.reaper)
 	s.foreground = spec.foreground
+	s.drainTimeout = m.a.drainTimeout()
+	s.attachWait = cmp.Or(m.a.opts.attachWait, attachWait)
 	if err := s.spawn(spec); err != nil {
 		return errResp("start %s: %v", spec.argv[0], err)
 	}
@@ -451,6 +450,10 @@ type session struct {
 	// foreground tells that the output waits for one client (owner), as
 	// with a pipe. It does not change after the start.
 	foreground bool
+	// drainTimeout and attachWait are the constants with these names, or
+	// the values of a test. They do not change after the start.
+	drainTimeout time.Duration
+	attachWait   time.Duration
 
 	mu sync.Mutex
 	// room wakes the output readers that wait for the client (waitRoom).
@@ -597,7 +600,7 @@ func (s *session) spawn(spec execSpec) (err error) {
 	s.pid, s.running = pid, true
 	if s.foreground {
 		s.awaiting = true
-		s.awaitStop = time.AfterFunc(attachWait, func() {
+		s.awaitStop = time.AfterFunc(s.attachWait, func() {
 			s.mu.Lock()
 			defer s.mu.Unlock()
 			s.stopAwaitLocked()
@@ -719,7 +722,7 @@ func (s *session) onExit(ws syscall.WaitStatus) {
 	s.mu.Unlock()
 	s.log.printf("exec %s (pid %d) exited with code %d", s.id, pid, code)
 
-	drainOutput(s.pipes, drainTimeout)
+	drainOutput(s.pipes, s.drainTimeout)
 	s.closeStdinPipe()
 	s.mu.Lock()
 	defer s.mu.Unlock()

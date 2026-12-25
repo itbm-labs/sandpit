@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"os/exec"
-	"regexp"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
@@ -32,10 +35,8 @@ type result struct {
 	n    int
 	sum  string
 	tail []byte
-	// stderr is the error output, which is not in the other fields.
-	stderr []byte
-	exit   *int
-	err    error
+	exit *int
+	err  error
 }
 
 func (r slowReader) read() result {
@@ -57,10 +58,6 @@ func (r slowReader) read() result {
 			res.err = json.Unmarshal(data, &e)
 			res.exit = &e.ExitCode
 			break
-		}
-		if typ == guestproto.FrameStderr {
-			res.stderr = append(res.stderr, data...)
-			continue
 		}
 		h.Write(data)
 		res.n += len(data)
@@ -102,27 +99,75 @@ func (c *countWriter) Write(p []byte) (int, error) {
 	return c.w.Write(p)
 }
 
-// fillPipe is a shell command that writes output until nobody takes more,
-// and then exits with success, with a full pipe. Its error output tells
-// the number of bytes (filledBytes).
-// Each dd writes until the pipe is full for a moment.
-const fillPipe = `i=0; while [ $i -lt 150 ]; do dd if=/dev/zero bs=4096 count=100000 oflag=nonblock; sleep 0.005; i=$((i+1)); done; exit 0`
+// fillPipeName is the program name with which the test binary runs as
+// fillPipe. The dd program cannot do this on each host: the dd of uutils, as
+// in Ubuntu 26.04, waits on a full pipe also with oflag=nonblock.
+const fillPipeName = "sandpit-test-fill"
 
-// filledBytes returns the number of bytes that fillPipe wrote.
-func filledBytes(t *testing.T, errOut string) int {
-	t.Helper()
+func init() {
+	if len(os.Args) == 2 && filepath.Base(os.Args[0]) == fillPipeName {
+		os.Exit(fillPipe(os.Args[1]))
+	}
+}
+
+// fillPipe writes output until nobody takes more, and then ends with a full
+// pipe. Its last step is to write the number of bytes to the file record.
+func fillPipe(record string) int {
+	const stdout = 1
+	if err := unix.SetNonblock(stdout, true); err != nil {
+		return 1
+	}
+	buf := make([]byte, 4096)
 	total := 0
-	for _, m := range regexp.MustCompile(`(?m)^(\d+) bytes`).FindAllStringSubmatch(errOut, -1) {
-		n, err := strconv.Atoi(m[1])
-		if err != nil {
-			t.Fatal(err)
+	for last := time.Now(); time.Since(last) < 500*time.Millisecond; {
+		n, err := unix.Write(stdout, buf)
+		switch err {
+		case nil:
+			total += n
+			last = time.Now()
+		case unix.EINTR:
+		case unix.EAGAIN:
+			time.Sleep(5 * time.Millisecond)
+		default:
+			return 1
 		}
-		total += n
 	}
-	if total == 0 {
-		t.Skipf("dd did not tell the number of bytes: %q", errOut)
+	if err := os.WriteFile(record+".tmp", []byte(strconv.Itoa(total)), 0o644); err != nil {
+		return 1
 	}
-	return total
+	if err := os.Rename(record+".tmp", record); err != nil {
+		return 1
+	}
+	return 0
+}
+
+// fillPipeCommand returns a shell command that runs fillPipe while a
+// background process keeps the output open, and the record file. Run it as
+// execUser: another user cannot open the test binary.
+func fillPipeCommand(t *testing.T) (cmd, record string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := sharedTestDir(t)
+	fill := filepath.Join(dir, fillPipeName)
+	if err := os.Symlink(exe, fill); err != nil {
+		t.Fatal(err)
+	}
+	record = filepath.Join(dir, "bytes")
+	return fmt.Sprintf("sleep 60 & '%s' '%s'", fill, record), record
+}
+
+// filledBytes waits until fillPipe ends and returns the number of bytes that
+// it wrote.
+func filledBytes(t *testing.T, record string) int {
+	t.Helper()
+	n, err := strconv.Atoi(waitTestFile(t, record))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func (g *testGuest) stream(id string) net.Conn {
@@ -157,12 +202,12 @@ func TestExecForegroundOutputWaitsForTheClient(t *testing.T) {
 // the pipe for a slow client, and a background process keeps the pipe
 // open. The client gets the output before the exit frame.
 func TestExecForegroundOutputAfterTheExit(t *testing.T) {
-	defer func(d time.Duration) { drainTimeout = d }(drainTimeout)
-	drainTimeout = 50 * time.Millisecond
-	g := startGuest(t, guestproto.Config{}, nil)
-	g.start(guestproto.Request{ExecID: "last", Foreground: true, User: execUser(),
-		Argv: []string{"/bin/sh", "-c", "sleep 60 & " + fillPipe}})
+	const drain = 50 * time.Millisecond
+	g := startGuest(t, guestproto.Config{}, func(o *options) { o.drainTimeout = drain })
+	cmd, record := fillPipeCommand(t)
+	g.start(guestproto.Request{ExecID: "last", Argv: []string{"/bin/sh", "-c", cmd}, Foreground: true, User: execUser()})
 	st := g.stream("last")
+	want := filledBytes(t, record)
 	deadline := time.Now().Add(20 * time.Second)
 	for g.call(guestproto.Request{Op: guestproto.OpExecStatus, ExecID: "last"}).Running {
 		if time.Now().After(deadline) {
@@ -170,12 +215,12 @@ func TestExecForegroundOutputAfterTheExit(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	time.Sleep(10 * drainTimeout)
+	time.Sleep(10 * drain)
 	res := slowReader{st: st, step: 1 << 20, pause: 10 * time.Millisecond}.read()
 	if res.err != nil || res.exit == nil || *res.exit != 0 {
 		t.Fatalf("exit %v, %v", res.exit, res.err)
 	}
-	if want := filledBytes(t, string(res.stderr)); res.n != want {
+	if res.n != want {
 		t.Fatalf("got %d bytes, want %d", res.n, want)
 	}
 }
@@ -184,9 +229,7 @@ func TestExecForegroundOutputAfterTheExit(t *testing.T) {
 // The exec still ends after its command, and the client has the output of
 // the command.
 func TestExecForegroundEndsWithABackgroundWriter(t *testing.T) {
-	defer func(d time.Duration) { drainTimeout = d }(drainTimeout)
-	drainTimeout = 200 * time.Millisecond
-	g := startGuest(t, guestproto.Config{}, nil)
+	g := startGuest(t, guestproto.Config{}, func(o *options) { o.drainTimeout = 200 * time.Millisecond })
 	g.start(guestproto.Request{ExecID: "bg", Foreground: true, User: execUser(),
 		Argv: []string{"/bin/sh", "-c", `echo first; (while :; do echo more; done) & exit 4`}})
 	done := make(chan result, 1)
@@ -240,9 +283,7 @@ func TestExecForegroundClientGoesAway(t *testing.T) {
 // A foreground exec whose client never attaches does not wait for it
 // without an end.
 func TestExecForegroundWithNoClient(t *testing.T) {
-	defer func(d time.Duration) { attachWait = d }(attachWait)
-	attachWait = 300 * time.Millisecond
-	g := startGuest(t, guestproto.Config{}, nil)
+	g := startGuest(t, guestproto.Config{}, func(o *options) { o.attachWait = 300 * time.Millisecond })
 	g.start(guestproto.Request{ExecID: "none", Argv: numbersCommand(500_000), Foreground: true, User: execUser()})
 	deadline := time.Now().Add(20 * time.Second)
 	for {

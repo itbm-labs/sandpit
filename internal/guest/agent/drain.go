@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"cmp"
 	"os"
 	"sync/atomic"
 	"time"
@@ -85,6 +86,11 @@ func (p *outPipe) empty() bool {
 		})
 	}
 	return n == 0 && !p.busy.Load()
+}
+
+// drainTimeout returns the constant drainTimeout, or the value of a test.
+func (a *agent) drainTimeout() time.Duration {
+	return cmp.Or(a.opts.drainTimeout, drainTimeout)
 }
 
 // drainOutput waits for the rest of the output of a process that exited.
