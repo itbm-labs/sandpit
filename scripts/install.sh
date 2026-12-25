@@ -157,7 +157,8 @@ interrupted() {
 	cleanup
 	echo >&2
 	echo 'Stopped.' >&2
-	exit 130
+	# With exit, zsh can go on to wait for the answer to its question.
+	exec /bin/sh -c 'exit 130'
 }
 
 # ---- The system ----
