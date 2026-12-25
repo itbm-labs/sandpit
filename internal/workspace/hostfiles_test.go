@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -206,6 +207,11 @@ func TestFileSet(t *testing.T) {
 	if err := os.Chmod(filepath.Join(src, "d/e/run.sh"), 0o750); err != nil {
 		t.Fatal(err)
 	}
+	perm := fs.FileMode(0o750)
+	if runtime.GOOS == "windows" {
+		// Windows keeps only the write permission.
+		perm = 0o666
+	}
 	outside := filepath.Join(t.TempDir(), "secret")
 	putFile(t, filepath.Dir(outside), "secret", "secret")
 	for name, target := range map[string]string{"good": "d/e/run.sh", "abs": outside, "up": "../x", "d/e/up": "../../../x", "git": ".git/config"} {
@@ -242,7 +248,7 @@ func TestFileSet(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, h.Name)
-		if h.Name == "d/e/run.sh" && (h.Mode != 0o750 || h.Size != 9) || h.Name == "good" && h.Linkname != "d/e/run.sh" {
+		if h.Name == "d/e/run.sh" && (h.Mode != int64(perm) || h.Size != 9) || h.Name == "good" && h.Linkname != "d/e/run.sh" {
 			t.Errorf("header %+v", h)
 		}
 	}
@@ -264,7 +270,7 @@ func TestFileSet(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(dst, "good")); string(b) != "#!/bin/sh" {
 		t.Errorf("good: %q", b)
 	}
-	if fi, err := os.Stat(filepath.Join(dst, "d/e/run.sh")); err != nil || fi.Mode().Perm() != 0o750 {
+	if fi, err := os.Stat(filepath.Join(dst, "d/e/run.sh")); err != nil || fi.Mode().Perm() != perm {
 		t.Errorf("run.sh: %v %v", fi, err)
 	}
 	// A parent folder that is a link out of the folder.
