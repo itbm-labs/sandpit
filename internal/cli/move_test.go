@@ -314,7 +314,7 @@ func TestMoveErrors(t *testing.T) {
 		{[]string{"move", "box", dst.Host(), "--start", "--no-start"}, exitSandpit, "give --start or --no-start, not both"},
 		{[]string{"move", "box", " "}, exitSandpit, "neither can be empty"},
 		{[]string{"move", "box", dst.Host(), "--name", "my_box"}, exitSandpit, "the sandbox name \"my_box\" is not valid"},
-		{[]string{"move", "box", dst.Host(), "--name", ""}, exitSandpit, "must have 2 to 63 characters"},
+		{[]string{"move", "box", dst.Host(), "--name", "0123456789ab"}, exitSandpit, "looks like a sandbox ID"},
 		{[]string{"move", "box", "nosuch"}, exitSandpit, `no saved host has the name "nosuch"`},
 		{[]string{"move", "box", "ftp://x"}, exitSandpit, "target host ftp://x: "},
 		{[]string{"move", "nosuch", dst.Host()}, exitSandpit, `source daemon: sandbox "nosuch" not found`},
