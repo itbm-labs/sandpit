@@ -99,7 +99,7 @@ func (m *manager) saveHistory(ctx context.Context, e *entry) string {
 	}
 	r := newCtxStream(ctx, st)
 	defer r.Close()
-	res, err := m.hist.Save(history.Source{
+	res, err := m.hist.Save(ctx, history.Source{
 		Agent: sb.Agent, Workspace: sb.Workspace, Workdir: sb.Workdir, SandboxID: sb.ID, Sandbox: sb.Name,
 	}, r, m.historyLimits())
 	switch {

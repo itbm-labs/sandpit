@@ -14,9 +14,11 @@
 //     agent (layout.go). It ignores links and all other files.
 //   - The files on the host have numbers as names. A name of the sandbox is
 //     only data in entry.json.
-//   - There are limits for the size of a file, for the files of one save and
-//     for all conversations of one sandbox. A sandbox cannot push the
-//     conversations of the other sandboxes out of the store by itself.
+//   - There are limits for the size of a file, for the files of one save, and
+//     for the number and the size of all conversations of one sandbox. The
+//     size is the space on the disk of the host, so small files count too. A
+//     sandbox cannot push the conversations of the other sandboxes out of the
+//     store by itself.
 //   - A conversation belongs to the sandbox that it comes from. The same
 //     conversation from another sandbox replaces it only when it has all of
 //     its text at its start, for example after a restore.
@@ -36,6 +38,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -59,8 +62,14 @@ const (
 	// maxFile is the largest file of a conversation. A larger file does not
 	// come to the store.
 	maxFile = 128 << 20
-	// maxFiles is the largest number of files of one save.
+	// maxFiles is the largest number of new files of one save.
 	maxFiles = 10000
+	// maxEntryFiles is the largest number of files of one conversation.
+	maxEntryFiles = 1000
+	// maxSandboxEntries and maxStoreEntries are the largest numbers of
+	// conversations of one sandbox and of the store.
+	maxSandboxEntries = 1000
+	maxStoreEntries   = 10000
 	// maxEntries is the largest number of tar entries of one save.
 	maxEntries = 200000
 	// sandboxShare is the part of the store that one sandbox can use: one
@@ -70,6 +79,13 @@ const (
 	idLen = 12
 	// minPrefix is the shortest start of an ID that Get accepts.
 	minPrefix = 4
+
+	// blockSize is the smallest space of a file on most file systems.
+	blockSize = 4 << 10
+	// entryCost is the space of a conversation with no files: its folder and
+	// its entry.json. fileText is the space of one file in entry.json.
+	entryCost = 2 * blockSize
+	fileText  = 1 << 10
 
 	entryFile    = "entry.json"
 	entryVersion = 1
@@ -136,6 +152,21 @@ func (e Entry) Size() int64 {
 	return n
 }
 
+// fileCost returns the space on the disk that a file with the size needs.
+func fileCost(size int64) int64 {
+	return (size+blockSize-1)/blockSize*blockSize + fileText
+}
+
+// cost returns the space on the disk that the conversation needs. The limits
+// use it: a conversation with some bytes needs much more than its size.
+func (e *Entry) cost() int64 {
+	n := int64(entryCost)
+	for _, f := range e.Files {
+		n += fileCost(f.Size)
+	}
+	return n
+}
+
 func (e Entry) main() File {
 	for _, f := range e.Files {
 		if f.Main {
@@ -176,8 +207,9 @@ type Saved struct {
 	Entries int
 	// TooLarge is the number of files above the size limit of one file.
 	TooLarge int
-	// Cut tells that the save stopped at a limit, or that the stream ended
-	// early. The files before that point are in the store.
+	// Cut tells that a limit kept some files out of the store, or that the
+	// stream ended early. The other files are in the store. When a sandbox has
+	// too many conversations, the store has the newest ones.
 	Cut error
 }
 
@@ -305,6 +337,14 @@ func entryID(src Source, session string) string {
 	return hex.EncodeToString(h.Sum(nil))[:idLen]
 }
 
+// Errors of Saved.Cut.
+var (
+	errEarly        = errors.New("the sandbox did not send all files")
+	errTooManyFiles = errors.New("the agent has too many files")
+	errShare        = errors.New("the conversations of the sandbox are larger than its part of the history")
+	errTooMany      = fmt.Errorf("the sandbox has more than %d conversations", maxSandboxEntries)
+)
+
 // spooled is a file of a save. When it did not change, path is empty and the
 // store has it already.
 type spooled struct {
@@ -312,11 +352,25 @@ type spooled struct {
 	path string
 }
 
+// session is one conversation of a save.
+type session struct {
+	id    string
+	files []spooled
+	// updated is the time of the last change of its files.
+	updated time.Time
+	cost    int64
+}
+
+func (c *session) hasMain() bool {
+	return slices.ContainsFunc(c.files, func(f spooled) bool { return f.Main })
+}
+
 // Save reads the conversations from the tar stream r. The top folder of the
 // stream is the root of the agent (Root). Save keeps what it read when the
 // stream ends early or when a limit stops it: see Saved.Cut. An error tells
-// that the store on the host does not work.
-func (s *Store) Save(src Source, r io.Reader, lim Limits) (Saved, error) {
+// that the store on the host does not work. The end of ctx stops Save after
+// the conversation that it writes.
+func (s *Store) Save(ctx context.Context, src Source, r io.Reader, lim Limits) (Saved, error) {
 	var res Saved
 	l, ok := layouts[src.Agent]
 	if !ok {
@@ -325,25 +379,33 @@ func (s *Store) Save(src Source, r io.Reader, lim Limits) (Saved, error) {
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return res, err
 	}
-	spool, err := os.MkdirTemp(s.dir, spoolPrefix)
+	dir, err := os.MkdirTemp(s.dir, spoolPrefix)
 	if err != nil {
 		return res, err
 	}
-	defer os.RemoveAll(spool)
+	defer os.RemoveAll(dir)
 
-	sessions, err := s.spool(l, src, spool, r, lim, &res)
-	if err != nil {
+	sp := &spool{l: l, dir: dir, known: s.known(src), share: lim.share(), sessions: map[string]*session{}, res: &res}
+	if err := sp.read(r); err != nil {
 		return res, err
 	}
-	ids := make([]string, 0, len(sessions))
-	for id := range sessions {
-		ids = append(ids, id)
+	list := make([]*session, 0, len(sp.sessions))
+	for _, c := range sp.sessions {
+		if c.hasMain() {
+			list = append(list, c)
+		}
 	}
-	slices.Sort(ids)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, session := range ids {
-		changed, err := s.commit(src, session, sessions[session])
+	// The newest conversation comes first, because the time can end.
+	slices.SortFunc(list, func(a, b *session) int {
+		return cmp.Or(b.updated.Compare(a.updated), cmp.Compare(a.id, b.id))
+	})
+	now := s.now().UTC()
+	for _, c := range list {
+		if ctx.Err() != nil {
+			res.Cut = cmp.Or(res.Cut, errors.New("the copy took too long"))
+			break
+		}
+		changed, err := s.commit(src, c.id, c.files, now)
 		if err != nil {
 			return res, err
 		}
@@ -351,94 +413,220 @@ func (s *Store) Save(src Source, r io.Reader, lim Limits) (Saved, error) {
 			res.Entries++
 		}
 	}
-	return res, s.pruneLocked(lim)
+	return res, s.Prune(lim)
 }
 
-// spool writes the files of the stream that changed to the folder dir, by
-// conversation. A conversation with no main file is not in the result.
-func (s *Store) spool(l layout, src Source, dir string, r io.Reader, lim Limits, res *Saved) (map[string][]spooled, error) {
-	budget := int64(1) << 62
-	if lim.MaxSize > 0 {
-		budget = max(lim.MaxSize/sandboxShare, 1)
+// share returns the space that the conversations of one sandbox can use, or
+// 0 for no limit.
+func (l Limits) share() int64 {
+	if l.MaxSize <= 0 {
+		return 0
 	}
-	known := map[string]File{} // by session and path
+	return max(l.MaxSize/sandboxShare, 1)
+}
+
+// known returns the files of the store that come from src, by conversation
+// and path.
+func (s *Store) known(src Source) map[string]File {
+	out := map[string]File{}
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, e := range s.entries {
 		if e.SandboxID == src.SandboxID && e.Agent == src.Agent && e.Workspace == src.Workspace {
 			for _, f := range e.Files {
-				known[e.Session+"/"+f.Path] = f
+				out[e.Session+"/"+f.Path] = f
 			}
 		}
 	}
-	s.mu.Unlock()
+	return out
+}
 
-	out := map[string][]spooled{}
+// spool holds the files of one save before they go to the store. When the
+// conversations are too large or too many, it keeps the newest ones.
+type spool struct {
+	l     layout
+	dir   string
+	known map[string]File
+	share int64
+
+	sessions map[string]*session
+	dropped  map[string]bool // conversations that had no space
+	cost     int64
+	next     int // the name of the next file
+	files    int // the number of files in dir
+	res      *Saved
+}
+
+// read reads the tar stream r and writes the files that changed to the
+// folder of the spool.
+func (sp *spool) read(r io.Reader) error {
+	sp.dropped = map[string]bool{}
 	seen := map[string]bool{}
-	tr := tar.NewReader(r)
-	files := 0
+	end := &endReader{r: r}
+	tr := tar.NewReader(end)
 	for n := 0; ; n++ {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
-			break
+			if end.zeros < tarEnd {
+				sp.res.Cut = errEarly
+			}
+			return nil
 		}
 		if err != nil {
-			res.Cut = err
-			break
+			sp.res.Cut = err
+			return nil
 		}
-		if n >= maxEntries || files >= maxFiles {
-			res.Cut = errors.New("the sandbox has too many files")
-			break
+		if n >= maxEntries {
+			sp.res.Cut = errTooManyFiles
+			return nil
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		_, rel, _ := strings.Cut(hdr.Name, "/")
-		session, main, ok := l.match(rel)
+		id, main, ok := sp.l.match(rel)
 		// A conversation has one main file: the first one of the stream.
 		key := rel
 		if main {
-			key = session
+			key = id
 		}
 		if !ok || seen[key] || hdr.Size == 0 {
 			continue
 		}
 		seen[key] = true
 		if hdr.Size > maxFile {
-			res.TooLarge++
+			sp.res.TooLarge++
 			continue
 		}
 		f := File{Path: rel, Main: main, GuestSize: hdr.Size, Modified: hdr.ModTime.UTC().Truncate(time.Second)}
-		if old, ok := known[session+"/"+rel]; ok && old.GuestSize == f.GuestSize && old.Modified.Equal(f.Modified) {
-			out[session] = append(out[session], spooled{File: old})
+		old, ok := sp.known[id+"/"+rel]
+		if ok && old.GuestSize == f.GuestSize && old.Modified.Equal(f.Modified) {
+			if sp.fit(id, old) {
+				sp.add(id, spooled{File: old})
+			}
 			continue
 		}
-		if hdr.Size > budget {
-			res.Cut = errors.New("the conversations of the sandbox are larger than its part of the store")
-			break
+		f.Size = hdr.Size
+		if !sp.fit(id, f) {
+			continue
 		}
-		budget -= hdr.Size
-		p := filepath.Join(dir, strconv.Itoa(files))
+		if sp.files >= maxFiles {
+			sp.res.Cut = errTooManyFiles
+			continue
+		}
+		p := filepath.Join(sp.dir, strconv.Itoa(sp.next))
+		sp.next++
 		size, rerr, werr := copyFile(p, tr, isJSONLines(rel))
 		if werr != nil {
-			return nil, werr
+			return werr
 		}
 		if rerr != nil {
-			res.Cut = rerr
-			break
+			sp.res.Cut = rerr
+			return nil
 		}
 		if size == 0 {
+			_ = os.Remove(p)
 			continue
 		}
-		files++
 		f.Size = size
-		out[session] = append(out[session], spooled{File: f, path: p})
+		sp.files++
+		sp.add(id, spooled{File: f, path: p})
 	}
-	for session, list := range out {
-		if !slices.ContainsFunc(list, func(f spooled) bool { return f.Main }) {
-			delete(out, session)
+}
+
+// tarEnd is the number of zero bytes at the end of a tar stream.
+const tarEnd = 1024
+
+// endReader counts the zero bytes at the end of what it read. The tar
+// reader does not tell if a stream that ends has its end mark.
+type endReader struct {
+	r     io.Reader
+	zeros int
+}
+
+func (e *endReader) Read(p []byte) (int, error) {
+	n, err := e.r.Read(p)
+	if rest := bytes.TrimRight(p[:n], "\x00"); len(rest) > 0 {
+		e.zeros = n - len(rest)
+	} else {
+		e.zeros = min(e.zeros+n, tarEnd)
+	}
+	return n, err
+}
+
+func (sp *spool) add(id string, f spooled) {
+	c := sp.sessions[id]
+	if c == nil {
+		c = &session{id: id, cost: entryCost}
+		sp.sessions[id] = c
+		sp.cost += entryCost
+	}
+	c.files = append(c.files, f)
+	if f.Modified.After(c.updated) {
+		c.updated = f.Modified
+	}
+	n := fileCost(f.Size)
+	c.cost += n
+	sp.cost += n
+}
+
+// fit makes space for the file f of the conversation id. It drops older
+// conversations when it must. It returns false when f has no space.
+func (sp *spool) fit(id string, f File) bool {
+	if sp.dropped[id] {
+		return false
+	}
+	c := sp.sessions[id]
+	if c != nil && len(c.files) >= maxEntryFiles && !f.Main {
+		sp.res.Cut = errTooManyFiles
+		return false
+	}
+	need, more := fileCost(f.Size), 0
+	updated := f.Modified
+	if c == nil {
+		need, more = need+entryCost, 1
+	} else if c.updated.After(updated) {
+		updated = c.updated
+	}
+	for {
+		large := sp.share > 0 && sp.cost+need > sp.share
+		if !large && len(sp.sessions)+more <= maxSandboxEntries {
+			return true
+		}
+		sp.res.Cut = errTooMany
+		if large {
+			sp.res.Cut = errShare
+		}
+		var oldest *session
+		for _, o := range sp.sessions {
+			if o.id != id && o.updated.Before(updated) && (oldest == nil || o.updated.Before(oldest.updated)) {
+				oldest = o
+			}
+		}
+		if oldest == nil {
+			if f.Main {
+				// Without its main file, the conversation has no use.
+				if c != nil {
+					sp.drop(c)
+				}
+				sp.dropped[id] = true
+			}
+			return false
+		}
+		sp.drop(oldest)
+	}
+}
+
+func (sp *spool) drop(c *session) {
+	sp.dropped[c.id] = true
+	sp.cost -= c.cost
+	delete(sp.sessions, c.id)
+	for _, f := range c.files {
+		if f.path != "" {
+			_ = os.Remove(f.path)
+			sp.files--
 		}
 	}
-	return out, nil
 }
 
 // copyFile writes r to the new file name and returns its size. With lines,
@@ -488,9 +676,11 @@ func copyFile(name string, r io.Reader, lines bool) (size int64, rerr, werr erro
 	return size, nil, nil
 }
 
-// commit puts one conversation in the store. The caller holds s.mu. changed
-// is false when the store has it already.
-func (s *Store) commit(src Source, session string, files []spooled) (changed bool, err error) {
+// commit puts one conversation in the store. now is the time of the save.
+// changed is false when the store has it already.
+func (s *Store) commit(src Source, session string, files []spooled, now time.Time) (changed bool, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	id := entryID(src, session)
 	old := s.entries[id]
 	fresh := slices.ContainsFunc(files, func(f spooled) bool { return f.path != "" })
@@ -526,7 +716,6 @@ func (s *Store) commit(src Source, session string, files []spooled) (changed boo
 		}
 	}
 
-	now := s.now().UTC()
 	e := &Entry{
 		Version: entryVersion, ID: id, Agent: src.Agent, Session: session,
 		Workspace: src.Workspace, Workdir: src.Workdir, SandboxID: src.SandboxID, Sandbox: src.Sandbox,
@@ -700,49 +889,57 @@ func (s *Store) removeLocked(id string) error {
 }
 
 // Prune removes the conversations that are older than the limits allow, and
-// the oldest ones while the store is too large.
+// the oldest ones while the store or the part of a sandbox is too large.
 func (s *Store) Prune(lim Limits) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.pruneLocked(lim)
-}
-
-func (s *Store) pruneLocked(lim Limits) error {
-	list := make([]*Entry, 0, len(s.entries))
-	var total int64
-	perSandbox := map[string]int64{}
-	for _, e := range s.entries {
-		list = append(list, e)
-		total += e.Size()
-		perSandbox[e.SandboxID] += e.Size()
-	}
-	// The time of the host decides, not a time of the sandbox. The
-	// conversations of one save have the same time.
-	slices.SortFunc(list, func(a, b *Entry) int {
-		return cmp.Or(a.Saved.Compare(b.Saved), a.Updated.Compare(b.Updated), cmp.Compare(a.ID, b.ID))
-	})
-	now := s.now()
 	var errs []error
+	var total, count int64
 	drop := func(e *Entry) {
-		total -= e.Size()
-		perSandbox[e.SandboxID] -= e.Size()
 		if err := s.removeLocked(e.ID); err != nil {
 			errs = append(errs, err)
 		}
 	}
-	list = slices.DeleteFunc(list, func(e *Entry) bool {
-		old := lim.MaxAge > 0 && now.Sub(e.Saved) > lim.MaxAge ||
-			lim.MaxSize > 0 && perSandbox[e.SandboxID] > lim.MaxSize/sandboxShare
-		if old {
+	now := s.now()
+	boxes := map[string][]*Entry{}
+	for _, e := range s.entries {
+		if lim.MaxAge > 0 && now.Sub(e.Saved) > lim.MaxAge {
 			drop(e)
+			continue
 		}
-		return old
+		boxes[e.SandboxID] = append(boxes[e.SandboxID], e)
+	}
+	// In the part of one sandbox, the last change in the sandbox decides.
+	list := make([]*Entry, 0, len(s.entries))
+	for _, box := range boxes {
+		slices.SortFunc(box, func(a, b *Entry) int {
+			return cmp.Or(b.Updated.Compare(a.Updated), b.Saved.Compare(a.Saved), cmp.Compare(a.ID, b.ID))
+		})
+		var used int64
+		for i, e := range box {
+			used += e.cost()
+			if i >= maxSandboxEntries || lim.MaxSize > 0 && used > lim.share() {
+				drop(e)
+				used -= e.cost()
+				continue
+			}
+			list = append(list, e)
+			total += e.cost()
+			count++
+		}
+	}
+	// Between the sandboxes, the time of the host decides, not a time of a
+	// sandbox. The conversations of one save have the same time.
+	slices.SortFunc(list, func(a, b *Entry) int {
+		return cmp.Or(a.Saved.Compare(b.Saved), a.Updated.Compare(b.Updated), cmp.Compare(a.ID, b.ID))
 	})
 	for _, e := range list {
-		if lim.MaxSize <= 0 || total <= lim.MaxSize {
+		if count <= maxStoreEntries && (lim.MaxSize <= 0 || total <= lim.MaxSize) {
 			break
 		}
 		drop(e)
+		total -= e.cost()
+		count--
 	}
 	return errors.Join(errs...)
 }

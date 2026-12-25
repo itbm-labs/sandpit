@@ -3,7 +3,9 @@ package history
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -74,7 +76,7 @@ func source(id string) Source {
 
 func save(t *testing.T, s *Store, src Source, lim Limits, list ...entry) Saved {
 	t.Helper()
-	res, err := s.Save(src, tarOf(t, list...), lim)
+	res, err := s.Save(context.Background(), src, tarOf(t, list...), lim)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,12 +192,14 @@ func TestLimits(t *testing.T) {
 		return "projects/-src-app/" + sessionA[:len(sessionA)-1] + string(rune('0'+i)) + ".jsonl"
 	}
 	body := strings.Repeat("x", 99) + "\n"
+	// The limits count the space on the disk.
+	one := entryCost + fileCost(int64(len(body)))
 	s := openStore(t, t.TempDir())
 	now := clockNow
 	s.now = func() time.Time { return now }
 
 	// One sandbox gets a quarter of the store.
-	lim := Limits{MaxSize: 1000, MaxAge: time.Hour}
+	lim := Limits{MaxSize: 10 * one, MaxAge: time.Hour}
 	save(t, s, source("old"), lim, entry{name: name(9), body: body})
 	now = now.Add(time.Minute)
 	if res := save(t, s, source("1"), lim, entry{name: name(0), body: body}, entry{name: name(1), body: body}, entry{name: name(2), body: body}); res.Cut == nil {
@@ -210,14 +214,14 @@ func TestLimits(t *testing.T) {
 		t.Error("the sandbox removed the conversation of another sandbox")
 	}
 	// The oldest conversation goes first when the store is full.
-	if err := s.Prune(Limits{MaxSize: 800}); err != nil {
+	if err := s.Prune(Limits{MaxSize: 8 * one}); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(s.List(Filter{})); n != 3 {
 		t.Errorf("%d conversations, want 3", n)
 	}
 	for i := range 4 {
-		save(t, s, source("more"+string(rune('0'+i))), Limits{MaxSize: 400}, entry{name: name(i), body: body})
+		save(t, s, source("more"+string(rune('0'+i))), Limits{MaxSize: 4 * one}, entry{name: name(i), body: body})
 	}
 	if list := s.List(Filter{}); len(list) != 4 || slices.ContainsFunc(list, func(e Entry) bool { return e.SandboxID == "old" }) {
 		t.Errorf("a full store: %d conversations", len(list))
@@ -231,20 +235,135 @@ func TestLimits(t *testing.T) {
 	}
 }
 
+// numbered returns the main file of the conversation i.
+func numbered(i int) string {
+	return fmt.Sprintf("projects/-src-app/00000000-0000-4000-8000-%012x.jsonl", i)
+}
+
+// diskUse returns the space of the files and the folders in dir.
+func diskUse(t *testing.T, dir string) int64 {
+	t.Helper()
+	var n int64
+	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		n += (fi.Size() + blockSize - 1) / blockSize * blockSize
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// TestSmallConversationsUseSpace: a sandbox that makes very many small
+// conversations cannot fill the disk of the host.
+func TestSmallConversationsUseSpace(t *testing.T) {
+	s := openStore(t, t.TempDir())
+	lim := Limits{MaxSize: 4 << 20}
+	other := source("other")
+	save(t, s, other, lim, entry{name: mainA, body: lineOne})
+	for round := range 3 {
+		var list []entry
+		for i := range 300 {
+			list = append(list, entry{name: numbered(round*1000 + i), body: "\n", mod: clockNow.Add(-time.Hour)})
+		}
+		if res := save(t, s, source("1"), lim, list...); res.Cut == nil {
+			t.Error("the save tells no limit")
+		}
+		if n := diskUse(t, s.dir); n > lim.MaxSize {
+			t.Errorf("round %d: the store uses %d bytes on the disk, more than %d", round, n, lim.MaxSize)
+		}
+	}
+	if n := len(s.List(Filter{Sandbox: "other"})); n != 1 {
+		t.Error("the sandbox removed the conversation of another sandbox")
+	}
+
+	// Without a limit for the size, the number has a limit.
+	var list []entry
+	for i := range maxSandboxEntries + 5 {
+		list = append(list, entry{name: numbered(i), body: "a\n", mod: clockNow.Add(time.Duration(i-5000) * time.Minute)})
+	}
+	if res := save(t, s, source("2"), noLimits, list...); !errors.Is(res.Cut, errTooMany) {
+		t.Errorf("Save = %+v", res)
+	}
+	got := s.List(Filter{Sandbox: "2"})
+	if len(got) != maxSandboxEntries || got[0].Session != "00000000-0000-4000-8000-0000000003ec" {
+		t.Errorf("%d conversations, the newest is %s", len(got), got[0].Session)
+	}
+}
+
+// TestNewestConversationsStay: a sandbox with more conversations than its
+// part of the store always keeps the newest ones, in each sequence of the
+// stream and after each save.
+func TestNewestConversationsStay(t *testing.T) {
+	body := strings.Repeat("x", 99) + "\n"
+	one := entryCost + fileCost(int64(len(body)))
+	lim := Limits{MaxSize: 4 * 3 * one}
+	file := func(i int) entry {
+		return entry{name: numbered(i), body: body, mod: clockNow.Add(time.Duration(i-100) * time.Hour)}
+	}
+	large := entry{name: numbered(50), body: strings.Repeat(body, 1000), mod: clockNow}
+	s := openStore(t, t.TempDir())
+	check := func(name string, res Saved, want ...int) {
+		t.Helper()
+		var got []string
+		for _, e := range s.List(Filter{}) {
+			got = append(got, e.Session)
+		}
+		var ids []string
+		for _, i := range want {
+			ids = append(ids, strings.TrimSuffix(filepath.Base(numbered(i)), ".jsonl"))
+		}
+		if !slices.Equal(got, ids) || res.Cut == nil {
+			t.Errorf("%s: the store has %v, want %v (%+v)", name, got, ids, res)
+		}
+	}
+	check("the oldest first", save(t, s, source("1"), lim, file(1), file(2), file(3), file(4), file(5)), 5, 4, 3)
+	check("again", save(t, s, source("1"), lim, file(1), file(2), file(3), file(4), file(5)), 5, 4, 3)
+	check("a new one", save(t, s, source("1"), lim, file(6), file(5), file(4), file(3), file(2), file(1)), 6, 5, 4)
+	check("a large one", save(t, s, source("1"), lim, large, file(7), file(6), file(5), file(4)), 7, 6, 5)
+}
+
+// TestSaveStopsWithItsTime: the store writes no more conversations after
+// the end of the time.
+func TestSaveStopsWithItsTime(t *testing.T) {
+	s := openStore(t, t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := s.Save(ctx, source("1"), tarOf(t, entry{name: mainA, body: lineOne}), noLimits)
+	if err != nil || res.Cut == nil || res.Entries != 0 || len(s.List(Filter{})) != 0 {
+		t.Errorf("Save = %+v, %v", res, err)
+	}
+	if names, _ := os.ReadDir(s.dir); len(names) != 0 {
+		t.Errorf("files stay: %v", names)
+	}
+}
+
 func TestTooLargeAndCutStream(t *testing.T) {
 	s := openStore(t, t.TempDir())
 	r := tarOf(t, entry{name: mainA, body: lineOne}, entry{name: "projects/-src-app/" + sessionB + ".jsonl", body: strings.Repeat(lineOne, 100)})
 	cut := io.LimitReader(r, 3000)
-	res, err := s.Save(source("1"), cut, noLimits)
+	res, err := s.Save(context.Background(), source("1"), cut, noLimits)
 	if err != nil || res.Entries != 1 || res.Cut == nil {
 		t.Errorf("Save of a cut stream = %+v, %v", res, err)
+	}
+	// The stream ends after a file, but it has no end mark.
+	res, err = s.Save(context.Background(), source("1"), io.LimitReader(tarOf(t, entry{name: mainA, body: lineOne}), 1024), noLimits)
+	if err != nil || !errors.Is(res.Cut, errEarly) {
+		t.Errorf("Save of a stream with no end mark = %+v, %v", res, err)
 	}
 	var b bytes.Buffer
 	tw := tar.NewWriter(&b)
 	if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: mainA, Size: maxFile + 1}); err != nil {
 		t.Fatal(err)
 	}
-	res, err = s.Save(source("2"), &b, noLimits)
+	res, err = s.Save(context.Background(), source("2"), &b, noLimits)
 	if err != nil || res.TooLarge != 1 || res.Entries != 0 {
 		t.Errorf("Save of a large file = %+v, %v", res, err)
 	}
