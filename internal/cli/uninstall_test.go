@@ -98,6 +98,7 @@ func startInstalled(t *testing.T, h *harness, f *fakeService) *clienttest.Server
 	f.srv.Templates = []api.Template{{Id: "0fc1a1000000", Ref: mustOfficialRef(t, "claude-code", officialtemplates.DefaultBaseImage()), SizeBytes: 1 << 30, Agent: ptr("claude")}}
 	f.srv.Unlock()
 	f.srv.AddSandbox(api.Sandbox{Name: "api", Agent: "claude", Mode: api.Clone, State: api.SandboxStateStopped})
+	f.srv.SetCheckpoints("api", api.Checkpoint{Id: "cp-00000001", Reason: api.CheckpointReasonManual})
 	f.srv.AddSandbox(api.Sandbox{Name: "sandpit-build-0a0b0c", Agent: "shell", State: api.SandboxStateRunning, Builder: &api.SandboxBuilder{Cache: ptr("docker"), InUse: true}})
 	return f.srv
 }
@@ -124,6 +125,7 @@ func TestUninstall(t *testing.T) {
 				"  - 2 sandboxes with the disks: api, web\n",
 				"Running now: web.",
 				"3 changes of review mode that you did not apply are lost (web: 3).",
+				"    1 checkpoint that you made is lost (api: 1).\n",
 				"The commits of clone mode that you did not fetch are lost (api).",
 				"  - 1 template\n",
 				"  - the build cache\n",

@@ -273,11 +273,17 @@ func (p *uninstallPlan) lines() []string {
 		if len(l.running) > 0 {
 			more("Running now: %s.", someNames(l.running))
 		}
+		are := func(number string) string {
+			if strings.HasPrefix(number, "1 ") {
+				return "is"
+			}
+			return "are"
+		}
 		if len(l.review) > 0 {
-			more("%s of review mode that you did not apply are lost (%s).", l.changes, someNames(l.review))
+			more("%s of review mode that you did not apply %s lost (%s).", l.changes, are(l.changes), someNames(l.review))
 		}
 		if len(l.made) > 0 {
-			more("%s that you made are lost (%s).", l.checkpoints, someNames(l.made))
+			more("%s that you made %s lost (%s).", l.checkpoints, are(l.checkpoints), someNames(l.made))
 		}
 		if len(l.work) > 0 {
 			more("Work of clone mode that is not on the host is lost (%s).", someNames(l.work))
