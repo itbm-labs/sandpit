@@ -68,6 +68,7 @@ func (w *watch) wantVersions(what string, u *upper, want map[string]string) []Ho
 func TestHostVersions(t *testing.T) {
 	h := newHost(t).file("a", "1\n", 0o644).file("m", "1\n2\n3\n", 0o644).file("gone", "1\n", 0o644).file("other", "1\n", 0o644).file("mode", "1\n", 0o644)
 	w := newWatch(t, h)
+	started := time.Now()
 	u := newUpper().file("a", "g\n", 0o644).file("m", "1\n2\nG\n", 0o644).whiteout("gone").file("other", "g\n", 0o644).file("mode", "g\n", 0o644).
 		dir("d", 0o755).file("d/new", "n\n", 0o600).link("l", "a")
 	w.scan(u)
@@ -88,6 +89,12 @@ func TestHostVersions(t *testing.T) {
 		t.Errorf("the record %+v", b)
 	}
 	w.want("the diff after the merge", u, map[string]string{"other": ""})
+	// The merge is no edit of the user.
+	u.without("m").file("m", "H\n2\nG2\n", 0o644)
+	if d := compare(t, h, u, CompareOptions{State: w.st, Paths: []string{"m"}, Started: started}); len(d.Changes) != 1 || len(d.Changes[0].Notes) != 0 {
+		t.Errorf("the notes after the merge: %+v", d.Changes)
+	}
+	u.without("m").file("m", "H\n2\nG\n", 0o644)
 
 	// The host changes files of the apply, and one that the user did not
 	// apply.

@@ -49,14 +49,17 @@ type Base struct {
 	Mode uint32 `json:"mode,omitempty"`
 	// Size is the size of a file in bytes.
 	Size int64 `json:"size,omitempty"`
-	// Time is the change time of the host entry in Unix nanoseconds.
+	// Time is the change time of the host entry in Unix nanoseconds. It is zero
+	// when the sandbox and the host have the same version, for example after an
+	// apply.
 	Time int64 `json:"time,omitempty"`
 	// After is the start of the last complete scan that did not find the
 	// path, in Unix nanoseconds. For a folder that hides the host entries
 	// under it (Hides), it is the last scan in which the folder did not.
 	After int64 `json:"after,omitempty"`
-	// Changed tells that the host entry changed after After, so nobody
-	// knows if the sandbox wrote the path before or after that change.
+	// Changed tells that the host entry, or a folder above it, changed after
+	// After, so nobody knows if the sandbox wrote the path before or after that
+	// change.
 	Changed bool `json:"changed,omitempty"`
 	// Hides tells that the upper entry hides the host entries under the
 	// path: a whiteout, an opaque folder, or an entry of another type.
@@ -95,6 +98,13 @@ const (
 	// maxBaseHashBytes is the largest number of bytes that one call of
 	// Record hashes.
 	maxBaseHashBytes int64 = 4 << 30
+	// maxBaseRecordBytes limits the sum of the sizes of the records in the
+	// state file (recordBytes). The paths come from the guest, and a state file
+	// that is too large would lose all records.
+	maxBaseRecordBytes int64 = 128 << 20
+	// baseRecordBytes is the size of a record in the state file with no path:
+	// all the fields, two digests, and the quotes.
+	baseRecordBytes = 512
 	// baseSlack allows for the clock of the file times, which is a few
 	// milliseconds behind the clock of the daemon.
 	baseSlack = 50 * time.Millisecond
@@ -114,6 +124,8 @@ type RecordOptions struct {
 	// Save keeps the content of small text files. Nil means that Record saves
 	// no content.
 	Save SaveFunc
+	// maxBytes is maxBaseRecordBytes of a test, or 0.
+	maxBytes int64
 }
 
 // SaveFunc keeps the content data of a file under sum, its hex SHA-256. It
@@ -145,6 +157,9 @@ func (s *State) Record(ctx context.Context, entries []guestproto.ReviewEntry, o 
 	}
 	r := &recorder{s: s, keep: &keeper{s: s, save: o.Save}, skip: skip, h: newHostFS(ctx, o.Root), ents: make(map[string]*guestproto.ReviewEntry, len(entries))}
 	r.h.budget = maxBaseHashBytes
+	if r.limit = o.maxBytes; r.limit == 0 {
+		r.limit = maxBaseRecordBytes
+	}
 	order := make([]*guestproto.ReviewEntry, len(entries))
 	for i := range entries {
 		order[i] = &entries[i]
@@ -165,10 +180,15 @@ func (s *State) Record(ctx context.Context, entries []guestproto.ReviewEntry, o 
 		}
 	}
 	if !o.Truncated && !o.Started.Before(s.ScannedAt) {
-		if s.dropGone(r.ents) {
+		if s.dropGone(r.ents, r.h) {
 			r.changed = true
 		}
 		s.ScannedAt = o.Started
+		if !r.full && !s.Unrecorded.IsZero() {
+			s.Unrecorded = time.Time{}
+			s.rev++
+			r.changed = true
+		}
 	}
 	return r.changed, nil
 }
@@ -181,6 +201,12 @@ type recorder struct {
 	h       *hostFS
 	ents    map[string]*guestproto.ReviewEntry
 	changed bool
+	// size is the sum of recordBytes of the records, when it is not 0, and limit
+	// its maximum. full tells that an entry of the list has no record, because there was no room.
+	size, limit int64
+	full        bool
+	// moved has the results of folderChanged.
+	moved map[string]bool
 	// under is the folder whose entries need no record, or "". opaque is
 	// the opaque folder that hides the host entries under the paths now, or
 	// "".
@@ -207,6 +233,9 @@ func (r *recorder) entry(e *guestproto.ReviewEntry) error {
 	old, ok := r.s.Base[p]
 	b := old
 	if !ok {
+		if !r.room(p) {
+			return nil
+		}
 		var err error
 		if b, err = r.read(e); err != nil {
 			return err
@@ -230,6 +259,41 @@ func (r *recorder) entry(e *guestproto.ReviewEntry) error {
 		r.under = p
 	}
 	return nil
+}
+
+// recordBytes gives an upper bound of the size of the record of p in the state
+// file. Each byte of the path takes at most 6 bytes in JSON.
+func recordBytes(p string) int64 {
+	n := int64(baseRecordBytes)
+	for i := range len(p) {
+		if c := p[i]; c < 0x20 || c >= 0x7f || strings.IndexByte(`"\<>&`, c) >= 0 {
+			n += 6
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+// room tells if the state has room for the record of p. When it has none, it
+// notes the time from which paths have no record (State.Unrecorded).
+func (r *recorder) room(p string) bool {
+	if r.size == 0 {
+		for q := range r.s.Base {
+			r.size += recordBytes(q)
+		}
+	}
+	if n := recordBytes(p); r.size+n <= r.limit {
+		r.size += n
+		return true
+	}
+	r.full = true
+	if r.s.Unrecorded.IsZero() {
+		r.s.Unrecorded = r.s.ScannedAt
+		r.s.rev++
+		r.changed = true
+	}
+	return false
 }
 
 // put stores the record of p.
@@ -288,10 +352,34 @@ func (r *recorder) read(e *guestproto.ReviewEntry) (Base, error) {
 	b.Made = e.Type == guestproto.ReviewDirectory && b.Type != TypeDir
 	// The change time of a folder changes with each entry in it, so only
 	// its type and its mode count.
-	if fi != nil && !fi.IsDir() && !changeTime(fi).Before(after.Add(-baseSlack)) {
+	if fi != nil && !fi.IsDir() && (!changeTime(fi).Before(after.Add(-baseSlack)) || r.folderChanged(e.Path, after)) {
 		b.Changed = true
 	}
 	return b, nil
+}
+
+// folderChanged tells if a host folder above p changed after the time after.
+// With "mv src.new src", the files in src are other files with an old change
+// time. The workspace itself does not count: nobody can replace it. A new entry
+// in a folder also gives true.
+func (r *recorder) folderChanged(p string, after time.Time) bool {
+	if !hostChangeTime {
+		return false
+	}
+	q := parentPath(p)
+	if q == "" {
+		return false
+	}
+	changed, ok := r.moved[q]
+	if !ok {
+		fi, err := r.h.lstatIn(q)
+		changed = err != nil || fi == nil || !changeTime(fi).Before(after.Add(-baseSlack)) || r.folderChanged(q, after)
+		if r.moved == nil {
+			r.moved = map[string]bool{}
+		}
+		r.moved[q] = changed
+	}
+	return changed
 }
 
 // hostBase reads the version of the host entry fi at p. fi is nil when the
@@ -405,9 +493,19 @@ func isBinary(data []byte) bool {
 // no upper entry in ents, the entries of a complete list: the prune of a
 // start or the sandbox removed the entry. It keeps the records under an
 // upper entry that hides the host entries under it, because the sandbox can
-// have removed these paths. It tells if it removed a record.
-func (s *State) dropGone(ents map[string]*guestproto.ReviewEntry) bool {
+// have removed these paths. With the host files h, it does not keep such a base
+// record when the host had no entry at the path and has none now: a build that
+// makes its folder again and again would else add records for ever. It tells if
+// it removed a record.
+func (s *State) dropGone(ents map[string]*guestproto.ReviewEntry, h *hostFS) bool {
 	n := len(s.Applied) + len(s.Discarded) + len(s.Base)
+	hidden := func(p string) bool {
+		if s.Base[p].Digest != DigestAbsent || h == nil {
+			return true
+		}
+		fi, err := h.lstat(p)
+		return err != nil || fi != nil
+	}
 	gone := func(p string) bool {
 		if _, ok := ents[p]; ok {
 			return false
@@ -421,7 +519,7 @@ func (s *State) dropGone(ents map[string]*guestproto.ReviewEntry) bool {
 	}
 	maps.DeleteFunc(s.Applied, func(p string, _ Record) bool { return gone(p) })
 	maps.DeleteFunc(s.Discarded, func(p string, _ Record) bool { return gone(p) })
-	maps.DeleteFunc(s.Base, func(p string, _ Base) bool { return gone(p) })
+	maps.DeleteFunc(s.Base, func(p string, _ Base) bool { return gone(p) || ents[p] == nil && !hidden(p) })
 	if n == len(s.Applied)+len(s.Discarded)+len(s.Base) {
 		return false
 	}

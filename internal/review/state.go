@@ -34,6 +34,9 @@ type State struct {
 	// (guestproto.OpReviewBoot). The start pruned the upper layer, so the
 	// records of the pruned paths must go before the next Compare.
 	Boot time.Time `json:"boot,omitzero"`
+	// Unrecorded is the start of the last complete scan before Base had no room
+	// for the record of a path. It is zero while each path has a record.
+	Unrecorded time.Time `json:"unrecorded,omitzero"`
 	// Pending is the number of changes at the last check, with no Git data
 	// and no ignored paths.
 	Pending int `json:"pending"`
@@ -206,7 +209,7 @@ func (s *State) Observe(d *Diff, at time.Time) {
 		return
 	}
 	if !d.listTruncated {
-		s.dropGone(d.entries)
+		s.dropGone(d.entries, nil)
 	}
 	for p, c := range d.converged {
 		if b, ok := s.Base[p]; ok && b == c.old {

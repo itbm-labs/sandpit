@@ -349,6 +349,11 @@ func (m *manager) saveReview(id string, st *review.State) error {
 	if err != nil {
 		return err
 	}
+	if len(data) > maxReviewStateFile {
+		// The next daemon could not read such a file, and would lose all
+		// records. The last file still has most of them.
+		return errors.New("the review state is too large for its file")
+	}
 	return writeFileAtomic(filepath.Join(m.paths.SandboxDataDir(id), reviewStateFile), data)
 }
 

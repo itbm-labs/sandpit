@@ -97,7 +97,7 @@ func (a *applier) merge() error {
 	_, err := a.eachFile(files, MaxMergeBytes, func(it *item, data io.Reader) error {
 		var guest bytes.Buffer
 		if _, err := guest.ReadFrom(data); err != nil {
-			if errors.Is(err, errChanged) {
+			if errors.Is(err, ErrChanged) {
 				a.changed(it, conflictGuestDuring)
 				return errItemChanged
 			}
@@ -276,7 +276,7 @@ func (a *applier) eachFile(files []*item, max int64, fn func(*item, io.Reader) e
 			files = files[len(batch):]
 		case errors.Is(err, errItemChanged):
 			files = files[pos:]
-		case errors.Is(err, errChanged) && pos < len(batch):
+		case errors.Is(err, ErrChanged) && pos < len(batch):
 			// The tar header of the next file is not the header of the
 			// list.
 			a.changed(batch[pos], conflictGuestDuring)

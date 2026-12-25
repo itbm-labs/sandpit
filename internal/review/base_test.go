@@ -230,6 +230,136 @@ func TestBaseRemovedFolder(t *testing.T) {
 	w.want("host changes after the removal", u, want)
 }
 
+// The host puts another folder in the place of a folder with "mv src src.old"
+// and "mv src.new src". The files in it keep their old change times.
+func TestBaseFolderSwap(t *testing.T) {
+	if !hostChangeTime {
+		t.Skip("the host files have no change time")
+	}
+	h := newHost(t)
+	for _, d := range []string{"src", "src.new", "hidden", "hidden.new", "deep/in/src", "deep/in.new/src"} {
+		h.file(d+"/f", d+"\n", 0o644).file(d+"/sub/g", d+"\n", 0o644)
+	}
+	h.file("same/f", "1\n", 0o644)
+	w := newWatch(t, h)
+	u := newUpper().dir("same", 0o755).file("same/f", "g\n", 0o644).whiteout("hidden")
+	w.scan(u)
+	settle()
+	swap := func(dir, by string) {
+		t.Helper()
+		for _, m := range [][2]string{{dir, dir + ".old"}, {by, dir}} {
+			if err := os.Rename(filepath.Join(h.dir, m[0]), filepath.Join(h.dir, m[1])); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	swap("src", "src.new")
+	swap("hidden", "hidden.new")
+	swap("deep/in", "deep/in.new")
+	// The sandbox wrote these files before the swap or after it.
+	u.dir("src", 0o755).file("src/f", "g\n", 0o644).dir("src/sub", 0o755).file("src/sub/g", "g\n", 0o644).
+		dir("deep", 0o755).dir("deep/in", 0o755).dir("deep/in/src", 0o755).file("deep/in/src/f", "g\n", 0o644)
+	want := map[string]string{
+		"same/f": "", "src/f": conflictHostMaybe, "src/sub/g": conflictHostMaybe, "deep/in/src/f": conflictHostMaybe,
+		"hidden": "", "hidden/f": conflictHostChanged, "hidden/sub": conflictHostChanged, "hidden/sub/g": conflictHostChanged,
+	}
+	w.scan(u)
+	w.want("after the swap", u, want)
+	// The next first writes in the folders start from the new host files.
+	u.dir("deep/in/src/sub", 0o755).file("deep/in/src/sub/g", "g\n", 0o644)
+	want["deep/in/src/sub/g"] = ""
+	w.scan(u)
+	w.want("a write after the next scan", u, want)
+}
+
+// A build makes its folder again and again, with new names each time. The
+// records of the old names must not stay for ever.
+func TestBaseOpaqueFolderGrowth(t *testing.T) {
+	h := newHost(t).file("dist/app", "1\n", 0o644).file("dist/late", "1\n", 0o644)
+	w := newWatch(t, h)
+	for i := range 5 {
+		w.scan(newUpper().opaque("dist", 0o755).file("dist/app", "g\n", 0o644).file("dist/app-"+string(rune('a'+i)), "g\n", 0o644))
+	}
+	if got := baseKeys(w.st); !slices.Equal(got, []string{"dist", "dist/app", "dist/app-e"}) {
+		t.Errorf("the records %q", got)
+	}
+	// The record stays when the host has an entry at the path now.
+	h.file("dist/app-e", "host\n", 0o644)
+	u := newUpper().opaque("dist", 0o755).file("dist/app", "g\n", 0o644)
+	w.scan(u)
+	if got := baseKeys(w.st); !slices.Equal(got, []string{"dist", "dist/app", "dist/app-e"}) {
+		t.Errorf("the records with a new host file %q", got)
+	}
+	want := map[string]string{"dist/app": "", "dist/late": "", "dist/app-e": conflictHostNew}
+	w.want("a new host file", u, want)
+	// A dropped record hides no conflict.
+	h.file("dist/app-a", "host\n", 0o644)
+	u.file("dist/app-a", "g\n", 0o644)
+	want["dist/app-a"] = conflictHostChanged
+	w.want("a host file at an old name", u, want)
+}
+
+// After the limit of the records, a change with no record is in conflict when
+// the host changed the file after the last scan that had all records.
+func TestBaseLimit(t *testing.T) {
+	h := newHost(t).file("a", "1\n", 0o644).file("b", "1\n", 0o644).file("c", "1\n", 0o644)
+	w := newWatch(t, h)
+	at := w.st.ScannedAt
+	u := newUpper().file("a", "g\n", 0o644).file("b", "g\n", 0o644).file("c", "g\n", 0o644)
+	record := func(limit int64) bool {
+		t.Helper()
+		settle()
+		changed, err := w.st.Record(context.Background(), u.entries, RecordOptions{Root: h.root, Started: time.Now(), maxBytes: limit})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return changed
+	}
+	warned := func() bool {
+		t.Helper()
+		return strings.Contains(strings.Join(compare(t, h, u, CompareOptions{State: w.st}).Warnings, "\n"), "does not know the host version of each one")
+	}
+	if !record(2 * recordBytes("a")) {
+		t.Error("the scan changed nothing")
+	}
+	if got := baseKeys(w.st); !slices.Equal(got, []string{"a", "b"}) || !w.st.Unrecorded.Equal(at) {
+		t.Fatalf("the records %q, no room since %v, want %v", got, w.st.Unrecorded, at)
+	}
+	w.want("no host change", u, map[string]string{"a": "", "b": "", "c": ""})
+	if !warned() {
+		t.Error("the diff has no warning")
+	}
+	settle()
+	h.file("c", "2\n", 0o644)
+	// The time of the first path with no record stays.
+	if record(2*recordBytes("a")) || !w.st.Unrecorded.Equal(at) {
+		t.Errorf("a second scan: no room since %v, want %v", w.st.Unrecorded, at)
+	}
+	w.want("a host change", u, map[string]string{"a": "", "b": "", "c": conflictHostMaybe})
+	// The sandbox removed an entry, so there is room again.
+	u.without("b")
+	if !record(3*recordBytes("a")) || !w.st.Unrecorded.IsZero() {
+		t.Errorf("with room: no room since %v", w.st.Unrecorded)
+	}
+	if got := baseKeys(w.st); !slices.Equal(got, []string{"a", "c"}) || warned() {
+		t.Errorf("the records %q", got)
+	}
+}
+
+func TestRecordBytes(t *testing.T) {
+	big := Base{Type: TypeSymlink, Digest: "sha256:" + sha("a"), Mode: 0o7777, Size: 1 << 62, Time: 1 << 62, After: 1 << 62, Changed: true, Hides: true,
+		Made: true, Saved: true, Guest: "sha256:" + sha("b"), GuestMode: 0o7777, GuestSize: 1 << 62, GuestSaved: true}
+	for _, p := range []string{"a", "a/b c", "\x01\x7f<>&\"\\", "\u2028\u00e9\U0001f600", "\xff\xfe"} {
+		data, err := json.Marshal(map[string]Base{p: big})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := recordBytes(p); int64(len(data)) > n {
+			t.Errorf("the record of %q has %d bytes, the bound is %d", p, len(data), n)
+		}
+	}
+}
+
 // A start prunes the upper entries of applied changes. When the sandbox
 // writes such a path again, its base is the host version of that time.
 func TestBaseAfterPrune(t *testing.T) {

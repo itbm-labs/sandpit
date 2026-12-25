@@ -361,8 +361,8 @@ func TestWritePatchErrors(t *testing.T) {
 	// The sandbox changed the file after the list.
 	f := &fetcher{u: u, change: func(p, data string) string { return "NEW\n" }}
 	err := WritePatch(context.Background(), &buf, d, h.root, f, PatchOptions{})
-	if !errors.Is(err, errChanged) {
-		t.Errorf("changed file: error %v, want errChanged", err)
+	if !errors.Is(err, ErrChanged) {
+		t.Errorf("changed file: error %v, want ErrChanged", err)
 	}
 }
 

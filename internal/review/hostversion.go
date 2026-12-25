@@ -225,7 +225,9 @@ func (s *State) TakeHost(v HostVersion, at time.Time, save SaveFunc) {
 		rec.Type = guestproto.ReviewWhiteout
 	}
 	b := v.base
-	b.After = nanos(at)
+	// The sandbox has this version now, so the time of the host change must
+	// not give NoteHostEdited.
+	b.After, b.Time = nanos(at), 0
 	if b.Type == TypeFile {
 		k := keeper{s: s, save: save}
 		b.Saved = k.content(v.Item.SHA256, v.Data)

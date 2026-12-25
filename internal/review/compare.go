@@ -253,6 +253,8 @@ type pending struct {
 	// its entries.
 	class  class
 	hidden bool
+	// moved is removal.moved.
+	moved int64
 }
 
 // class tells how Compare treats a path.
@@ -493,7 +495,7 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 		base.c.Kind = KindDeleted
 		c.add(base)
 		if old.Type == TypeDir && !in.inRedirect {
-			return c.deleteTree(p, removal{src: p, since: e.Since, info: in, class: cl, hidden: hidden})
+			return c.deleteTree(p, removal{src: p, since: e.Since, info: in, class: cl, hidden: hidden, moved: c.movedAbove(p)})
 		}
 		return nil
 	case old == nil:
@@ -503,7 +505,7 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 		base.c.Kind = KindTypeChanged
 		c.add(base)
 		if old.Type == TypeDir && !in.inRedirect {
-			return c.deleteTree(p, removal{src: p, since: e.Since, info: in, class: cl, hidden: hidden})
+			return c.deleteTree(p, removal{src: p, since: e.Since, info: in, class: cl, hidden: hidden, moved: c.movedAbove(p)})
 		}
 		return nil
 	case sameSide(old, newSide):
@@ -514,7 +516,7 @@ func (c *comparer) entry(e *guestproto.ReviewEntry) error {
 	}
 	if e.Type == guestproto.ReviewDirectory && in.hideLower && !in.inRedirect && !e.Redirect &&
 		old != nil && old.Type == TypeDir {
-		return c.deleteChildren(p, removal{src: p, since: e.Since, info: in})
+		return c.deleteChildren(p, removal{src: p, since: e.Since, info: in, moved: c.movedAbove(p)})
 	}
 	return nil
 }
@@ -570,6 +572,32 @@ type removal struct {
 	info   entryInfo
 	class  class
 	hidden bool
+	// moved is the newest time at which the host moved a folder above the
+	// entry to its place (folderMovedAt), or 0.
+	moved int64
+}
+
+// movedAbove gives the newest folderMovedAt of the host folder dir and of the
+// folders above it, but not of the workspace.
+func (c *comparer) movedAbove(dir string) int64 {
+	at := int64(0)
+	for q := dir; q != ""; q = parentPath(q) {
+		if fi, err := c.h.lstat(q); err == nil && fi != nil && fi.IsDir() {
+			at = max(at, folderMovedAt(fi))
+		}
+	}
+	return at
+}
+
+// folderMovedAt gives the time at which the host moved the folder fi to its
+// place, for example with "mv src.new src", or 0. A move changes the change time
+// of a folder and not its modification time. The files in the folder keep their
+// times. A change of the mode or of the owner also counts.
+func folderMovedAt(fi fs.FileInfo) int64 {
+	if at := changeTime(fi); hostChangeTime && at.After(fi.ModTime()) {
+		return at.UnixNano()
+	}
+	return 0
 }
 
 // deleteChildren adds a deletion for each host entry under the folder dir
@@ -670,8 +698,9 @@ func (c *comparer) deleteOne(q string, r removal, top bool) error {
 	if err != nil {
 		return err
 	}
-	c.add(pending{c: Change{Path: q, Kind: KindDeleted, Old: old, src: r.src}, host: fi, since: r.since, info: r.info, class: r.class, hidden: r.hidden})
+	c.add(pending{c: Change{Path: q, Kind: KindDeleted, Old: old, src: r.src}, host: fi, since: r.since, info: r.info, class: r.class, hidden: r.hidden, moved: r.moved})
 	if fi.IsDir() {
+		r.moved = max(r.moved, folderMovedAt(fi))
 		return c.deleteTree(q, r)
 	}
 	return nil
@@ -775,6 +804,10 @@ func (c *comparer) finish() *Diff {
 			d.Warnings = append(d.Warnings, fmt.Sprintf("The host folder %s has more than %d entries, so the list of changes is not complete.", q, maxReadDir))
 		}
 	}
+	if c.state != nil && !c.state.Unrecorded.IsZero() {
+		d.Warnings = append(d.Warnings, "The sandbox changed so many paths that Sandpit does not know the host version of each one. "+
+			"Some changes then have no merge, and Sandpit can show a conflict that is none. Apply or discard changes, then stop the sandbox and start it again.")
+	}
 	for _, q := range c.badHostNames {
 		d.Warnings = append(d.Warnings, fmt.Sprintf("The host entry %s has a name that review mode cannot show, so the diff does not show its removal.", q))
 	}
@@ -831,7 +864,14 @@ func (c *comparer) discarded(ch *Change) bool {
 
 // conflict gives the conflict reason of a change, or "".
 func (c *comparer) conflict(p *pending) string {
-	return c.state.conflictOf(&p.c, p.host, p.since, c.skew)
+	if reason := c.state.conflictOf(&p.c, p.host, p.since, c.skew); reason != "" || p.moved == 0 {
+		return reason
+	}
+	// The sandbox removed the folder, and the host put another one in its place.
+	if b, own, ok := c.state.base(p.c.Path); ok && !own && !b.made() && p.moved >= b.After-int64(baseSlack) {
+		return conflictHostChanged
+	}
+	return ""
 }
 
 // conflictOf gives the conflict reason of the change ch, or "". host is the
@@ -850,6 +890,12 @@ func (s *State) conflictOf(ch *Change, host fs.FileInfo, since int64, skew time.
 			return conflictHostNew
 		}
 		return conflictAfterApply
+	}
+	if s != nil && !s.Unrecorded.IsZero() {
+		if host != nil && !host.IsDir() && !changeTime(host).Before(s.Unrecorded.Add(-baseSlack)) {
+			return conflictHostMaybe
+		}
+		return ""
 	}
 	if host != nil && changeTime(host).After(time.Unix(0, since).Add(skew)) {
 		return conflictHostChanged

@@ -382,9 +382,9 @@ func (f FetchFunc) Fetch(ctx context.Context, paths []string) (io.ReadCloser, er
 // than PatchOptions.MaxBytes.
 var ErrPatchLimit = errors.New("the patch is larger than the limit")
 
-// errChanged is the error when the content from the guest is not the
+// ErrChanged is the error when the content from the guest is not the
 // content of the list.
-var errChanged = errors.New("the sandbox changed the file during the diff")
+var ErrChanged = errors.New("the sandbox changed the file during the diff")
 
 // ModeFromUnix converts Unix permission bits (07777) to an fs.FileMode with
 // fs.ModeSetuid, fs.ModeSetgid and fs.ModeSticky.

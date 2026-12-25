@@ -1518,6 +1518,20 @@ file with a new file and a rename makes a new upper file each time.
   of the two changes. The record then has `Changed`, and the change is in
   conflict. The state file keeps `ScannedAt`, so the rule also covers the
   time when no daemon ran.
+- A rename of a host folder does not change the times of the files in it. So
+  `Changed` is also set when the change time of a folder above the path is
+  after `ScannedAt`. For the entries of a folder that the sandbox removed, only
+  a folder whose change time is after its modification time counts: a rename
+  gives these times, and a new file in the folder does not.
+- A scan drops the records of the paths that are not in the list any more.
+  Under a removed or opaque folder, it keeps the records of the paths that the
+  host has or had, because the removal is a change of these paths.
+- The records of one sandbox have at most 128 MiB in the state file. After
+  that, a new path gets no record, and `State.Unrecorded` keeps the time. A
+  change with no record is in conflict when the host changed the file after
+  that time. A diff shows a warning until a scan has room for all paths. The
+  manager does not write a state file above 256 MiB, because it could not read
+  it.
 - After a start, the manager first reads the list of that start
   (`State.Boot`, `review.boot`). It drops the records of the paths that the
   prune removed. Without this step, a new edit of an applied file would be

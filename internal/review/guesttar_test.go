@@ -121,8 +121,8 @@ func TestReadGuestTar(t *testing.T) {
 				t.Fatal("no error")
 			}
 			if tt.changed {
-				if !errors.Is(err, errChanged) {
-					t.Errorf("error %v, want errChanged", err)
+				if !errors.Is(err, ErrChanged) {
+					t.Errorf("error %v, want ErrChanged", err)
 				}
 				return
 			}

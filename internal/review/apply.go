@@ -1824,7 +1824,7 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 			a.changed(it, conflictDuring)
 		}
 		if _, err := io.Copy(io.Discard, data); err != nil {
-			if errors.Is(err, errChanged) {
+			if errors.Is(err, ErrChanged) {
 				return errItemChanged
 			}
 			return err
@@ -1868,7 +1868,7 @@ func (a *applier) writeFile(it *item, data io.Reader) error {
 	}
 	if readErr != nil || err != nil {
 		_ = r.Remove(tmp)
-		if errors.Is(readErr, errChanged) {
+		if errors.Is(readErr, ErrChanged) {
 			a.changed(it, conflictGuestDuring)
 			return errItemChanged
 		}

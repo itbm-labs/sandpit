@@ -568,6 +568,7 @@ sandbox writes the path again.
 | the host file has changes of the last merge that the sandbox file does not have | The sandbox changed its file again after an apply with `--merge`. Use `--merge` again. |
 
 The reason "at about the same time" can show a conflict where there is none.
+For example, you renamed the folder of the file, or added a file to it.
 Examine the patch.
 When the sandbox version has your host change, add `--overwrite`.
 
