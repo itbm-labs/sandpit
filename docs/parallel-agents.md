@@ -171,7 +171,7 @@ downloads of the package managers between the attempts, use a
 | `saving` | The daemon copies the result from the sandbox. |
 | `checking` | The command of `--check` runs. |
 | `succeeded` | The agent ended with the exit code 0. The check can pass or fail. |
-| `failed` | The agent ended with an error or at its time limit, or the sandbox did not start. `sandpit task ls TASK` shows the error. |
+| `failed` | The agent ended with an error or at its time limit, the sandbox did not start, or you removed the sandbox before the agent ended. `sandpit task ls TASK` shows the error. |
 | `stopped` | You stopped the attempt. |
 
 A failed attempt can also have a result: the work until the error.
