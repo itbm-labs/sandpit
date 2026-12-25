@@ -114,14 +114,18 @@ func TestGuestWriteStall(t *testing.T) {
 // TestGuestReadsSlowly checks that a guest that reads, slowly, is not
 // stopped by guestWriteStall.
 func TestGuestReadsSlowly(t *testing.T) {
-	shortStall(t, 500*time.Millisecond)
+	// The guest reads for more than stall. On a computer with much load, a
+	// read can need some hundred milliseconds more, so stall is not
+	// shorter.
+	const stall = 2 * time.Second
+	shortStall(t, stall)
 	h := newHarness(t, testPolicy)
 	const size = 4 << 20
 	h.upstreamTLS(ipAllowed, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(bytes.Repeat([]byte("z"), size))
 	}), "allowed.example")
 	c := h.open("192.168.127.1:3128")
-	_ = c.SetDeadline(time.Now().Add(20 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(60 * time.Second))
 	if _, err := io.WriteString(c, "GET https://allowed.example/slow HTTP/1.1\r\nHost: allowed.example\r\nConnection: close\r\n\r\n"); err != nil {
 		t.Fatal(err)
 	}
@@ -138,10 +142,14 @@ func TestGuestReadsSlowly(t *testing.T) {
 		if err != nil {
 			break
 		}
-		time.Sleep(10 * time.Millisecond)
+		time.Sleep(20 * time.Millisecond)
 	}
+	took := time.Since(start)
 	if n != size {
-		t.Fatalf("the guest read %d bytes in %s, want %d", n, time.Since(start), size)
+		t.Fatalf("the guest read %d bytes in %s, want %d", n, took, size)
+	}
+	if took <= stall {
+		t.Fatalf("the guest read all data in %s, want more than %s", took, stall)
 	}
 }
 
