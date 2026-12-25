@@ -2944,7 +2944,7 @@ components:
           description: The name of the credential helper that gives the value. Set only for a helper secret.
         sandboxes:
           type: array
-          description: The running sandboxes that use the secret, and what each of them needs. Only in the answer of a `PUT`.
+          description: The running sandboxes that use the secret, and what each of them needs. The answer of a `PUT` always has it.
           items: {$ref: "#/components/schemas/CredentialSandbox"}
     CredentialSandbox:
       type: object

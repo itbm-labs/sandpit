@@ -34,7 +34,7 @@ class Secret:
             token.
         helper (str | Unset): The name of the credential helper that gives the value. Set only for a helper secret.
         sandboxes (list[CredentialSandbox] | Unset): The running sandboxes that use the secret, and what each of them
-            needs. Only in the answer of a `PUT`.
+            needs. The answer of a `PUT` always has it.
     """
 
     scope: str

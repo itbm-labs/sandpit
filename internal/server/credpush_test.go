@@ -59,7 +59,7 @@ func TestSecretSandboxes(t *testing.T) {
 	remove("/v1/secrets/global/stripe", "custom:global/stripe STRIPE_API_KEY")
 	remove("/v1/secrets/global/anthropic", "global/anthropic")
 
-	// A change that fails goes to no sandbox. No sandbox gives no field.
+	// A change that fails goes to no sandbox. No sandbox gives an empty list.
 	mgr.setPushed()
 	h.expectError(http.StatusBadRequest, "invalid_argument", "PUT", "/v1/secrets/global/nosuch", map[string]any{"value": value})
 	h.expectError(http.StatusNotFound, "not_found", "DELETE", "/v1/secrets/global/anthropic", nil)
@@ -68,13 +68,13 @@ func TestSecretSandboxes(t *testing.T) {
 	}
 	var s api.Secret
 	h.expect(http.StatusOK, "PUT", "/v1/secrets/global/openai", map[string]any{"value": value}, &s)
-	if s.Sandboxes != nil {
-		t.Errorf("sandboxes %+v", *s.Sandboxes)
+	if s.Sandboxes == nil || len(*s.Sandboxes) != 0 {
+		t.Errorf("sandboxes %+v, want an empty list", s.Sandboxes)
 	}
 	var secrets []api.Secret
 	mgr.setPushed(list...)
 	h.expect(http.StatusOK, "GET", "/v1/secrets", nil, &secrets)
-	if len(secrets) == 0 || len(mgr.pushes()) != 0 {
+	if len(secrets) == 0 || secrets[0].Sandboxes != nil || len(mgr.pushes()) != 0 {
 		t.Errorf("the list %+v pushed %q", secrets, mgr.pushes())
 	}
 }

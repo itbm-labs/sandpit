@@ -2407,7 +2407,7 @@ export interface components {
             oauth?: components["schemas"]["SecretOAuth"];
             /** @description The name of the credential helper that gives the value. Set only for a helper secret. */
             helper?: string;
-            /** @description The running sandboxes that use the secret, and what each of them needs. Only in the answer of a `PUT`. */
+            /** @description The running sandboxes that use the secret, and what each of them needs. The answer of a `PUT` always has it. */
             sandboxes?: components["schemas"]["CredentialSandbox"][];
         };
         /**

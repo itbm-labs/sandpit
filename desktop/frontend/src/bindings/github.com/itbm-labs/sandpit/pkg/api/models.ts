@@ -2625,7 +2625,7 @@ export interface Secret {
     "oauth"?: SecretOAuth | null;
 
     /**
-     * Sandboxes The running sandboxes that use the secret, and what each of them needs. Only in the answer of a `PUT`.
+     * Sandboxes The running sandboxes that use the secret, and what each of them needs. The answer of a `PUT` always has it.
      */
     "sandboxes"?: CredentialSandbox[] | null;
     "scope": string;
