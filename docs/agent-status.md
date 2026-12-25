@@ -269,7 +269,8 @@ fi
 
 The states are `working`, `waiting-input`, `waiting-permission`,
 `finished`, `failed` and `idle`. The message is optional. The command works
-only in the agent session.
+only in the agent session. In a shell, a wait ends when the shell shows its
+prompt again.
 
 ## Security
 
