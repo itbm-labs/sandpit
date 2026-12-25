@@ -167,6 +167,8 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		AgentArgs: deref(b.AgentArgs),
 		Labels:    deref(b.Labels),
 		Start:     true,
+		Ask:       b.Ask,
+		Model:     modelRequest(b.Model),
 	}
 	if b.Start != nil {
 		req.Start = *b.Start

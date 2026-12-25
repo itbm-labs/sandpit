@@ -50,6 +50,7 @@ func TestScopeTableCoversRoutes(t *testing.T) {
 		"GET /v1/agents":           tokens.ScopeRead,
 		"POST /v1/agents":          tokens.ScopeAdmin,
 		"DELETE /v1/agents/{name}": tokens.ScopeAdmin,
+		"POST /v1/models/check":    tokens.ScopeRun,
 	} {
 		if got := table.need(p); got != want {
 			t.Errorf("need(%q) = %q, want %q", p, got, want)

@@ -137,7 +137,7 @@ func TestListAgents(t *testing.T) {
 	want := api.AgentInfo{
 		Name: "mine", Description: "My agent", Source: api.AgentSourceUser, File: ptr("/state/agents/mine.yaml"),
 		Template: ptr("sandpit.invalid/agents/mine:x"), CustomTemplate: true, TemplateReady: true, TemplateId: ptr("sha256:1"),
-		Command: &[]string{"mine", "--yes"}, Prompt: &[]string{"mine", "-p", "{prompt}", "--yes"}, PermissionFlags: &[]string{"--yes"},
+		Command: &[]string{"mine", "--yes"}, Prompt: &[]string{"mine", "-p", "{prompt}", "--yes"}, PermissionFlags: &[]string{"--yes"}, CanAsk: ptr(true),
 		Resume: &[]string{"--continue"}, Env: &map[string]string{"MINE": "1"}, Services: &[]string{"openai"}, Hosts: &[]string{"api.openai.com"},
 		Files: &[]string{"~/.mine/a.json", "~/.mine/trust.json"},
 		Build: &api.AgentBuild{Base: ptr("node:22-bookworm"), Hosts: &[]string{"registry.npmjs.org"}, Install: []api.AgentInstall{

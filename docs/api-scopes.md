@@ -45,6 +45,7 @@ port on a loopback address only.
 | `approveMcpServer` | POST | `/v1/mcp/servers/{scope}/{name}/approve` | `admin` |
 | `deleteMcpLogin` | DELETE | `/v1/mcp/servers/{scope}/{name}/login` | `admin` |
 | `startMcpLogin` | POST | `/v1/mcp/servers/{scope}/{name}/login` | `admin` |
+| `checkModel` | POST | `/v1/models/check` | `run` |
 | `cancelOperation` | DELETE | `/v1/operations/{id}` | `run` |
 | `getOperation` | GET | `/v1/operations/{id}` | `read` |
 | `submitOperationCode` | POST | `/v1/operations/{id}/code` | `admin` |

@@ -268,6 +268,13 @@ func TestAuthorizeCreate(t *testing.T) {
 		{"kit host path", run, api.SandboxCreate{KitOptions: &api.KitOptions{SshKnownHosts: str("/home/u/.ssh/known_hosts")}}, 403, reasonInsufficientScope, ""},
 		{"kit skills store", run, api.SandboxCreate{KitOptions: &api.KitOptions{SkillsHostStore: str("/srv/skills")}}, 403, reasonInsufficientScope, ""},
 		{"kit git off", run, api.SandboxCreate{KitOptions: &api.KitOptions{GitIdentityConfig: str("off"), ClipboardIsolated: &yes}}, 0, "", ""},
+		{"model of the settings", run, api.SandboxCreate{Model: &api.ModelServer{Name: str("a")}}, 0, "", ""},
+		{"no model server", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("none")}}, 0, "", ""},
+		{"OpenRouter", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("openrouter"), Name: str("a")}}, 0, "", ""},
+		{"OpenRouter at another URL", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("openrouter"), BaseUrl: str("http://10.0.0.1")}}, 403, reasonInsufficientScope, ""},
+		{"model server on the host", run, api.SandboxCreate{Model: &api.ModelServer{Provider: str("ollama")}}, 403, reasonInsufficientScope, ""},
+		{"base URL", run, api.SandboxCreate{Model: &api.ModelServer{BaseUrl: str("http://localhost:1")}}, 403, reasonInsufficientScope, ""},
+		{"model server for an admin", admin, api.SandboxCreate{Model: &api.ModelServer{Provider: str("ollama")}}, 0, "", ""},
 		{"kit git file", run, api.SandboxCreate{KitOptions: &api.KitOptions{GitIdentityConfig: str("/home/u/.gitconfig")}}, 403, reasonInsufficientScope, ""},
 	} {
 		e := s.authorizeCreate(tc.r, &tc.body)

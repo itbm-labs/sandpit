@@ -44,6 +44,7 @@ var wantScopes = map[string][]string{
 		"pullKit", "removeKit", "removeHostMount", "removeVolume", "recreateSandbox", "importTemplate",
 		"connectSandboxSSH",
 		"connectSandboxDisplay",
+		"checkModel",
 	},
 	"admin": {
 		"updatePolicy", "createPolicyRule", "deletePolicyRules", "putSecret", "deleteSecret",
@@ -64,7 +65,7 @@ type scopedOp struct {
 
 // readOnlyBodies are the operations that send a request body but change
 // no state.
-var readOnlyBodies = []string{"checkPolicy", "inspectKit"}
+var readOnlyBodies = []string{"checkPolicy", "inspectKit", "checkModel"}
 
 // scopedOps reads the operations from the spec that pkg/api embeds, the
 // same spec that the server uses. The list is sorted by path, then by

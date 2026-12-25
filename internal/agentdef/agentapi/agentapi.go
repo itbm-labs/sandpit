@@ -26,7 +26,12 @@ func Fill(out *api.AgentInfo, ag agents.Agent, def *agentdef.Definition) {
 		out.Command = list(ag.Command)
 		out.Prompt = list(ag.Prompt)
 		out.PermissionFlags = list(ag.PermissionFlags)
+		if ag.CanAsk() {
+			yes := true
+			out.CanAsk = &yes
+		}
 	}
+	out.ModelProviders = list(ag.ModelProviders())
 	out.Services = list(ag.Services)
 	out.Hosts = list(ag.Rules)
 	out.Env = table(ag.Env)

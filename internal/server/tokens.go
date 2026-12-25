@@ -396,9 +396,10 @@ func errOutsideRoots(r *http.Request, field string) *apiError {
 // calls it before the kits. It returns nil when the request can go on.
 //
 // Below the admin scope, a request cannot forward the SSH agent of the
-// host, use a template or a kit from host files, or give the host paths
-// of the kit options. Each host folder (the workspace, the mount sources
-// and the folder of a new worktree) must be in the roots of the token.
+// host, use a template or a kit from host files, give the host paths of the
+// kit options, or give a model server that the settings do not have. Each
+// host folder (the workspace, the mount sources and the folder of a new
+// worktree) must be in the roots of the token.
 func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiError {
 	traceHook("authorizeCreate")
 	have := tokens.Scope(scopeOf(r))
@@ -408,6 +409,9 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 	if a := body.SshAgent; a != nil && deref(a.Enabled) {
 		return insufficientScope(tokens.ScopeAdmin, have).
 			withHint("SSH agent forwarding uses the SSH agent of the daemon host. Leave ssh_agent out, or use a token with the admin scope.")
+	}
+	if e := authorizeModel(r, body.Model); e != nil {
+		return e
 	}
 	if isHostTemplate(deref(body.Template)) {
 		return insufficientScope(tokens.ScopeAdmin, have).

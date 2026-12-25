@@ -1668,6 +1668,34 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/AgentInfo"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/models/check:
+    post:
+      tags: [agents]
+      operationId: checkModel
+      x-sandpit-scope: run
+      summary: Check a model server for an agent.
+      description: |
+        Does the check of `createSandbox` for the model server of a new
+        sandbox, and makes no sandbox. The answer has the server and the
+        model that the sandbox gets, and the models of the server.
+
+        The error is the error of the create: `unavailable` when the server
+        does not answer, and `invalid_argument` when it does not have the
+        model or when the agent cannot use it. The message names the server
+        and the model. As for `createSandbox`, a server that is not
+        OpenRouter with its usual URL needs a token with the scope `admin`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/ModelCheck"}
+      responses:
+        "200":
+          description: The model server.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ModelCheckResult"}
+        default: {$ref: "#/components/responses/Error"}
   /v1/agents/{name}:
     parameters:
       - name: name
@@ -2598,6 +2626,101 @@ components:
             Give the sandbox the MCP gateway (`MCP_GATEWAY_URL`) when the
             setting `mcp.gateway` is on. False turns the gateway off for
             this sandbox.
+        model:
+          $ref: "#/components/schemas/ModelServer"
+          description: |
+            The model server that the agent uses, in the place of its own
+            model service. It is fixed at create. With no `model`, the
+            setting `agent_models` applies. The provider `none` selects the
+            model service of the agent. The daemon asks the server for its
+            models, and the create fails when the server does not answer or
+            does not have the model. A server that is not OpenRouter with
+            its usual URL needs a token with the scope `admin`.
+        ask:
+          type: boolean
+          description: |
+            Keep the permission prompts of the agent in its agent session.
+            With no `ask`, a new sandbox gets the value of the setting
+            `agent_ask`, and a sandbox that exists keeps its value. A create
+            that uses a stopped sandbox changes the value.
+    ModelServer:
+      type: object
+      description: |
+        A model server for an agent: a server on the daemon host, for example
+        Ollama, a server on the network, or OpenRouter.
+      properties:
+        provider:
+          type: string
+          description: |
+            The kind of the server: `ollama`, `lmstudio`, `llamacpp`, `vllm`,
+            `openai-compatible`, `anthropic-compatible` or `openrouter`. In a
+            create, an empty value selects the provider of the setting
+            `agent_models`, and `none` selects the model service of the agent.
+          maxLength: 40
+        name:
+          type: string
+          description: |
+            The name of the model on the server. In a create, an empty value
+            selects the only model of a local server.
+          maxLength: 256
+        base_url:
+          type: string
+          description: |
+            The URL of the server, as a program on the daemon host uses it,
+            for example `http://localhost:11434`. In a create, an empty value
+            selects the usual address of the provider.
+          maxLength: 1024
+        context_window:
+          type: integer
+          description: |
+            The context window of the model in tokens. In a create, 0 selects
+            the value that the server tells. Not set in a sandbox when the
+            daemon does not know it.
+          minimum: 0
+          maximum: 100000000
+    ModelCheck:
+      type: object
+      required: [agent]
+      properties:
+        agent:
+          type: string
+          description: The name of the agent, as in `createSandbox`.
+        model:
+          $ref: "#/components/schemas/ModelServer"
+          description: The model server, as in `createSandbox`.
+        list:
+          type: boolean
+          default: false
+          description: |
+            Get only the models of the server. A model name that is empty,
+            or that the server does not have, is then no error.
+    ModelCheckResult:
+      type: object
+      properties:
+        model:
+          $ref: "#/components/schemas/ModelServer"
+          description: |
+            The model server of a new sandbox. Not set when the agent uses
+            its own model service.
+        models:
+          type: array
+          description: |
+            The models of the server. Not set when the server does not give
+            them, for example because the list needs a key. The names come
+            from the server, so they are untrusted.
+          items: {$ref: "#/components/schemas/ModelInfo"}
+        warnings:
+          type: array
+          description: The warnings that the new sandbox gets.
+          items: {type: string}
+    ModelInfo:
+      type: object
+      required: [name]
+      properties:
+        name: {type: string}
+        context_window:
+          type: integer
+          description: The context window in tokens. Not set when the server does not tell it.
     SSHAgentConfig:
       type: object
       description: |
@@ -2728,6 +2851,12 @@ components:
         review: {$ref: "#/components/schemas/ReviewInfo"}
         kit: {$ref: "#/components/schemas/SandboxKitSummary"}
         helper: {$ref: "#/components/schemas/SandboxHelper"}
+        model:
+          $ref: "#/components/schemas/ModelServer"
+          description: The model server of the agent. Not set when the agent uses its own model service.
+        ask:
+          type: boolean
+          description: True when the agent session keeps the permission prompts of the agent.
     TemplateRef:
       type: object
       required: [ref]
@@ -3707,6 +3836,16 @@ components:
         permission_flags:
           type: array
           description: The flags that let the agent work with no question to the user. They are a part of `command` and of `prompt`.
+          items: {type: string}
+        can_ask:
+          type: boolean
+          description: True when a sandbox can keep the permission prompts of the agent (`ask` of `createSandbox`).
+        model_providers:
+          type: array
+          description: |
+            The model providers that a sandbox can give the agent (`model` of
+            `createSandbox`). Not set when the agent cannot use another model
+            server.
           items: {type: string}
         services:
           type: array
