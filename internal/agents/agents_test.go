@@ -68,6 +68,7 @@ func TestBuiltin(t *testing.T) {
 		Phase:       1,
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:         claudeMCP,
+		Setup:       claudeSetup,
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
@@ -153,6 +154,7 @@ func TestBuiltin(t *testing.T) {
 		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
 		Phase:     2,
 		MCP:       kiroMCP,
+		Setup:     kiroSetup,
 		available: true,
 	}
 	if !sameAgent(kiro, wantKiro) {
@@ -222,8 +224,13 @@ func sameAgent(a, b Agent) bool {
 	if (a.MCP == nil) != (b.MCP == nil) || !reflect.DeepEqual(ma, mb) {
 		return false
 	}
+	if (a.Setup == nil) != (b.Setup == nil) ||
+		(a.Setup != nil && reflect.ValueOf(a.Setup.Files).Pointer() != reflect.ValueOf(b.Setup.Files).Pointer()) {
+		return false
+	}
 	a.OAuth, b.OAuth = nil, nil
 	a.MCP, b.MCP = nil, nil
+	a.Setup, b.Setup = nil, nil
 	if !reflect.DeepEqual(a, b) || (oa == nil) != (ob == nil) {
 		return false
 	}

@@ -396,7 +396,9 @@ PID 1 of the guest, a static Go binary. At start, it:
 - gives the `agent` user the UID of your host user, so that file ownership
   stays correct in the workspace (UID and GID 1000 on Windows),
 - writes the Git `user.name` and `user.email` of your host,
-- writes the agent files with the placeholder tokens of an OAuth login,
+- writes the agent files: the placeholder tokens of an OAuth login, the entry
+  of the [MCP gateway](mcp.md) and the answers to the
+  [first questions of the agent](configuration.md#first-start-of-an-agent),
 - starts the agent in a terminal session,
 - starts `dockerd` on the first use of the Docker socket.
 

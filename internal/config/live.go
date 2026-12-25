@@ -35,9 +35,9 @@ import (
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon
-//     reads host_time_zone, file_events.enabled, file_events.max_watches,
-//     oauth.browser_shim, mirror.enabled and mcp.gateway when a sandbox
-//     starts. A running sandbox keeps the values of its start.
+//     reads host_time_zone, agent_setup, file_events.enabled,
+//     file_events.max_watches, oauth.browser_shim, mirror.enabled and
+//     mcp.gateway when a sandbox starts. A running sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks, network.upstream_ca_file, remote.ssh, the
 //     remote.tls keys and drivers.plugins) only when it starts. The

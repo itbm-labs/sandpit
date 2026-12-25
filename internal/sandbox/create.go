@@ -1881,14 +1881,17 @@ func builtinBackend(name string) bool {
 // daemon. Such a guest agent can refuse all the agent files, or write an
 // entry at the wrong place. The check runs in the background, so the start
 // does not wait for the guest agent. The log line has no file content.
-func (m *manager) warnPluginGuest(e *entry, files []guestproto.AgentFile) {
+//
+// later are the files that pluginFiles took out of the guest config. The
+// guest gets them now when its agent has guestproto.FeatureAgentFiles3.
+func (m *manager) warnPluginGuest(e *entry, files, later []guestproto.AgentFile) {
 	n := 0
 	for _, f := range files {
 		if f.NeedsFiles2() {
 			n++
 		}
 	}
-	if n == 0 {
+	if n == 0 && len(later) == 0 {
 		return
 	}
 	sb, _ := m.snapshot(e)
@@ -1919,13 +1922,49 @@ func (m *manager) warnPluginGuest(e *entry, files []guestproto.AgentFile) {
 				// Other parts of the manager report that.
 				return
 			}
-			if !slices.Contains(features, guestproto.FeatureAgentFiles2) {
+			if len(later) > 0 {
+				m.sendPluginFiles(ctx, rt, sb.Name, features, later)
+			}
+			if n > 0 && !slices.Contains(features, guestproto.FeatureAgentFiles2) {
 				m.log.Warn("the guest agent of the driver plug-in is too old for some agent files; it can refuse the agent files or write them at the wrong place",
 					"sandbox", sb.Name, "backend", cleanText(sb.Backend, 64), "files", n)
 			}
 			return
 		}
 	})
+}
+
+// pluginFiles splits the agent files of a start for a sandbox on a driver
+// plug-in. The guest agent of a plug-in can be older than the daemon, and an
+// older guest agent writes a file with a Rule over the values of the user.
+// So the guest config has no such file (later), and warnPluginGuest sends
+// it when the guest agent can write it. A built-in backend boots the guest
+// agent of the daemon and gets all files in its config.
+func pluginFiles(backend string, files []guestproto.AgentFile) (now, later []guestproto.AgentFile) {
+	if builtinBackend(backend) {
+		return files, nil
+	}
+	for _, f := range files {
+		if f.NeedsFiles3() {
+			later = append(later, f)
+		} else {
+			now = append(now, f)
+		}
+	}
+	return now, later
+}
+
+// sendPluginFiles sends the files that pluginFiles left out to the guest
+// agent of a driver plug-in with the features features.
+func (m *manager) sendPluginFiles(ctx context.Context, rt *runtime, name string, features []string, files []guestproto.AgentFile) {
+	if !slices.Contains(features, guestproto.FeatureAgentFiles) || !slices.Contains(features, guestproto.FeatureAgentFiles3) {
+		m.log.Info("the guest agent of the driver plug-in cannot write the answers to the first questions of the agent", "sandbox", name)
+		return
+	}
+	resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpAgentFiles, Files: files})
+	if err != nil || !resp.OK {
+		m.log.Warn("the guest agent did not write the answers to the first questions of the agent", "sandbox", name, "err", cleanText(resp.Error, maxErrText))
+	}
 }
 
 // checkOrgBackend checks a backend against the organisation policy: the

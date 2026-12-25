@@ -472,6 +472,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	go rateLimits.Watch(mctx, d.bus)
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
+	var mcpLink atomic.Pointer[mcpgw.Service]
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
 		Settings:  d.live.Get,
@@ -499,6 +500,12 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The placeholders and agent files of the OAuth logins, and the
 		// BROWSER shim.
 		OAuth: om,
+		// Some agents get the MCP gateway entry only with a server. The
+		// daemon makes the MCP gateway after the manager.
+		MCPServers: func(sandbox, agent string) bool {
+			svc := mcpLink.Load()
+			return svc == nil || svc.Serves(sandbox, agent)
+		},
 		// A template save looks for the OAuth placeholders of all
 		// sandboxes in the files of a sandbox.
 		OAuthPlaceholders: ostate.KnownAll,
@@ -532,10 +539,12 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Settings: d.live.Get,
 		Audit:    d.audit,
 		Bus:      d.bus,
+		Changed:  d.manager.MCPServersChanged,
 		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
 		Logger:   log.With("part", "mcp"),
 	}, log); svc != nil {
 		d.mcp = svc
+		mcpLink.Store(svc)
 		gw.SetMCP(svc)
 		// Set the interfaces only for a service, so that they never hold
 		// a nil pointer.

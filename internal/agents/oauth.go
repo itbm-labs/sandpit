@@ -125,6 +125,12 @@ type GuestFile struct {
 	Format      string
 	Under       string
 	OwnedPrefix string
+	// Rule and Owned tell when the guest agent writes a value and which
+	// text values belong to Sandpit (see guestproto.AgentFile). Only a
+	// guest agent with guestproto.FeatureAgentFiles3 reads them. The setup
+	// adapters use them.
+	Rule  string
+	Owned []string
 }
 
 // LogValue makes log/slog write the path and the merge keys, but no
@@ -145,6 +151,7 @@ func (f GuestFile) clone() GuestFile {
 		}
 		f.Merge = m
 	}
+	f.Owned = slices.Clone(f.Owned)
 	return f
 }
 

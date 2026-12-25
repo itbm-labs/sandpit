@@ -117,29 +117,36 @@ func withOAuth(f *fakeOAuth) envOpt {
 
 // wantFiles returns the agent files of an adapter for tokens, as the
 // manager sends them.
-// oauthOnly returns the files that are not MCP files: the files with no
-// field of guestproto.FeatureAgentFiles2.
+// oauthOnly returns the files that are not MCP files or setup files: the
+// files with no field of guestproto.FeatureAgentFiles2 and no rule.
 func oauthOnly(files []guestproto.AgentFile) []guestproto.AgentFile {
 	var out []guestproto.AgentFile
 	for _, f := range files {
-		if !f.NeedsFiles2() {
+		if !f.NeedsFiles2() && !f.NeedsFiles3() {
 			out = append(out, f)
 		}
 	}
 	return out
 }
 
-func wantFiles(t *testing.T, agent string, tokens oauth.GuestTokens) []guestproto.AgentFile {
+func wantFiles(t *testing.T, sb *Sandbox, tokens oauth.GuestTokens) []guestproto.AgentFile {
 	t.Helper()
-	ag, ok := agents.Lookup(agent)
+	ag, ok := agents.Lookup(sb.Agent)
 	if !ok {
-		t.Fatalf("no adapter %s", agent)
+		t.Fatalf("no adapter %s", sb.Agent)
 	}
 	files, err := ag.AgentFiles(agentTokens(tokens))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return guestAgentFiles(files)
+	out := guestAgentFiles(files)
+	for i := range out {
+		if out[i].Marker != "" {
+			// The API key of the same service belongs to Sandpit too.
+			out[i].Owned = []string{keyPlaceholder(sb, ag.OAuth.Service)}
+		}
+	}
+	return out
 }
 
 // TestOAuthTypeCopies checks that the plain copies of package agents have
@@ -219,7 +226,7 @@ func TestOAuthStartConfig(t *testing.T) {
 	if g.Env["BROWSER"] != guestproto.BrowserShim {
 		t.Errorf("BROWSER = %q, want %q", g.Env["BROWSER"], guestproto.BrowserShim)
 	}
-	want := wantFiles(t, "claude", claudeTokens)
+	want := wantFiles(t, sb, claudeTokens)
 	if len(want) != 2 {
 		t.Fatalf("%d files from the adapter, want 2", len(want))
 	}
@@ -231,8 +238,8 @@ func TestOAuthStartConfig(t *testing.T) {
 	if err := guestproto.ValidateAgentFiles(g.Files); err != nil {
 		t.Error(err)
 	}
-	if len(g.Files) != 3 || g.Files[2].Under != "mcpServers" {
-		t.Errorf("the OAuth files do not come first, with the MCP file after them: %d files", len(g.Files))
+	if len(g.Files) != 5 || g.Files[2].Under != "mcpServers" || !g.Files[3].NeedsFiles3() || !g.Files[4].NeedsFiles3() {
+		t.Errorf("the OAuth files do not come first, with the MCP file and the setup files after them: %d files", len(g.Files))
 	}
 	if !slices.Contains(f.askedFor(), "claude-app/anthropic") {
 		t.Errorf("GuestTokens calls %q", f.askedFor())
@@ -469,7 +476,7 @@ func TestPushAgentFiles(t *testing.T) {
 		t.Fatalf("%d calls, want 1", len(calls))
 	}
 	gotJSON, _ := json.Marshal(calls[0])
-	wantJSON, _ := json.Marshal(wantFiles(t, "claude", claudeTokens))
+	wantJSON, _ := json.Marshal(wantFiles(t, sb, claudeTokens))
 	if string(gotJSON) != string(wantJSON) {
 		t.Errorf("files =\n%s\nwant\n%s", gotJSON, wantJSON)
 	}
@@ -736,15 +743,20 @@ func TestMCPFiles(t *testing.T) {
 	}
 }
 
-func TestFiles2Only(t *testing.T) {
+func TestSupportedFiles(t *testing.T) {
 	plain := guestproto.AgentFile{Path: "a.json", Merge: map[string]json.RawMessage{"k": json.RawMessage(`1`)}}
 	mcp := plain
 	mcp.Format, mcp.Under = guestproto.AgentFileFormatJSON, "x"
-	files := []guestproto.AgentFile{plain, mcp}
-	if got, left := files2Only(files, []string{guestproto.FeatureAgentFiles, guestproto.FeatureAgentFiles2}); len(got) != 2 || left != 0 {
+	setup := plain
+	setup.Rule = guestproto.AgentFileRuleDefaults
+	files := []guestproto.AgentFile{plain, mcp, setup}
+	if got, left := supportedFiles(files, []string{guestproto.FeatureAgentFiles, guestproto.FeatureAgentFiles2, guestproto.FeatureAgentFiles3}); len(got) != 3 || left != 0 {
 		t.Errorf("new guest: %d files, %d left out", len(got), left)
 	}
-	if got, left := files2Only(files, []string{guestproto.FeatureAgentFiles}); len(got) != 1 || got[0].Under != "" || left != 1 {
+	if got, left := supportedFiles(files, []string{guestproto.FeatureAgentFiles, guestproto.FeatureAgentFiles2}); len(got) != 2 || got[1].Under == "" || left != 1 {
+		t.Errorf("guest with no rules: %+v, %d left out", got, left)
+	}
+	if got, left := supportedFiles(files, []string{guestproto.FeatureAgentFiles}); len(got) != 1 || got[0].Under != "" || got[0].Rule != "" || left != 2 {
 		t.Errorf("old guest: %+v, %d left out", got, left)
 	}
 }

@@ -376,6 +376,35 @@ terminal escape sequences. Sandpit does not let them reach your terminal:
 - The desktop app shows all text from a sandbox as plain text.
 - The browser shim refuses a URL with a control character.
 
+## Trust in the workspace
+
+Some agents ask if you trust the workspace folder before they start. The
+reason is that a workspace can bring its own hooks, MCP servers and
+settings, and the agent runs them with no more questions. Sandpit gives the
+answer "yes" for the workspace of a sandbox (see
+[First start of an agent](configuration.md#first-start-of-an-agent)):
+
+- The sandbox is the boundary, not the question of the agent. A hook or an
+  MCP server of the workspace runs in the sandbox. It has the rights of the
+  agent and no more: the files of the workspace, the hosts that the network
+  policy allows, and the placeholders of the credentials.
+- The agent runs with no permission prompts in the official templates. It
+  can already run each command of the workspace.
+- The answer is only in the files of the sandbox. It does not change the
+  settings of the agent on your host.
+
+The risk that stays is the same as for the agent itself. A workspace that
+you do not know can use the hosts and the credentials of the sandbox. For
+such a workspace:
+
+- Give the sandbox no secrets that it does not need.
+- Use clone mode or review mode.
+- To decide yourself, turn the answers off with `agent_setup`. The agent then
+  asks you.
+
+On your host, do not trust such a workspace. The hooks of the workspace then
+run with your rights.
+
 ## OAuth logins and the browser shim
 
 The real OAuth tokens stay on the host. See

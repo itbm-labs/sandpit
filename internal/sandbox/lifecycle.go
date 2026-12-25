@@ -189,7 +189,12 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	}
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
-	spec.Guest.Files = m.startFiles(sb)
+	launch := spec.Guest.AgentCommand
+	if kr != nil {
+		launch = append(slices.Clone(kr.tr.Config.Launch), kr.tr.Config.Interactive...)
+	}
+	var laterFiles []guestproto.AgentFile
+	spec.Guest.Files, laterFiles = pluginFiles(sb.Backend, m.startFiles(sb, launch, spec.Guest.Env))
 	spec.Guest.Terminal = m.agentTerminal(e)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
@@ -231,7 +236,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		s.Limited = runLimited(s.Limited, st)
 	})
 	m.startRuntime(e, guard)
-	m.warnPluginGuest(e, spec.Guest.Files)
+	m.warnPluginGuest(e, spec.Guest.Files, laterFiles)
 	if kr != nil {
 		if err := m.runKitPhases(ctx, e, kr, progress); err != nil {
 			return err
@@ -574,7 +579,11 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 		env["TZ"] = tz
 	}
 	if sb.Creds != nil {
-		maps.Copy(env, sb.Creds.EnvWith(store, custom))
+		creds := sb.Creds.EnvWith(store, custom)
+		if ad, ok := agents.Lookup(sb.Agent); ok {
+			creds = ad.CredentialEnv(creds)
+		}
+		maps.Copy(env, creds)
 	}
 	if browser {
 		env["BROWSER"] = guestproto.BrowserShim

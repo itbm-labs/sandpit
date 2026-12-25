@@ -726,7 +726,8 @@ Kits, the SSH endpoint and the display add six more optional calls:
 Other features have no call. Each one tells that the guest agent applies
 a field of the configuration: `kit-confine`, `kit-dockerd`,
 `kit-git-identity`, `kit-ssh-agent`, `kit-open-url`, `kit-docker-auth`,
-`kit-clipboard`, `kit-context`, `kit-sessions` and `agent-files-2`. The
+`kit-clipboard`, `kit-context`, `kit-sessions`, `agent-files-2` and
+`agent-files-3`. The
 daemon checks the feature before it uses the field (see [Kits](#kits)).
 
 The hello and health answers list the features in `features`, and the
@@ -1202,6 +1203,42 @@ Sandpit does not set `protocol.sandpit.allow`. Git then allows the
 `sandpit::` transport only for commands that the user runs, so a
 `.gitmodules` URL cannot use it. The Git guard reports `remote.<name>.vcs`
 as a dangerous config key, because it selects a remote helper.
+
+## Agent files
+
+The daemon gives the guest agent files for the home folder of the agent
+user (`guestproto.AgentFile`): in `Config.Files` at each start, and with
+`agent.files` while the sandbox runs. The guest agent merges each file, so
+that the values of the user stay. Package `agents` makes the files, and
+`startFiles` puts them together:
+
+1. The files of an OAuth login (`agents.OAuth`). An object value has the
+   marker `sandpit_placeholders`. A value with no marker belongs to the
+   user, and then the file stays.
+2. The MCP gateway entry (`agents.MCPAdapter`), or a file that removes it.
+3. The answers to the first questions of the agent (`agents.Setup`), when
+   the setting `agent_setup` is on for the agent.
+
+The fields of a file tell how the guest agent merges it:
+
+- `rule: defaults` writes only the values that the file does not have. It
+  merges the objects of a JSON file at each depth, adds missing items to an
+  array, and adds missing tables to a TOML file. An item stays out of an array
+  when another array of the same object has it: Claude Code keeps the
+  approved and the rejected API keys in two such arrays.
+- `rule: create` writes the file only when it does not exist. The guest agent
+  does not read the old file, so the file can be YAML.
+- `owned` holds text values that Sandpit wrote before, for example the
+  placeholder of the API key. The guest agent replaces such a value.
+
+An older guest agent ignores `rule`, so a driver plug-in gets these files
+only after the guest agent reports `agent-files-3`. A file of the user can
+have at most 4 MiB, because Claude Code keeps its own data in
+`~/.claude.json`.
+
+The versions of the agents that Sandpit tests are in the comments of
+`internal/agents/setup.go`. A new version of an agent can have a new
+question. Then the user sees this question and answers it.
 
 ## Official agent templates
 

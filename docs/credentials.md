@@ -41,7 +41,7 @@ requests over TLS get real values.
 | --- | --- | --- | --- |
 | `anthropic` | `ANTHROPIC_API_KEY` | `api.anthropic.com` | `x-api-key` for an API key, or `Authorization: Bearer` for an OAuth token (a value that starts with `sk-ant-oat`) |
 | `openai` | `OPENAI_API_KEY` | `api.openai.com` | `Authorization: Bearer` |
-| `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter |
+| `google` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` (the `gemini` agent gets only `GEMINI_API_KEY`) | `generativelanguage.googleapis.com` | `x-goog-api-key`, and the `key` query parameter |
 | `github` | `GH_TOKEN`, `GITHUB_TOKEN` | `api.github.com`, `github.com` | `Authorization: Bearer` for the API, and Basic auth with the token as the password for Git over HTTPS |
 | `copilot` | `COPILOT_GITHUB_TOKEN` | `api.github.com`, `**.githubcopilot.com` (all subdomains), `copilot-proxy.githubusercontent.com` | `Authorization: Bearer`. See [GitHub Copilot CLI](#github-copilot-cli). |
 | `mistral` | `MISTRAL_API_KEY` | `api.mistral.ai` | `Authorization: Bearer` |
@@ -509,18 +509,27 @@ of its agent. The real tokens never go into the sandbox.
 | `codex` | `~/.codex/auth.json` (mode 0600) |
 | `gemini` | `~/.gemini/oauth_creds.json` (mode 0600), the auth type `oauth-personal` in `~/.gemini/settings.json`, and the account in `~/.gemini/google_accounts.json` |
 
+With an API key and no login, Codex and Gemini CLI also need a value in
+their files. Sandpit writes the placeholder of the key into
+`~/.codex/auth.json`, and the auth type `gemini-api-key` into
+`~/.gemini/settings.json`. See
+[First start of an agent](configuration.md#first-start-of-an-agent).
+
 - The files go to the home folder of the agent user. Sandpit does not
   follow `CLAUDE_CONFIG_DIR` or `CODEX_HOME`.
 - Each object that Sandpit writes for `claude` and `codex` has the key
   `"sandpit_placeholders": true`. When a key holds a value that Sandpit did
   not write, the guest agent keeps the file. An example is a login or an
   API key that you made in the sandbox.
+- When you replace an API key with a login, or a login with an API key,
+  Codex gets the new credential at the next start of the sandbox.
 - The files of `gemini` have no such key. Sandpit writes a key of these
   files only when the file does not have the key. So a login that you made
-  in the sandbox stays, and an auth type that you selected in Gemini CLI
-  stays.
-- After a Google login, Gemini CLI uses the login and not the API key. To
-  use an API key again, select it with `/auth` in Gemini CLI.
+  in the sandbox stays.
+- For `gemini`, Sandpit also sets the auth type at each start. After a Google
+  login, Gemini CLI uses the login. After you set an API key in its place,
+  Gemini CLI uses the key. Another auth type that you selected in Gemini CLI
+  stays, for example Vertex AI.
 - A running sandbox gets new files at once after a login on the host. A
   stopped sandbox gets them at its next start.
 - With a login, the sandbox gets no `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`,

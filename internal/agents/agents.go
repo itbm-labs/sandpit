@@ -21,6 +21,10 @@
 // have each authorize, token and API host of its OAuth provider, so that a
 // login in the sandbox works with the default policy.
 //
+// An agent that asks questions at its first start has a setup adapter
+// (Setup): the daemon writes the answers that it knows into the files of
+// the agent, so that the first screen is the input prompt.
+//
 // An adapter can have a prompt command (Prompt): the command that runs the
 // agent for one prompt, with no terminal and with no question to the user.
 // The tool agent_run of "sandpit mcp serve" uses it. The shell adapter has
@@ -67,6 +71,14 @@ type Agent struct {
 	// configuration file that Sandpit can write. The template labels do
 	// not change it. See MCPFiles.
 	MCP *MCPAdapter `json:"-"`
+	// Setup is the setup adapter, or nil when the agent asks no question
+	// at its first start that Sandpit can answer. The template labels do
+	// not change it. See SetupFiles.
+	Setup *Setup `json:"-"`
+	// OmitEnv are the credential variables that the agent does not get,
+	// because it shows a warning when it finds two variables with the same
+	// key. See CredentialEnv.
+	OmitEnv []string `json:"-"`
 	// Prompt is the command that runs the agent for one prompt, with no
 	// terminal and with no question to the user, or nil when the agent
 	// has no such mode. Exactly one item is PromptPlaceholder. The tool

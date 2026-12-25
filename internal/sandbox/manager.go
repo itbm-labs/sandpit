@@ -172,6 +172,8 @@ type manager struct {
 	fsrc fsevents.Source
 	// oauth is Options.OAuth (oauthfiles.go), or nil.
 	oauth OAuthHooks
+	// mcpServers is Options.MCPServers.
+	mcpServers func(sandbox, agent string) bool
 	// oauthAll is Options.OAuthPlaceholders (save.go), or nil.
 	oauthAll func() []string
 	// mirror is Options.Mirror (lifecycle.go), or nil.
@@ -275,6 +277,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		signConfirmer:  opts.SignConfirmer,
 		fsrc:           opts.FileEvents,
 		oauth:          opts.OAuth,
+		mcpServers:     opts.MCPServers,
 		oauthAll:       opts.OAuthPlaceholders,
 		mirror:         opts.Mirror,
 		byID:           map[string]*entry{},

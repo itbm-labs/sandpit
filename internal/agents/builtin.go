@@ -105,6 +105,7 @@ var builtins = []Agent{
 		Phase: 1,
 		OAuth: &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:   claudeMCP,
+		Setup: claudeSetup,
 		// The session history, the task lists, the shell snapshots, the
 		// feature flag cache and the credential file of Claude Code.
 		StatePaths: []string{
@@ -130,6 +131,7 @@ var builtins = []Agent{
 		Phase: 1,
 		OAuth: &OAuth{Service: "openai", Files: codexFiles},
 		MCP:   codexMCP,
+		Setup: codexSetup,
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
@@ -152,6 +154,10 @@ var builtins = []Agent{
 		Phase: 1,
 		OAuth: &OAuth{Service: "google", Files: geminiFiles},
 		MCP:   geminiMCP,
+		Setup: geminiSetup,
+		// With both variables of the google service, Gemini CLI prints a
+		// warning at each start and uses GOOGLE_API_KEY.
+		OmitEnv: []string{"GOOGLE_API_KEY"},
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
 		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
@@ -237,6 +243,7 @@ var builtins = []Agent{
 		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
 		Phase:     2,
 		MCP:       kiroMCP,
+		Setup:     kiroSetup,
 		available: true,
 	},
 	{
@@ -322,6 +329,11 @@ func (a Agent) clone() Agent {
 		mc := *a.MCP
 		a.MCP = &mc
 	}
+	if a.Setup != nil {
+		st := *a.Setup
+		a.Setup = &st
+	}
+	a.OmitEnv = slices.Clone(a.OmitEnv)
 	return a
 }
 

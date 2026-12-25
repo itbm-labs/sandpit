@@ -33,9 +33,9 @@ See [OAuth logins](../../docs/credentials.md#oauth-logins).
 
 - Gemini CLI runs in YOLO mode (no approval prompts), because the sandbox is
   the isolation boundary.
-- The sandbox gets placeholders for `GEMINI_API_KEY`, `GOOGLE_API_KEY`,
-  `GH_TOKEN` and `GITHUB_TOKEN` when you have set these secrets. The real
-  values stay on the host.
+- The sandbox gets placeholders for `GEMINI_API_KEY`, `GH_TOKEN` and
+  `GITHUB_TOKEN` when you have set these secrets. The real values stay on
+  the host.
 - With an OAuth login, the sandbox gets placeholder tokens in
   `~/.gemini/oauth_creds.json`, and `~/.gemini/settings.json` selects the
   Google login. The real tokens stay on the host.

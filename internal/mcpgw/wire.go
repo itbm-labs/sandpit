@@ -181,6 +181,9 @@ type ServiceOptions struct {
 	// not see the stops of the sandboxes, and only the check every minute
 	// drops the state of a sandbox that stopped.
 	Bus *events.Bus
+	// Changed is called after a change of a definition of the scope: "global"
+	// or a sandbox name. It must not block. Nil does nothing.
+	Changed func(scope string)
 	// Logger gets the log lines of the Service. Nil means no log.
 	Logger *slog.Logger
 }
@@ -358,10 +361,24 @@ func (s *Service) Put(srv mcpdef.Server) (mcpdef.Server, error) {
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition saved", "definition", out)
+	s.changed(out.Scope)
 	if out.Transport == mcpdef.TransportStdio && out.Image != "" && out.Image != oldImage {
 		s.pull(out)
 	}
 	return out, nil
+}
+
+// changed calls ServiceOptions.Changed.
+func (s *Service) changed(scope string) {
+	if s.opts.Changed != nil {
+		s.opts.Changed(scope)
+	}
+}
+
+// Serves tells if the gateway has a server that an agent in a sandbox can
+// use: a definition that is approved and enabled.
+func (s *Service) Serves(sandboxName, agent string) bool {
+	return len(s.defs.ForSandbox(sandboxName, agent)) > 0
 }
 
 // checkNames checks the names that mcpdef checks only for their syntax:
@@ -434,6 +451,7 @@ func (s *Service) Approve(scope, name string) (mcpdef.Server, error) {
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition approved", "definition", out)
+	s.changed(out.Scope)
 	return out, nil
 }
 
@@ -450,6 +468,7 @@ func (s *Service) Remove(ctx context.Context, scope, name string) (mcpdef.Server
 		return mcpdef.Server{}, s.fileError(err)
 	}
 	s.log.Info("MCP server definition removed", "definition", old)
+	s.changed(old.Scope)
 	s.removeHelpers(ctx, old.Key())
 	s.removeLogin(ctx, old)
 	return old, nil
@@ -498,7 +517,13 @@ func (s *Service) Count() int { return s.defs.Count() }
 
 // Reload reads the file of the definitions again. With an error, the old
 // definitions stay.
-func (s *Service) Reload() error { return s.defs.Reload() }
+func (s *Service) Reload() error {
+	if err := s.defs.Reload(); err != nil {
+		return err
+	}
+	s.changed(mcpdef.ScopeGlobal)
+	return nil
+}
 
 // AuthStates returns the auth state of each definition of list, in the
 // same order: AuthNone, AuthSecret, AuthMissing, or a state of the OAuth

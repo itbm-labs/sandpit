@@ -74,6 +74,8 @@ approvals:
   timeout: 30s
 docker: true
 host_time_zone: true
+agent_setup:
+  "*": true
 runsc:
   path: /usr/lib/sandpit/runsc
   platform: systrap
@@ -145,6 +147,7 @@ drivers:
 | `approvals.timeout` | `30s` | The time to wait for an answer, for a connection and for an SSH signature. With no answer, the decision is deny. |
 | `docker` | `true` | Turn on Docker Engine in new sandboxes. A sandbox keeps the value of its create. On the gVisor backend, this feature is limited. On the microVM backends, the sandbox runs the full Docker Engine with its own network rules, and the Docker data is on the disk of the sandbox. |
 | `host_time_zone` | `true` | Give the name of the time zone of the host, for example `Europe/London`, to each sandbox in the variable `TZ`. See [Time zone](#time-zone). A change applies at the next start of a sandbox. |
+| `agent_setup` | empty | For each agent, `true` or `false`: answer the questions of the first start of the agent. The key is an agent name, or `"*"` for each other agent. An agent with no value gets the answers. See [First start of an agent](#first-start-of-an-agent). A change applies at the next start of a sandbox. |
 | `runsc.path` | empty | The `runsc` binary. The `gvisor-bin` folder must be next to it. Empty means the first `runsc` with a `gvisor-bin` folder next to it: in the `PATH` of the daemon, then `/usr/lib/sandpit/runsc`, then `/usr/local/bin/runsc`. |
 | `runsc.platform` | `systrap` | The gVisor platform. |
 | `runsc.extra_flags` | empty | Extra flags for each `runsc` command. |
@@ -232,6 +235,47 @@ the same as on the host.
 
 The name of the time zone tells an agent, and the provider of its model, in
 which region you are. To keep it private, set `host_time_zone: false`.
+
+### First start of an agent
+
+An agent asks questions at its first start, for example "Do you trust the
+files in this folder?". In a sandbox, Sandpit knows the answers. At each
+start of a sandbox, it writes them into the files of the agent. The first
+screen of the agent is then its input prompt.
+
+| Agent | Answers | Files in the sandbox |
+| --- | --- | --- |
+| `claude` | The theme "auto", the approval of the placeholder key, the trust in the workspace folder, and the warning about `--dangerously-skip-permissions`. | `~/.claude.json`, `~/.claude/settings.json` |
+| `codex` | The sign-in with the API key, and the trust in the workspace folder. | `~/.codex/auth.json`, `~/.codex/config.toml` |
+| `gemini` | The sign-in method. The official template turns the folder trust off. | `~/.gemini/settings.json` |
+| `kiro` | The trust in the workspace folder, and the warning about `--trust-all-tools`. | `~/.kiro/settings/cli.json`, `~/.kiro/workspace-roots/` |
+
+The `copilot`, `opencode` and `docker-agent` agents ask no such question.
+
+- Sandpit writes only the values that the files do not have. Your own
+  values stay, for example your theme or an API key that you rejected.
+- Sandpit answers a warning about a mode with no permission prompts only
+  when the start command turns this mode on. The official templates do that.
+  When your template starts the agent with its permission prompts, the
+  agent asks. Codex then also asks for the trust in the folder, because
+  that trust sets its approval policy.
+- Without a secret or a login for the agent, the sign-in screen of the agent
+  stays, so that you can log in in the sandbox.
+- Sandpit approves only its own placeholder. When you give Claude Code a key
+  with `--env ANTHROPIC_API_KEY=...`, Claude Code asks for the approval.
+- The trust in the workspace folder lets the hooks and the MCP servers of the
+  workspace run in the sandbox. See
+  [Trust in the workspace](security.md#trust-in-the-workspace).
+
+To see the questions of Codex again, set:
+
+```yaml
+agent_setup:
+  codex: false
+```
+
+To turn the answers off for all agents, use the key `"*"`. A sandbox keeps
+the answers that it has.
 
 ### OAuth and the browser shim
 

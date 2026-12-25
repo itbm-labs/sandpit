@@ -12,6 +12,9 @@
 //	  timeout: 30s
 //	docker: true
 //	host_time_zone: true     # TZ in the sandboxes
+//	agent_setup:             # answer the first questions of an agent
+//	  "*": true
+//	  codex: false
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -98,6 +101,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
@@ -134,6 +138,12 @@ type Settings struct {
 	// Agents maps an agent name to a template reference, to override the
 	// default template of an agent.
 	Agents map[string]string `yaml:"agents,omitempty" json:"agents,omitempty"`
+	// AgentSetup tells for each agent if Sandpit answers the questions of
+	// its first start, for example the trust in the workspace folder
+	// (agents.Setup). The key is an agent name, or "*" for each other
+	// agent. An agent with no value gets the answers. Use
+	// AgentSetupEnabled to read it.
+	AgentSetup map[string]bool `yaml:"agent_setup,omitempty" json:"agent_setup,omitempty"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -782,6 +792,37 @@ func (s Settings) HostTimeZoneEnabled() bool {
 	return s.HostTimeZone == nil || *s.HostTimeZone
 }
 
+// AgentSetupEnabled tells if Sandpit answers the questions of the first
+// start of the agent in the sandboxes that start.
+func (s Settings) AgentSetupEnabled(agent string) bool {
+	if on, ok := s.AgentSetup[agent]; ok {
+		return on
+	}
+	on, ok := s.AgentSetup[AllAgents]
+	return on || !ok
+}
+
+// AllAgents is the key of agent_setup for each agent with no key of its
+// own.
+const AllAgents = "*"
+
+// validateAgentSetup checks the agent names of agent_setup.
+func (s Settings) validateAgentSetup() error {
+	for _, name := range slices.Sorted(maps.Keys(s.AgentSetup)) {
+		if name == AllAgents {
+			continue
+		}
+		if _, ok := agents.Lookup(name); !ok {
+			var names []string
+			for _, a := range agents.Builtin() {
+				names = append(names, a.Name)
+			}
+			return fmt.Errorf("agent_setup: %q is not an agent; use one of %s, or \"*\" for all agents", name, strings.Join(names, ", "))
+		}
+	}
+	return nil
+}
+
 // MirrorEnabled tells if the registry mirror is on for the sandboxes that
 // start.
 func (s Settings) MirrorEnabled() bool {
@@ -965,6 +1006,9 @@ func (s Settings) Validate() error {
 		if p.path != "" && !filepath.IsAbs(p.path) {
 			return fmt.Errorf("%s must be an absolute path, not %q; the daemon does not expand ~ or variables", p.key, p.path)
 		}
+	}
+	if err := s.validateAgentSetup(); err != nil {
+		return err
 	}
 	if c := s.OAuth.OpenCommand; len(c) > 0 && !filepath.IsAbs(c[0]) {
 		return fmt.Errorf("oauth.open_command must start with an absolute path, not %q; the daemon runs the command with no shell and does not expand ~ or variables", c[0])

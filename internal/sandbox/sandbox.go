@@ -759,6 +759,11 @@ type Options struct {
 	// placeholders to forget at Remove. Nil means no OAuth logins: no
 	// sandbox gets agent files or the BROWSER shim.
 	OAuth OAuthHooks
+	// MCPServers tells if the MCP gateway has a server that a sandbox with
+	// the agent can use: a definition that is approved and enabled. Some
+	// agents get the gateway entry only then (agents.MCPAdapter). Nil means
+	// yes. Call Manager.MCPServersChanged after a change.
+	MCPServers func(sandbox, agent string) bool
 	// OAuthPlaceholders returns each OAuth placeholder that the daemon
 	// gave to a sandbox, of all sandboxes (oauth.State.KnownAll). A
 	// template save refuses a layer that holds one of them. Nil means
