@@ -76,7 +76,7 @@ func FuzzReplyFromProto(f *testing.F) {
 		f.Add(append([]byte{kind}, b...))
 	}
 	add(0, &driverpb.InfoResponse{Protocol: ProtocolVersion, Kind: "microvm", Capabilities: []string{"disk_build", "base_disk"}, Version: "1.0\n"})
-	add(1, &driverpb.CheckResponse{Available: true, Reason: "r\x1b", Limited: []string{"a"}, Details: map[string]string{"k": "v‮"}})
+	add(1, &driverpb.CheckResponse{Available: true, Reason: "r\x1b", Limited: []string{"a"}, Details: map[string]string{"k": "v\u202e"}})
 	add(2, &driverpb.StatusResponse{State: driverpb.State_STATE_RUNNING, HelperPid: 1, GuestPid: 2, StartedAtUnixNano: 1, Message: "m\r"})
 	add(3, &driverpb.EndpointsResponse{HelperSocket: "/run/a/helper.sock", GuestSocket: "/run/a/agent.sock"})
 	add(4, &driverpb.ExportStats{Entries: 1, Bytes: 2, Skipped: []string{"/a\x00b"}})
