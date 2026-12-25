@@ -713,7 +713,7 @@ func TestEventSinkKeys(t *testing.T) {
 	sink := func(fields string) string {
 		return "event_sinks:\n  - " + strings.ReplaceAll(fields, "\n", "\n    ") + "\n"
 	}
-	runKeyCases(t, []keyCase{
+	runSinkCases(t, []keyCase{
 		{"jsonl", sink("name: local\ntype: jsonl\npath: /var/log/sandpit.jsonl"),
 			func(s Settings) bool {
 				e := s.EventSinks[0]
@@ -792,8 +792,46 @@ func TestEventSinkKeys(t *testing.T) {
 		{"long endpoint", sink("name: a\ntype: http\nendpoint: https://h.example.com/" + strings.Repeat("a", 2048)), nil, "endpoint has more than 2048 bytes"},
 		{"relative CA", sink("name: a\ntype: http\nendpoint: https://h.example.com/\ntls_ca_file: ca.pem"), nil, `tls_ca_file must be an absolute path, not "ca.pem"`},
 		{"too many sinks", "event_sinks:\n" + strings.Repeat("  - {name: a, type: jsonl, path: /a}\n", 17), nil, "event_sinks has 17 sinks; the limit is 16"},
+		{"value of the wrong type", "event_sinks:\n  - {name: ok, type: syslog}\n  - {name: a, type: jsonl, path: /l, queue: hunter2}\n", nil, "event_sinks[1]: the entry at line 4 has a value of the wrong type"},
+		{"entry that is not a map", "event_sinks: [hunter2]\n", nil, "event_sinks[0]: the entry at line 2 has a value of the wrong type"},
+	})
+	runKeyCases(t, []keyCase{
 		{"sinks as a map", "event_sinks:\n  local: {type: jsonl}\n", nil, "cannot unmarshal"},
 	})
+}
+
+// runSinkCases loads each case. An event sink with an error does not stop
+// the load: the other settings apply, and ValidateEventSinks and SinkProblems
+// give the error.
+func runSinkCases(t *testing.T, cases []keyCase) {
+	t.Helper()
+	for _, tc := range cases {
+		if tc.err == "" {
+			runKeyCases(t, []keyCase{tc})
+			continue
+		}
+		s, err := loadText(t, "approvals: {enabled: true}\n"+tc.in)
+		if err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+			continue
+		}
+		if !s.Approvals.Enabled {
+			t.Errorf("%s: the other settings do not apply", tc.name)
+		}
+		err = ValidateEventSinks(s.EventSinks)
+		if err == nil || !strings.Contains(err.Error(), tc.err) || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: error %v, want %q", tc.name, err, tc.err)
+		}
+		n := 0
+		for _, p := range SinkProblems(s.EventSinks) {
+			if p != nil {
+				n++
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s: SinkProblems gave no error", tc.name)
+		}
+	}
 }
 
 // The error of a bad endpoint does not hold the URL: a user name, a
@@ -810,13 +848,8 @@ func TestEventSinkEndpointErrorHidesURL(t *testing.T) {
 	} {
 		s := Defaults()
 		s.EventSinks = []EventSink{{Name: "a", Type: SinkOTLP, Endpoint: ep}}
-		err := s.Validate()
-		if err == nil {
-			t.Errorf("%q: no error", ep)
-			continue
-		}
-		if strings.Contains(err.Error(), "hunter2") {
-			t.Errorf("%q: the error shows the URL: %v", ep, err)
+		if err := SinkProblems(s.EventSinks)[0]; err == nil || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%q: SinkProblems: %v", ep, err)
 		}
 		// The organisation policy checks its sinks with the same
 		// functions.

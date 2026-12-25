@@ -356,6 +356,10 @@ type EventSink struct {
 	// sink drops the oldest event. 0 means DefaultSinkQueue. Use
 	// QueueSize to read it.
 	Queue int `yaml:"queue,omitempty" json:"queue,omitempty"`
+	// LoadError tells why Load could not read the entry of the settings
+	// file. The other keys are then empty. It is empty for an entry that
+	// Load read.
+	LoadError string `yaml:"-" json:"-"`
 }
 
 // The values of the event sink keys.
@@ -922,7 +926,7 @@ func Load(path string) (Settings, error) {
 	if err != nil {
 		return s, err
 	}
-	if err := yaml.Unmarshal(data, &s); err != nil {
+	if err := decodeSettings(data, &s); err != nil {
 		return Defaults(), &FileError{Path: path, Err: err}
 	}
 	if err := s.Validate(); err != nil {
@@ -931,9 +935,55 @@ func Load(path string) (Settings, error) {
 	return s, nil
 }
 
+// decodeSettings decodes the text of a settings file into s. An entry of
+// event_sinks that it cannot decode does not stop it: the entry gets a
+// LoadError.
+func decodeSettings(data []byte, s *Settings) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	if doc.Kind == 0 {
+		return nil // An empty file.
+	}
+	bad := map[int]EventSink{}
+	if len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+		root := doc.Content[0]
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			list := root.Content[i+1]
+			if root.Content[i].Value != "event_sinks" || list.Kind != yaml.SequenceNode {
+				continue
+			}
+			for j, n := range list.Content {
+				var e EventSink
+				if n.Decode(&e) == nil {
+					continue
+				}
+				// The text of the YAML error can have the value of a key,
+				// for example an endpoint with a token.
+				bad[j] = EventSink{Name: e.Name, LoadError: fmt.Sprintf("the entry at line %d has a value of the wrong type", n.Line)}
+				list.Content[j] = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Line: n.Line}
+			}
+		}
+	}
+	if err := doc.Decode(s); err != nil {
+		return err
+	}
+	for j, e := range bad {
+		if j < len(s.EventSinks) {
+			s.EventSinks[j] = e
+		}
+	}
+	return nil
+}
+
 // Validate checks the settings. It refuses a zero file_events.max_watches,
 // mcp.call_timeout, mcp.max_result and credential_helpers.timeout, so
 // start from Defaults when you make a Settings value to validate.
+//
+// Validate does not check the event sinks: SinkProblems does. The daemon
+// disables a sink with an error, so that a mistake in one sink does not
+// stop the other settings.
 func (s Settings) Validate() error {
 	if err := validateBackend(s.Backend, s.Drivers.Plugins); err != nil {
 		return err
@@ -980,9 +1030,6 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := s.MCP.validate(); err != nil {
-		return err
-	}
-	if err := ValidateEventSinks(s.EventSinks); err != nil {
 		return err
 	}
 	if err := s.Credentials.validate(); err != nil {
@@ -1083,24 +1130,42 @@ func (m MCP) validate() error {
 
 // ValidateEventSinks checks a list of event sinks with the rules of the
 // event_sinks key: the number of sinks, each sink (EventSink.Validate) and
-// a different name for each sink. Load uses it for the settings file. The
-// organisation policy can use it for the sinks of its bundle. The error
-// does not hold an endpoint.
+// a different name for each sink. The organisation policy uses it for the
+// sinks of its bundle: one sink with an error makes the bundle not valid.
+// For the settings file, the daemon uses SinkProblems. The error does not
+// hold an endpoint.
 func ValidateEventSinks(sinks []EventSink) error {
 	if len(sinks) > MaxEventSinks {
 		return fmt.Errorf("event_sinks has %d sinks; the limit is %d", len(sinks), MaxEventSinks)
 	}
-	names := make(map[string]bool, len(sinks))
-	for i, e := range sinks {
-		if err := e.validate(); err != nil {
+	for i, err := range SinkProblems(sinks) {
+		if err != nil {
 			return fmt.Errorf("event_sinks[%d]: %w", i, err)
 		}
-		if names[e.Name] {
-			return fmt.Errorf("event_sinks[%d]: the name %q is also the name of an earlier sink; give each sink a different name", i, e.Name)
-		}
-		names[e.Name] = true
 	}
 	return nil
+}
+
+// SinkProblems returns an error for each sink that cannot run, and nil for
+// each other sink: the entry is not valid, an earlier sink has its name, or
+// it is over the limit of MaxEventSinks. No error holds an endpoint.
+func SinkProblems(sinks []EventSink) []error {
+	out := make([]error, len(sinks))
+	names := make(map[string]bool, len(sinks))
+	for i, e := range sinks {
+		err := e.validate()
+		switch {
+		case i >= MaxEventSinks:
+			out[i] = fmt.Errorf("event_sinks has %d sinks; the limit is %d", len(sinks), MaxEventSinks)
+		case err != nil:
+			out[i] = err
+		case names[e.Name]:
+			out[i] = fmt.Errorf("the name %q is also the name of an earlier sink; give each sink a different name", e.Name)
+		default:
+			names[e.Name] = true
+		}
+	}
+	return out
 }
 
 // Validate checks one event sink with the rules of an entry of the
@@ -1111,6 +1176,9 @@ func (e EventSink) Validate() error { return e.validate() }
 // validate checks one event sink. The error does not hold the endpoint,
 // because an endpoint can hold a token.
 func (e EventSink) validate() error {
+	if e.LoadError != "" {
+		return errors.New(e.LoadError)
+	}
 	if !validSinkName(e.Name) {
 		return fmt.Errorf("name must be 1 to 32 lower case letters, digits and \"-\", not %q", shortText(e.Name))
 	}

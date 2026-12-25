@@ -18,6 +18,9 @@ type Spec struct {
 	// Locked is true for a sink of the organisation policy. The user
 	// cannot change or remove such a sink.
 	Locked bool
+	// Problem tells why the sink cannot run, or is empty. The manager
+	// disables such a sink.
+	Problem string
 }
 
 // equal tells if two specs give the same sink. It compares all fields, so
@@ -28,7 +31,8 @@ func (s Spec) equal(o Spec) bool { return reflect.DeepEqual(s, o) }
 // policy (org), for Manager.Apply. The sinks of the organisation come
 // first and are locked. A user sink with the name of an organisation sink
 // is not in the result: the organisation sink replaces it. Specs returns
-// the names of the user sinks that it removed.
+// the names of the user sinks that it removed. A user sink with an error
+// (config.SinkProblems) has a Problem.
 func Specs(user, org []config.EventSink) (specs []Spec, replaced []string) {
 	names := make(map[string]bool, len(org))
 	for _, e := range org {
@@ -38,13 +42,16 @@ func Specs(user, org []config.EventSink) (specs []Spec, replaced []string) {
 		names[e.Name] = true
 		specs = append(specs, Spec{EventSink: e, Locked: true})
 	}
-	for _, e := range user {
-		if names[e.Name] {
+	problems := config.SinkProblems(user)
+	for i, e := range user {
+		sp := Spec{EventSink: e}
+		if err := problems[i]; err != nil {
+			sp.Problem = err.Error()
+		} else if names[e.Name] {
 			replaced = append(replaced, e.Name)
 			continue
 		}
-		names[e.Name] = true
-		specs = append(specs, Spec{EventSink: e})
+		specs = append(specs, sp)
 	}
 	return specs, replaced
 }
