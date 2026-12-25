@@ -2494,6 +2494,11 @@ export interface Sandbox {
     "pending"?: SandboxPending | null;
 
     /**
+     * Personal False when the sandbox was made without the personal setup of the settings. Else the field is not there.
+     */
+    "personal"?: boolean | null;
+
+    /**
      * Ports The published ports of the sandbox, with their live state.
      */
     "ports"?: Port[] | null;
@@ -2694,6 +2699,15 @@ export interface SandboxCreate {
      * Name Sandbox name. The default is `<agent>-<workspace folder name>`.
      */
     "name"?: string | null;
+
+    /**
+     * Personal Give the sandbox the personal setup of the settings (`personal`):
+     * the packages, the dotfiles, the shell, the Git identity and the
+     * environment values of the user. The default is true. A daemon
+     * with no personal setup ignores the value. The daemon has the
+     * function `personal`.
+     */
+    "personal"?: boolean | null;
 
     /**
      * RejectCapabilities Optional capability types of the kits to turn off, for example `ssh-agent@1`.
@@ -3209,6 +3223,7 @@ export interface SystemInfo {
      * `agent-config`: a create has `agent_config`.
      * `update-labels`: an update has `labels` and `remove_labels`.
      * `base-image`: a create has `base_image`.
+     * `personal`: a create has `personal`.
      */
     "features"?: string[] | null;
 

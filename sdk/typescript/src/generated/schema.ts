@@ -2340,6 +2340,14 @@ export interface components {
              */
             agent_config?: boolean;
             /**
+             * @description Give the sandbox the personal setup of the settings (`personal`):
+             *     the packages, the dotfiles, the shell, the Git identity and the
+             *     environment values of the user. The default is true. A daemon
+             *     with no personal setup ignores the value. The daemon has the
+             *     function `personal`.
+             */
+            personal?: boolean;
+            /**
              * @description Labels of the sandbox, for tools such as `sandpit env up`. A
              *     sandbox has at most 32 labels. A key has 1 to 128 characters:
              *     lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -2547,6 +2555,8 @@ export interface components {
             agent_args?: string[];
             /** @description True when the sandbox gets the configuration files of the user for the agent at its next start. */
             agent_config?: boolean;
+            /** @description False when the sandbox was made without the personal setup of the settings. Else the field is not there. */
+            personal?: boolean;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -3324,6 +3334,7 @@ export interface components {
              *     `agent-config`: a create has `agent_config`.
              *     `update-labels`: an update has `labels` and `remove_labels`.
              *     `base-image`: a create has `base_image`.
+             *     `personal`: a create has `personal`.
              */
             features?: string[];
         };

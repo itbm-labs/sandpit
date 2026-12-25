@@ -70,6 +70,7 @@ class SystemInfo:
             `agent-config`: a create has `agent_config`.
             `update-labels`: an update has `labels` and `remove_labels`.
             `base-image`: a create has `base_image`.
+            `personal`: a create has `personal`.
     """
 
     version: str

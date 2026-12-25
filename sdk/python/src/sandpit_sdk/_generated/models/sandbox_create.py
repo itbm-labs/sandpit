@@ -99,6 +99,11 @@ class SandboxCreate:
             sandbox, read-only: the instructions, the skills, the commands
             and the subagents. Never a login, a hook, a plug-in or an MCP
             server. The default comes from the setting `agent_config`.
+        personal (bool | Unset): Give the sandbox the personal setup of the settings (`personal`):
+            the packages, the dotfiles, the shell, the Git identity and the
+            environment values of the user. The default is true. A daemon
+            with no personal setup ignores the value. The daemon has the
+            function `personal`.
         labels (SandboxCreateLabels | Unset): Labels of the sandbox, for tools such as `sandpit env up`. A
             sandbox has at most 32 labels. A key has 1 to 128 characters:
             lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -153,6 +158,7 @@ class SandboxCreate:
     start_agent: bool | Unset = UNSET
     allow_sensitive_folders: bool | Unset = UNSET
     agent_config: bool | Unset = UNSET
+    personal: bool | Unset = UNSET
     labels: SandboxCreateLabels | Unset = UNSET
     start: bool | Unset = True
     kits: list[KitRefArgs] | Unset = UNSET
@@ -219,6 +225,8 @@ class SandboxCreate:
         allow_sensitive_folders = self.allow_sensitive_folders
 
         agent_config = self.agent_config
+
+        personal = self.personal
 
         labels: dict[str, Any] | Unset = UNSET
         if not isinstance(self.labels, Unset):
@@ -292,6 +300,8 @@ class SandboxCreate:
             field_dict["allow_sensitive_folders"] = allow_sensitive_folders
         if agent_config is not UNSET:
             field_dict["agent_config"] = agent_config
+        if personal is not UNSET:
+            field_dict["personal"] = personal
         if labels is not UNSET:
             field_dict["labels"] = labels
         if start is not UNSET:
@@ -393,6 +403,8 @@ class SandboxCreate:
 
         agent_config = d.pop("agent_config", UNSET)
 
+        personal = d.pop("personal", UNSET)
+
         _labels = d.pop("labels", UNSET)
         labels: SandboxCreateLabels | Unset
         if isinstance(_labels, Unset):
@@ -452,6 +464,7 @@ class SandboxCreate:
             start_agent=start_agent,
             allow_sensitive_folders=allow_sensitive_folders,
             agent_config=agent_config,
+            personal=personal,
             labels=labels,
             start=start,
             kits=kits,
