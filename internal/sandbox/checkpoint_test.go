@@ -479,6 +479,53 @@ func TestCheckpointStale(t *testing.T) {
 	}
 }
 
+// TestCheckpointUnreadable checks that the copy of the workspace of a
+// checkpoint stays when the daemon cannot read its record, for example after
+// a downgrade.
+func TestCheckpointUnreadable(t *testing.T) {
+	te := newSnapEnv(t)
+	ws := workspaceDir(t, "proj")
+	code := filepath.Join(ws, "code.txt")
+	writeText(t, code, "old")
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws})
+	files := func() *Checkpoint {
+		return te.checkpoint(CheckpointRequest{Sandbox: sb.Name, Parts: []CheckpointPart{CheckpointWorkspace}})
+	}
+	newer, second, third := files(), files(), files()
+	writeText(t, code, "new")
+	record := filepath.Join(te.paths.SandboxCheckpointsDir(sb.ID), newer.ID, checkpointFileName)
+	good := readOr(record)
+	writeText(t, record, strings.Replace(good, `"version": 1`, `"version": 2`, 1))
+	te.reopen()
+	te.snapSpace()
+	copies := func(want ...string) {
+		t.Helper()
+		slices.Sort(want)
+		eventually(t, "the copies of the workspace", func() bool {
+			out := runGitT(t, filepath.Join(te.paths.SandboxCheckpointsDir(sb.ID), checkpointGitDir), "for-each-ref", "--format=%(refname:lstrip=2)")
+			return slices.Equal(strings.Fields(out), want)
+		})
+	}
+	for _, step := range []struct {
+		remove string
+		want   []string
+	}{{second.ID, []string{newer.ID, third.ID}}, {third.ID, []string{newer.ID}}} {
+		if _, err := te.m.RemoveCheckpoint(bg, sb.Name, step.remove); err != nil {
+			t.Fatal(err)
+		}
+		te.noLeftovers(sb.ID)
+		copies(step.want...)
+	}
+	// The daemon can read the record again.
+	writeText(t, record, good)
+	te.reopen()
+	te.snapSpace()
+	te.restore(sb.Name, newer.ID)
+	if got := readOr(code); got != "old" {
+		t.Errorf("the workspace after the restore = %q", got)
+	}
+}
+
 func TestCheckpointRemoveWaits(t *testing.T) {
 	te := newSnapEnv(t)
 	ctx := context.Background()

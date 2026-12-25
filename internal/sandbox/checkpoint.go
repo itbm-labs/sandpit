@@ -1107,6 +1107,16 @@ func (m *manager) cleanWorkspaceStore(e *entry, sb *Sandbox, compact bool) {
 		}
 	}
 	m.mu.Unlock()
+	// A checkpoint whose record the manager cannot read, for example the
+	// record of a newer daemon, keeps its copy too.
+	unread, err := m.unreadCheckpoints(e, dir)
+	if err != nil {
+		m.log.Warn("cannot read the checkpoints of a sandbox; all workspace copies stay", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
+		return
+	}
+	for _, id := range unread {
+		keep[id] = true
+	}
 	// The checkpoint of a restore that did not finish.
 	if j, err := readJournal(dir); err == nil {
 		keep[j.Safety.Checkpoint.ID], keep[j.Checkpoint] = true, true
@@ -1117,7 +1127,7 @@ func (m *manager) cleanWorkspaceStore(e *entry, sb *Sandbox, compact bool) {
 		}
 		return
 	}
-	err := func() error {
+	err = func() error {
 		store, err := gitsnap.Open(ctx, git)
 		if err != nil {
 			return err
@@ -1139,6 +1149,26 @@ func (m *manager) cleanWorkspaceStore(e *entry, sb *Sandbox, compact bool) {
 	if err != nil && ctx.Err() == nil {
 		m.log.Warn("cannot clean the workspace copies of a sandbox", "sandbox", sb.Name, "err", cleanText(err.Error(), maxErrText))
 	}
+}
+
+// unreadCheckpoints returns the IDs of the checkpoints in the folder dir that
+// the list of the sandbox does not have. The caller holds the checkpoint
+// lock.
+func (m *manager) unreadCheckpoints(e *entry, dir string) ([]string, error) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []string
+	for _, en := range ents {
+		id := en.Name()
+		if validCheckpointID(id) && !slices.ContainsFunc(e.cps, func(f *checkpointFile) bool { return f.Checkpoint.ID == id }) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // pruneCheckpoints removes the oldest checkpoints of the daemon above
