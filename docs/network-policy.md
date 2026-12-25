@@ -534,6 +534,7 @@ name, so it cannot do these checks:
 - the deny rules for an IP address or a CIDR range
 - the block of the [published ports](#published-ports-of-other-sandboxes)
   of other sandboxes
+- the block of the TLS listener of the Sandpit daemon
 
 The rules of your proxy must do this work. The reason in the
 [policy log](#policy-log) tells you that the gateway did not check the
