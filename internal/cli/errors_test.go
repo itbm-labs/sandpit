@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -20,6 +22,25 @@ func TestClassifyUnsafeEntry(t *testing.T) {
 	dev := &client.UnsafeEntryError{Name: "null", Reason: "device file", Kind: client.UnsafeSpecial}
 	if _, _, hint := classify(dev); strings.Contains(hint, "-L") {
 		t.Errorf("device file hint %q", hint)
+	}
+}
+
+// A daemon that ends during a request gives a hint about its log, and no
+// internal address.
+func TestClassifyLostConnection(t *testing.T) {
+	lost := &url.Error{Op: "Delete", URL: "http://sandpitd/v1/tasks/x?force=true", Err: io.EOF}
+	for host, want := range map[string]string{
+		"":                "To start it again, run: sandpit daemon start",
+		"ssh://me@server": "The daemon on ssh://me@server can have stopped.",
+	} {
+		code, msg, hint := classify(fmt.Errorf("remove: %w", &client.RequestError{Host: host, Err: lost}))
+		if code != exitSandpit || strings.Contains(msg, "sandpitd/") || !strings.Contains(msg, "the connection closed") ||
+			!strings.Contains(hint, want) || !strings.Contains(hint, "sandpit daemon logs --tail 20") {
+			t.Errorf("host %q: %d %q %q", host, code, msg, hint)
+		}
+	}
+	if _, msg, hint := classify(&client.RequestError{Err: errors.New("bad header")}); hint != "" || msg != "request to the Sandpit daemon failed: bad header" {
+		t.Errorf("another error: %q %q", msg, hint)
 	}
 }
 

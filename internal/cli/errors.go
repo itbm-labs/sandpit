@@ -182,6 +182,10 @@ func (a *app) report(err error) int {
 	return code
 }
 
+// daemonLogCommand is the command that shows the last lines of the log of the
+// daemon.
+const daemonLogCommand = "sandpit daemon logs --tail 20"
+
 // classify maps an error to the exit code, the message and the hint.
 func classify(err error) (code int, msg, hint string) {
 	var (
@@ -196,6 +200,7 @@ func classify(err error) (code int, msg, hint string) {
 		se  *sandpitError
 		ae  *client.Error
 		un  *client.UnreachableError
+		re  *client.RequestError
 		ref *client.UnsafeEntryError
 	)
 	switch {
@@ -228,6 +233,11 @@ func classify(err error) (code int, msg, hint string) {
 			return exitSandpit, err.Error(), hint
 		}
 		return exitSandpit, err.Error(), "Start the daemon with: sandpit daemon start. If it runs in another session, use the same XDG_RUNTIME_DIR (or SANDPIT_RUNTIME_DIR) here."
+	case errors.As(err, &re) && re.Lost():
+		if re.Host != "" {
+			return exitSandpit, err.Error(), "The daemon on " + re.Host + " can have stopped. Look at its log on that computer: " + daemonLogCommand
+		}
+		return exitSandpit, err.Error(), "The daemon can have stopped. Look at its log: " + daemonLogCommand + ". To start it again, run: sandpit daemon start"
 	case client.IsOldDaemon(err):
 		errors.As(err, &ae)
 		return exitSandpit, "the daemon does not support this command or one of its options, because it is older than this CLI: " + ae.Message, oldDaemonHint
