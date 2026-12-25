@@ -76,9 +76,10 @@ in_container() {
 	image=$(sed -n 's/^ *image: \(ubuntu:[^ ]*@sha256:[0-9a-f]*\)$/\1/p' "$workflow")
 	[ -n "$image" ] || die "$workflow names no container image"
 	mkdir -p .cache/release
-	set -- run --rm -v "$PWD:/src" -w /src -v "$(go env GOROOT):/usr/local/go:ro" \
+	# SELinux of Fedora and RHEL gives a container no access to other folders.
+	set -- run --rm --security-opt label=disable -v "$PWD:/src" -w /src -v "$(go env GOROOT):/usr/local/go:ro" \
 		-e GOPATH=/src/.cache/release/go -e GOCACHE=/src/.cache/release/build \
-		-e GLIBC_MAX -e SANDPIT_SNAPSHOT_VERSION -e "OWNER=$(id -u):$(id -g)"
+		-e GLIBC_MAX -e SANDPIT_SNAPSHOT_VERSION
 	args=""
 	# A worktree of Git has its data in another folder.
 	git_dir=$(cd "$(git rev-parse --git-common-dir)" && pwd)
@@ -90,9 +91,11 @@ in_container() {
 	if command -v syft >/dev/null 2>&1; then
 		set -- "$@" -v "$(command -v syft):/usr/local/bin/syft:ro"
 	fi
+	# The files get the owner of the folder. Rootless Podman and Docker show your
+	# user as root in the container, so the number of your user is wrong there.
 	# shellcheck disable=SC2016 # the shell in the container expands the text.
 	"$engine" "$@" "$image" sh -euc '
-		trap '\''chown -R "$OWNER" .cache/release bin dist 2>/dev/null || :'\'' EXIT
+		trap '\''chown -R --reference=. .cache/release bin dist 2>/dev/null || :'\'' EXIT
 		sh scripts/release-tools.sh >/dev/null
 		export PATH="/usr/local/go/bin:$PATH"
 		git config --global --add safe.directory "*"

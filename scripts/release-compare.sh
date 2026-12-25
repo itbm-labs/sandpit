@@ -13,7 +13,8 @@
 # have the file, and bsdtar (libarchive-tools) must be installed.
 #
 # A published .rpm package can have a signature, and your build has no key to
-# make it. The script compares the packages without their signature header.
+# make it. The script compares the packages without their signature header, and
+# their SBOMs without the SHA-256 of the package.
 #
 # Files that only PUBLISHED has are not an error: your build has no files for
 # macOS and Windows and no desktop app.
@@ -89,6 +90,13 @@ unsigned_rpm() {
 	tail -c "+$((96 + (16 + entries * 16 + size + 7) / 8 * 8 + 1))" "$1" | sha256sum
 }
 
+# unsigned_sbom prints the SBOM $2 in the folder $1 without the SHA-256 of its
+# package.
+unsigned_sbom() {
+	sum=$(sum_of "$1/checksums.txt" "${2%.sbom.json}")
+	sed "s/${sum:-no package}/SHA-256/g" "$1/$2"
+}
+
 same=0 different=0
 while read -r sum name; do
 	name=${name#\*}
@@ -104,6 +112,14 @@ while read -r sum name; do
 			[ "$(unsigned_rpm "$published/$name")" = "$(unsigned_rpm "$built/$name")" ]; then
 			same=$((same + 1))
 			echo "same       $name (without the signature)"
+			continue
+		fi
+		;;
+	*.rpm.sbom.json)
+		if [ -f "$published/$name" ] && [ -f "$built/$name" ] &&
+			[ "$(unsigned_sbom "$published" "$name")" = "$(unsigned_sbom "$built" "$name")" ]; then
+			same=$((same + 1))
+			echo "same       $name (without the signature of the package)"
 			continue
 		fi
 		;;
