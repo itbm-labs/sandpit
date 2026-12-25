@@ -335,6 +335,7 @@ func (a *agent) boot() {
 	a.bootStep("make the clipboard helpers of clipboard", a.bootKitClipboard)
 	a.bootStep("make the kit folder", a.bootKitDir)
 	a.bootStep("write the agent files", a.writeAgentFiles)
+	a.bootStep("write the agent configuration of the user", a.writeAgentConfig)
 	a.bootStep("start the display", a.bootDisplay)
 	a.bootDone()
 	a.bootTrust()

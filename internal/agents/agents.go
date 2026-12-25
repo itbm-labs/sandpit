@@ -93,6 +93,9 @@ type Agent struct {
 	// conversation that it can open again. The template labels do not
 	// change it. See ResumeArgs.
 	Resume *Resume `json:"-"`
+	// UserConfig names the files of the user on the host that a sandbox can
+	// get for the agent, or nil. The template labels do not change it.
+	UserConfig *UserConfig `json:"-"`
 
 	// available is true when this version of Sandpit supports the agent.
 	// Only the built-in table sets it.

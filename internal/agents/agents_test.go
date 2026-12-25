@@ -70,6 +70,7 @@ func TestBuiltin(t *testing.T) {
 		MCP:         claudeMCP,
 		Setup:       claudeSetup,
 		Resume:      claudeResume,
+		UserConfig:  claudeConfig,
 		StatePaths: []string{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
@@ -114,6 +115,7 @@ func TestBuiltin(t *testing.T) {
 		Phase:       2,
 		MCP:         copilotMCP,
 		Resume:      copilotResume,
+		UserConfig:  copilotConfig,
 		available:   true,
 	}
 	if !sameAgent(copilot, wantCopilot) {
@@ -132,11 +134,12 @@ func TestBuiltin(t *testing.T) {
 			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
 			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
 		},
-		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
-		Phase:     2,
-		MCP:       opencodeMCP,
-		Resume:    opencodeResume,
-		available: true,
+		Env:        map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
+		Phase:      2,
+		MCP:        opencodeMCP,
+		Resume:     opencodeResume,
+		UserConfig: opencodeConfig,
+		available:  true,
 	}
 	if !sameAgent(opencode, wantOpencode) {
 		t.Errorf("opencode = %+v", opencode)
@@ -154,12 +157,13 @@ func TestBuiltin(t *testing.T) {
 			"runtime.us-east-1.kiro.dev:443", "runtime.eu-central-1.kiro.dev:443",
 			"management.us-east-1.kiro.dev:443", "management.eu-central-1.kiro.dev:443",
 		},
-		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		Phase:     2,
-		MCP:       kiroMCP,
-		Setup:     kiroSetup,
-		Resume:    kiroResume,
-		available: true,
+		Env:        map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		Phase:      2,
+		MCP:        kiroMCP,
+		Setup:      kiroSetup,
+		Resume:     kiroResume,
+		UserConfig: kiroConfig,
+		available:  true,
 	}
 	if !sameAgent(kiro, wantKiro) {
 		t.Errorf("kiro = %+v", kiro)
@@ -171,6 +175,7 @@ func TestBuiltin(t *testing.T) {
 		Template:    mustRef(t, "docker-agent"),
 		Command:     []string{"docker-agent", "run", "--yolo", "/etc/docker-agent/sandpit.yaml"},
 		Resume:      dockerAgentResume,
+		UserConfig:  dockerAgentConfig,
 		Prompt:      []string{"docker-agent", "run", "--exec", "--yolo", "--last", "/etc/docker-agent/sandpit.yaml", PromptPlaceholder},
 		Services:    []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
 		Rules: []string{

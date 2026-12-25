@@ -286,6 +286,9 @@ type Config struct {
 	// Files are the agent files that the guest agent writes before the
 	// agent starts. They have at most MaxAgentFiles items.
 	Files []AgentFile `json:"files,omitempty"`
+	// AgentConfig is the configuration of the user for the agent (see
+	// agentconfig.go). Nil means that the guest agent changes nothing.
+	AgentConfig *AgentConfig `json:"agent_config,omitempty"`
 	// RegistryMirror is the URL of the registry mirror of the gateway, for
 	// example "http://registry.sandpit.internal:5000". Empty means no
 	// mirror.

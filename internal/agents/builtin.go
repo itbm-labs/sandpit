@@ -112,8 +112,9 @@ var builtins = []Agent{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
 		},
-		Resume:    claudeResume,
-		available: true,
+		Resume:     claudeResume,
+		UserConfig: claudeConfig,
+		available:  true,
 	},
 	{
 		Name:        "codex",
@@ -137,6 +138,7 @@ var builtins = []Agent{
 		// file of Codex.
 		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
 		Resume:     codexResume,
+		UserConfig: codexConfig,
 		available:  true,
 	},
 	{
@@ -164,6 +166,7 @@ var builtins = []Agent{
 		// account of the login of Gemini CLI.
 		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
 		Resume:     geminiResume,
+		UserConfig: geminiConfig,
 		available:  true,
 	},
 	{
@@ -199,10 +202,11 @@ var builtins = []Agent{
 			"COPILOT_AUTO_UPDATE":        "false",
 			"COPILOT_TELEMETRY_DISABLED": "true",
 		},
-		Phase:     2,
-		MCP:       copilotMCP,
-		Resume:    copilotResume,
-		available: true,
+		Phase:      2,
+		MCP:        copilotMCP,
+		Resume:     copilotResume,
+		UserConfig: copilotConfig,
+		available:  true,
 	},
 	{
 		Name:        "opencode",
@@ -223,11 +227,12 @@ var builtins = []Agent{
 			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
 			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
 		},
-		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
-		Phase:     2,
-		MCP:       opencodeMCP,
-		Resume:    opencodeResume,
-		available: true,
+		Env:        map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
+		Phase:      2,
+		MCP:        opencodeMCP,
+		Resume:     opencodeResume,
+		UserConfig: opencodeConfig,
+		available:  true,
 	},
 	{
 		Name:        "kiro",
@@ -245,12 +250,13 @@ var builtins = []Agent{
 		},
 		// The root-owned default settings of the template turn off the
 		// auto-updater and the telemetry.
-		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		Phase:     2,
-		MCP:       kiroMCP,
-		Setup:     kiroSetup,
-		Resume:    kiroResume,
-		available: true,
+		Env:        map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		Phase:      2,
+		MCP:        kiroMCP,
+		Setup:      kiroSetup,
+		Resume:     kiroResume,
+		UserConfig: kiroConfig,
+		available:  true,
 	},
 	{
 		Name:        "docker-agent",
@@ -291,6 +297,7 @@ var builtins = []Agent{
 		// the remote MCP servers with the key that seals them.
 		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
 		Resume:     dockerAgentResume,
+		UserConfig: dockerAgentConfig,
 		available:  true,
 	},
 }
@@ -341,6 +348,7 @@ func (a Agent) clone() Agent {
 		a.Setup = &st
 	}
 	a.Resume = a.Resume.clone()
+	a.UserConfig = a.UserConfig.clone()
 	a.OmitEnv = slices.Clone(a.OmitEnv)
 	return a
 }
