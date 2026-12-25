@@ -677,6 +677,28 @@ func TestRedirects(t *testing.T) {
 	})
 }
 
+// TestWgetTerminal checks wget in a terminal: it shows its progress, and the
+// script still sees the redirects and the errors.
+func TestWgetTerminal(t *testing.T) {
+	each(t, func(t *testing.T, sh []string) {
+		if !slices.Contains(downloaders(t, sh), "wget") {
+			t.Skip("this shell has the wget of BusyBox")
+		}
+		s := newServer(t)
+		s.release(t, "0.1.0")
+		h := newHost(t, s, sh, "wget")
+		h.fake("id", "echo 0") // root gets no question about PATH
+		prefix := filepath.Join(h.home, "p")
+		out, code := h.terminal(nil, "--no-setup", "--prefix", prefix, "--version", "9.9.9")
+		h.check(out, code, 1, []string{"there is no release of Sandpit with the version 9.9.9"})
+		out, code = h.terminal(nil, "--no-setup", "--prefix", prefix)
+		h.check(out, code, 0, []string{"Sandpit 0.1.0 is installed in"})
+		if text, _ := h.runText("wget --help\nexit\n"); strings.Contains(text, "--show-progress") && !strings.Contains(out, "100%") {
+			t.Errorf("no progress:\n%s", out)
+		}
+	})
+}
+
 // TestRedirectAddress checks the addresses that a redirect can have.
 func TestRedirectAddress(t *testing.T) {
 	each(t, func(t *testing.T, sh []string) {
