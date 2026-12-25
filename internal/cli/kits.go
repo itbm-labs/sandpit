@@ -1527,12 +1527,9 @@ recreate shows the new permissions and asks.`,
 			if req.KitOptions, err = a.kitOptions(cmd, &f); err != nil {
 				return err
 			}
-			kits, err := a.kitRefs(cmd, f.kits, "--kit")
+			kits, err := a.parseKitRefs(cmd, f.kits, "--kit")
 			if err != nil {
 				return err
-			}
-			if len(kits) > 0 {
-				req.Kits = &kits
 			}
 			if flagChanged(cmd.Flags(), "reject-capability") {
 				// An empty list turns on all the optional types again.
@@ -1546,8 +1543,18 @@ recreate shows the new permissions and asks.`,
 			ctx := cmd.Context()
 			agent := ""
 			if len(kits) > 0 {
-				if sb, err := c.GetSandbox(ctx, name); err == nil {
+				req.Kits = &kits
+				// Before the build of a kit folder, so that a wrong name
+				// does not come after it.
+				sb, err := c.GetSandbox(ctx, name)
+				switch {
+				case err == nil:
 					agent = sb.Agent
+				case client.IsNotFound(err):
+					return err
+				}
+				if err := a.buildKitFolders(cmd, kits); err != nil {
+					return err
 				}
 			}
 			a.infof("Making sandbox %s again...", clean(name))

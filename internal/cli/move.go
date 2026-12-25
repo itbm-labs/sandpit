@@ -102,6 +102,11 @@ func (a *app) moveSandbox(cmd *cobra.Command, name, host string, o moveOpts) err
 	if o.start && o.noStart {
 		return usagef(cmd, "give --start or --no-start, not both")
 	}
+	if o.name != "" {
+		if err := checkNewName(cmd, o.name); err != nil {
+			return err
+		}
+	}
 	src, err := a.client()
 	if err != nil {
 		return err

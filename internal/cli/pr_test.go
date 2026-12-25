@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,6 +163,22 @@ func TestPRBaseNotOnRemote(t *testing.T) {
 	}
 	e.mustRun(0, "pr", "box", "--yes", "--base", "trunk")
 	wantTexts(t, "pr", e.errs(), "cannot check that the remote upstream has the branch trunk")
+
+	// The check does not ask for a login, because the push asks.
+	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer web.Close()
+	t.Setenv("NO_PROXY", "127.0.0.1")
+	t.Setenv("no_proxy", "127.0.0.1")
+	e.git(e.repo, "config", "--global", "--remove-section", "url."+up)
+	e.git(e.repo, "config", "--global", "url."+web.URL+"/up.git.insteadOf", "https://github.com/up/app.git")
+	e.mustRun(0, "pr", "box", "--yes", "--base", "trunk")
+	wantTexts(t, "pr", e.errs(), "Git asks for your login, so pr does not first check that the remote upstream has the branch trunk")
+	if strings.Contains(e.errs(), "terminal prompts") || strings.Contains(e.errs(), "Warning: cannot check") {
+		t.Errorf("stderr %q", e.errs())
+	}
 }
 
 func TestPRQuestion(t *testing.T) {

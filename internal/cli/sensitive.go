@@ -52,11 +52,16 @@ func (a *app) knownDaemon(ctx context.Context, c *client.Client) (*api.SystemInf
 // it to the daemon. The flag does not help for a folder that the daemon never
 // accepts, so the error for it comes here, before a login.
 func (a *app) allowSensitive(ctx context.Context, c *client.Client, req *api.SandboxCreate) error {
-	ws := ""
+	return a.allowFolders(ctx, c, sharedWorkspace(req), deref(req.Mounts), &req.AllowSensitiveFolders)
+}
+
+// sharedWorkspace returns the workspace of a create request that the sandbox
+// gets from the host, or "".
+func sharedWorkspace(req *api.SandboxCreate) string {
 	if req.Workspace != nil && req.Worktree == nil && (req.Mode == nil || *req.Mode != api.Mountless) {
-		ws = *req.Workspace
+		return *req.Workspace
 	}
-	return a.allowFolders(ctx, c, ws, deref(req.Mounts), &req.AllowSensitiveFolders)
+	return ""
 }
 
 // allowFolders is allowSensitive for the workspace ws, or "", and the mounts
@@ -68,8 +73,10 @@ func (a *app) allowFolders(ctx context.Context, c *client.Client, ws string, mou
 		case never:
 			return &cmdError{msg: text, hint: sensitiveNoFolder}
 		case text != "" && *allow == nil:
-			if err := a.askSensitive(text); err != nil {
-				return err
+			if text != a.sensitiveYes {
+				if err := a.askSensitive(text); err != nil {
+					return err
+				}
 			}
 			*allow = ptr(true)
 		}

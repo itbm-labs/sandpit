@@ -187,6 +187,11 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 			return noRunSandbox(req)
 		}
 	}
+	if err := a.checkBeforeKitBuild(ctx, c, &req, func() error {
+		return a.checkCopiedEnv(ctx, c, f.envSet, f.name)
+	}); err != nil {
+		return err
+	}
 	if err := a.buildKitFolders(cmd, deref(req.Kits)); err != nil {
 		return err
 	}

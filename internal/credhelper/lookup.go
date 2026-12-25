@@ -176,7 +176,7 @@ func (r *Runner) find(c Config, name string) (string, error) {
 			}
 			return "", unsafeError(name, fmt.Sprintf("cannot examine %s: %v", p, pathErr(err)))
 		}
-		real, problem := r.checkProgram(d, p)
+		real, problem, _ := r.checkProgram(d, p)
 		if problem != "" {
 			return "", unsafeError(name, problem)
 		}
@@ -214,29 +214,36 @@ func (r *Runner) Check(name, key string) error {
 }
 
 // checkProgram checks the program p in the folder dir of the search. It
-// returns the path with no symbolic links, or the problem.
-func (r *Runner) checkProgram(dir, p string) (string, string) {
+// returns the path with no symbolic links, or the problem. reason is the
+// problem with no path.
+func (r *Runner) checkProgram(dir, p string) (real, problem, reason string) {
 	if problem := r.owner.check(dir, true); problem != "" {
-		return "", problem
+		return "", problem, noPath(problem, "the folder", dir)
 	}
 	real, err := realpath.Eval(p)
 	if err != nil {
-		return "", fmt.Sprintf("cannot follow the links of %s: %v", p, pathErr(err))
+		return "", fmt.Sprintf("cannot follow the links of %s: %v", p, pathErr(err)), "cannot follow the links of the helper program"
 	}
 	if !filepath.IsAbs(real) {
 		if real, err = filepath.Abs(real); err != nil {
-			return "", fmt.Sprintf("cannot find the absolute path of %s: %v", p, pathErr(err))
+			return "", fmt.Sprintf("cannot find the absolute path of %s: %v", p, pathErr(err)), "cannot find the absolute path of the helper program"
 		}
 	}
 	if rd := filepath.Dir(real); rd != filepath.Clean(dir) {
 		if problem := r.owner.check(rd, true); problem != "" {
-			return "", problem
+			return "", problem, noPath(problem, "the folder", rd)
 		}
 	}
 	if problem := r.owner.check(real, false); problem != "" {
-		return "", problem
+		return "", problem, noPath(problem, "the helper program", real)
 	}
-	return real, ""
+	return real, "", ""
+}
+
+// noPath returns the problem of ownerRule.check with the text kind in the place
+// of the path.
+func noPath(problem, kind, path string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(problem, kind+" "+path, kind), path, kind)
 }
 
 // pathErr returns the cause of a path error, with no path, because the
@@ -264,6 +271,8 @@ type Helper struct {
 	// Problem tells why the daemon does not run the program, or "". It can
 	// have host paths.
 	Problem string
+	// Reason is Problem with no host path.
+	Reason string
 	// VersionError tells why the verb version failed, or "". It never has
 	// data of the helper.
 	VersionError string

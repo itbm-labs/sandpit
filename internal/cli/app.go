@@ -147,6 +147,9 @@ type app struct {
 	// noCredential is the service whose missing credential ensureCredential
 	// told, or "".
 	noCredential string
+	// sensitiveYes is the text of the sensitive folders that the user accepted
+	// before the build of a kit folder, or "" (see checkBeforeKitBuild).
+	sensitiveYes string
 	// stopSignal is the signal that ended a context of signalContext, or
 	// nil. It gives the exit code of a command that a signal stopped.
 	stopSignal *atomic.Pointer[os.Signal]

@@ -22,6 +22,7 @@ import { cleanText, Limits } from "../../lib/text.ts";
 import { showError, showToast } from "../../lib/toasts.ts";
 import { CheckpointCompare } from "./CheckpointCompare.tsx";
 import { ForkDialog, NewCheckpointDialog, RestoreDialog } from "./CheckpointDialogs.tsx";
+import { changeWork, endWork, startWork, useWork, workOf } from "./checkpointWork.ts";
 import { diskText, filesText, hasHostFiles, lastRestore, nameOf, newestFirst, reasonOf, restoreChoices } from "./checkpoints.ts";
 import { isOfSandbox } from "./model.ts";
 import "./checkpoints.css";
@@ -38,14 +39,6 @@ type Dialog =
   | { kind: "fork"; cp: api.Checkpoint | null }
   | { kind: "remove"; cp: api.Checkpoint };
 
-/** Work is the operation that runs. */
-interface Work {
-  op: string;
-  label: string;
-  progress: string;
-  cancelling: boolean;
-}
-
 export interface CheckpointsTabProps {
   sandbox: api.Sandbox;
   /** busy tells that the screen starts, stops or removes the sandbox. */
@@ -59,10 +52,9 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
   const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
   const [dialog, setDialog] = useState<Dialog | null>(null);
   const [comparing, setComparing] = useState("");
-  const [work, setWork] = useState<Work | null>(null);
+  const work = useWork(id);
   const [restored, setRestored] = useState<{ text: string; warnings: string[] } | null>(null);
   const live = useRef(true);
-  const cancelled = useRef("");
   useEffect(() => {
     live.current = true;
     return () => {
@@ -86,7 +78,7 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
       const text = (v: unknown) => (typeof v === "string" ? v : "");
       // An event can come after the end of the work, so it never brings the
       // line of the progress back.
-      setWork((w) => (w && text(ev.data.id) === w.op ? { ...w, progress: cleanText(text(ev.data.progress), 200) } : w));
+      changeWork(id, text(ev.data.id), { progress: cleanText(text(ev.data.progress), 200) });
       if (isOfSandbox(ev, sb) || text(ev.data.target) === id) {
         refresh();
       }
@@ -95,16 +87,19 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
   );
 
   // follow waits for the end of an operation. When the user opened another
-  // screen, a message on top of it tells the result.
+  // screen or tab, a message on top of it tells the result.
   const follow = async (op: api.Operation, label: string, title: string, done: (op: api.Operation) => void) => {
     setDialog(null);
     setFailure(null);
     setRestored(null);
-    setWork({ op: op.id, label, progress: "", cancelling: false });
+    startWork(id, op.id, label);
     const r = await attempt(SandboxService.Wait(op.id));
+    const w = workOf(id);
+    const cancelled = w?.op === op.id && w.cancelling;
+    endWork(id, op.id);
     if (r.value) {
       done(r.value);
-    } else if (r.error && (cancelled.current !== op.id || r.error.code !== Codes.conflict)) {
+    } else if (r.error && (!cancelled || r.error.code !== Codes.conflict)) {
       // A restore that already changes the sandbox does not stop, and it can
       // still fail. Only the code conflict tells that the cancel worked.
       if (live.current) {
@@ -114,7 +109,6 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
       }
     }
     if (live.current) {
-      setWork((w) => (w?.op === op.id ? null : w));
       refresh();
     }
   };
@@ -123,15 +117,14 @@ export function CheckpointsTab({ sandbox: sb, busy }: CheckpointsTabProps) {
       return;
     }
     const op = work.op;
-    const cancelling = (on: boolean) => setWork((w) => (w?.op === op ? { ...w, cancelling: on } : w));
-    cancelled.current = op;
-    cancelling(true);
+    changeWork(id, op, { cancelling: true });
     const r = await attempt(SandboxService.CancelCheckpoint(op));
     // A conflict tells that the operation has ended.
-    if (r.error && r.error.code !== Codes.conflict && live.current) {
-      cancelled.current = "";
-      cancelling(false);
-      setFailure({ title: "Cannot cancel", error: r.error });
+    if (r.error && r.error.code !== Codes.conflict) {
+      changeWork(id, op, { cancelling: false });
+      if (live.current) {
+        setFailure({ title: "Cannot cancel", error: r.error });
+      }
     }
   };
 

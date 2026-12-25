@@ -586,8 +586,9 @@ func TestKitFolderInCreate(t *testing.T) {
 
 // Run and create tell what stops them before they build a kit folder.
 func TestCheapChecksBeforeKitBuild(t *testing.T) {
-	h := newHarness(t)
+	h, home, _ := sensitiveHarness(t)
 	h.srv.Info.Version = version.Version
+	h.srv.AddSandbox(api.Sandbox{Name: "other", Agent: "claude", Mode: api.Mountless, State: api.SandboxStateStopped})
 	_, dir := kitBuildSetup(t, h)
 	h.srv.AddKit(api.Kit{Ref: defaultKitRef(t, dir, "hello.yaml", "hello", nil)})
 	for _, tc := range []struct {
@@ -599,6 +600,11 @@ func TestCheapChecksBeforeKitBuild(t *testing.T) {
 		{[]string{"run", "no-such-agent", "--kit", "./hello"}, "unknown agent"},
 		{[]string{"create", "no-such-agent", "--kit", "./hello"}, "unknown agent"},
 		{[]string{"create", "shell", "--kit", "./hello", "--display=big"}, "bad --display"},
+		{[]string{"create", "shell", home, "--kit", "./hello"}, "is your home folder"},
+		{[]string{"run", "shell", home, "--kit", "./hello"}, "is your home folder"},
+		{[]string{"run", "shell", "--kit", "./hello", "--name", "0123456789ab"}, "looks like a sandbox ID"},
+		{[]string{"run", "shell", "--kit", "./hello", "--name", "other"}, "exists for the agent claude"},
+		{[]string{"recreate", "no-such-box", "--kit", "./hello"}, "no-such-box"},
 	} {
 		if code := h.run(tc.args...); code != exitSandpit || !strings.Contains(h.errs(), tc.want) {
 			t.Errorf("%q: exit %d, stderr %q, want %q", tc.args, code, h.errs(), tc.want)
@@ -606,6 +612,65 @@ func TestCheapChecksBeforeKitBuild(t *testing.T) {
 		if n := builderSandboxes(h); n != 0 {
 			t.Errorf("%q made %d builder sandboxes before the checks", tc.args, n)
 		}
+	}
+}
+
+// The question for a sensitive folder comes one time, before the build of a kit
+// folder.
+func TestSensitiveFolderBeforeKitBuild(t *testing.T) {
+	h, home, _ := sensitiveHarness(t)
+	_, dir := kitBuildSetup(t, h)
+	h.srv.AddKit(api.Kit{Ref: defaultKitRef(t, dir, "hello.yaml", "hello", nil)})
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "create", "shell", home, "--no-start", "--kit", "./hello")
+	ask, build := strings.Index(h.errs(), "[y/N]"), strings.Index(h.errs(), "Building the kit ")
+	if ask < 0 || build < ask || strings.Count(h.errs(), "[y/N]") != 1 {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	var req api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.AllowSensitiveFolders == nil || !*req.AllowSensitiveFolders {
+		t.Errorf("request = %+v", req)
+	}
+
+	// A daemon with no such check does not get the field. The answer and the
+	// flag also count after the build.
+	features := slices.DeleteFunc(slices.Clone(*h.srv.Info.Features), func(s string) bool { return s == api.FeatureSensitiveFolders })
+	h.srv.Info.Features = &features
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "create", "shell", home, "--name", "two", "--no-start", "--kit", "./hello")
+	if strings.Count(h.errs(), "[y/N]") != 1 {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.term.isTerm = false
+	h.mustRun(0, "create", "shell", home, "--name", "three", "--no-start", "--kit", "./hello", "--allow-sensitive-folders")
+	req = api.SandboxCreate{}
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.AllowSensitiveFolders != nil {
+		t.Errorf("request to an old daemon = %+v", req)
+	}
+}
+
+// An answer before the build of a kit folder counts only for the same folders.
+func TestSensitiveFolderAfterKitBuild(t *testing.T) {
+	h, home, project := sensitiveHarness(t)
+	a := newApp(h.deps())
+	a.probes.homeFolders = h.homeFolders
+	c, err := a.client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys := filepath.Join(home, ".ssh")
+	mounts := []api.Mount{{Source: keys, Destination: "/keys"}}
+	a.sensitiveYes, _ = a.sensitiveText("", mounts)
+	req := api.SandboxCreate{Workspace: &project, Mounts: &mounts}
+	if err := a.allowSensitive(t.Context(), c, &req); err != nil || req.AllowSensitiveFolders == nil {
+		t.Errorf("the same folders: %v, request %+v", err, req)
+	}
+	req = api.SandboxCreate{Workspace: &home, Mounts: &mounts}
+	if err := a.allowSensitive(t.Context(), c, &req); err == nil || !strings.Contains(err.Error(), "is your home folder") {
+		t.Errorf("another folder: %v", err)
 	}
 }
 

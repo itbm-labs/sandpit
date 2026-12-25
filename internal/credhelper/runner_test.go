@@ -563,8 +563,29 @@ func TestVersionAndHelpers(t *testing.T) {
 	if h := byName["fake-badversion"]; h.VersionError == "" || h.Version != "" || h.Problem != "" {
 		t.Errorf("fake-badversion = %#v", h)
 	}
-	if h := byName["unsafe"]; !strings.Contains(h.Problem, "can write") || h.Version != "" {
+	if h := byName["unsafe"]; !strings.Contains(h.Problem, "can write") || h.Version != "" ||
+		!strings.Contains(h.Problem, unsafe) || h.Reason != "the group or other users can write to the helper program (mode 0777)" {
 		t.Errorf("unsafe = %#v", h)
+	}
+
+	// The reason has no path, also for a link and for the folder.
+	target := ownHelper(t, t.TempDir(), "target")
+	if err := os.Symlink(target, filepath.Join(dir, ProgramName("linked"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("no-such-file", filepath.Join(dir, ProgramName("broken"))); err != nil {
+		t.Fatal(err)
+	}
+	chmod(t, filepath.Dir(target), 0o777)
+	reasons := map[string]string{}
+	for _, h := range r.Helpers(context.Background()) {
+		reasons[h.Name] = h.Reason
+	}
+	if got := reasons["linked"]; got != "the group or other users can write to the folder (mode 0777)" {
+		t.Errorf("reason of the link: %q", got)
+	}
+	if got := reasons["broken"]; got != "cannot follow the links of the helper program" {
+		t.Errorf("reason of the broken link: %q", got)
 	}
 }
 

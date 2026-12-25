@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -439,6 +440,32 @@ func TestListSecretHelpers(t *testing.T) {
 	}
 	if bytes.Contains(h.allBodies(), []byte("the helper failed")) {
 		t.Error("the answer has the error of the verb version")
+	}
+}
+
+// Only an admin gets the problem with the paths of the host.
+func TestListSecretHelpersScope(t *testing.T) {
+	h := newHelperHarness(t)
+	h.run.set(func(f *fakeHelperRunner) {
+		f.helpers = []credhelper.Helper{
+			{Name: "bad", Path: "/opt/h/bad", Problem: "the folder /home/me/private belongs to user 7", Reason: "the folder belongs to user 7"},
+			{Name: "worse", Path: "/opt/h/worse", Problem: "/home/me/private is not a folder"},
+		}
+	})
+	for scope, want := range map[string][]string{
+		"admin": {"the folder /home/me/private belongs to user 7", "/home/me/private is not a folder"},
+		"run":   {"the folder belongs to user 7", "the program or its folder is not safe"},
+		"read":  {"the folder belongs to user 7", "the program or its folder is not safe"},
+	} {
+		w, r := scoped(scope, "GET", "/v1/secret-helpers", nil)
+		h.srv.ListSecretHelpers(w, r)
+		var out api.SecretHelperList
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out.Items) != 2 {
+			t.Fatalf("%s: %d %s", scope, w.Code, w.Body)
+		}
+		if got := []string{deref(out.Items[0].Problem), deref(out.Items[1].Problem)}; !slices.Equal(got, want) {
+			t.Errorf("%s: %q, want %q", scope, got, want)
+		}
 	}
 }
 

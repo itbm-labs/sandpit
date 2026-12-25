@@ -284,7 +284,9 @@ func TestTemplateBuildForeignTags(t *testing.T) {
 // A Dockerfile can start from a base template that the registry does not have
 // yet. The hint tells which base template to use then.
 func TestTemplateBuildNoBase(t *testing.T) {
-	const text = "ERROR: failed to solve: %[1]s: failed to resolve source metadata for %[1]s: %[1]s: not found"
+	// The last line of a real build with Docker 29.10 and BuildKit. The text
+	// comes from client/llb/sourceresolver of BuildKit.
+	const text = "ERROR: failed to build: failed to solve: %[1]s: failed to resolve source metadata for %[1]s: %[1]s: not found"
 	full, _ := officialtemplates.LookupBase(officialtemplates.BaseFull)
 	docker, _ := officialtemplates.LookupBase(officialtemplates.BaseDocker)
 	for _, tc := range []struct {
