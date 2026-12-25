@@ -45,6 +45,36 @@ type brokenList struct{ secrets.Store }
 
 func (brokenList) List() ([]secrets.Entry, error) { return nil, errors.New("the keychain is locked") }
 
+// lockedStore is a secret store that gives its list, but not the values:
+// the real stores read the list from an index file.
+type lockedStore struct {
+	secrets.Store
+	err error
+}
+
+func (s lockedStore) Get(string, string) ([]byte, error) { return nil, s.err }
+
+// TestExportTemplateLocked checks that the export stops when the daemon
+// cannot read a stored secret, and that a secret that is gone does not stop
+// it.
+func TestExportTemplateLocked(t *testing.T) {
+	te := newTestEnv(t)
+	ref := leakyTemplate(t, te, sharedSecret)
+	if err := te.sec.Set(secrets.ScopeGlobal, "github", []byte(sharedSecret)); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	te.mi.sec = lockedStore{te.sec, errors.New("the keychain is locked")}
+	e := wantCode(t, te.m.ExportTemplate(context.Background(), ref, &b), CodeUnavailable)
+	if b.Len() != 0 || !strings.Contains(e.Message, "github (global)") {
+		t.Errorf("%d bytes, %q", b.Len(), e.Message)
+	}
+	te.mi.sec = lockedStore{te.sec, secrets.ErrNotFound}
+	if err := te.m.ExportTemplate(context.Background(), ref, &b); err != nil {
+		t.Errorf("a secret that is gone: %v", err)
+	}
+}
+
 // TestExportTemplate checks the export and its secret scan: a secret of each
 // scope stops it before the first byte.
 func TestExportTemplate(t *testing.T) {

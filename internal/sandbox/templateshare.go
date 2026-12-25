@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 
+	"github.com/itbm-labs/sandpit/internal/secrets"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/templates/savelayer"
 )
@@ -25,7 +26,7 @@ import (
 // values of all stored secrets, for the placeholders of the sandboxes and
 // for the OAuth placeholders. A finding gives CodeConflict. The error names
 // at most 20 paths, and never a value. When the manager cannot check the
-// image, it writes nothing.
+// image, also because it cannot read a stored secret, it writes nothing.
 func (m *Manager) ExportTemplate(ctx context.Context, key string, w io.Writer) error {
 	return m.impl.exportTemplate(ctx, key, w)
 }
@@ -72,15 +73,26 @@ func (m *manager) shareScanner() (*savelayer.Scanner, error) {
 			return nil, newError(CodeUnavailable, "Correct the secret store, then try again: sandpit doctor",
 				"cannot check the template for secrets, because the secret store does not give its list: %s", cleanText(err.Error(), maxErrText))
 		}
+		var unread []string
 		for _, en := range list {
 			v, err := m.sec.Get(en.Scope, en.Name)
-			if err != nil {
-				// A credential helper that does not answer, or a secret
-				// that is gone. It must not stop each export.
+			switch {
+			case err == nil:
+				ps.addSecret(cleanText(en.Name, 64), v)
+			case errors.Is(err, secrets.ErrNotFound):
+				// The secret is gone.
+			default:
+				// For example a locked keychain, or a credential helper that
+				// does not answer. The image can have the value.
 				m.log.Warn("a secret has no value for the check of a template", "scope", en.Scope, "name", en.Name, "err", err)
-				continue
+				unread = append(unread, cleanText(en.Name, 64)+" ("+cleanText(en.Scope, 64)+")")
 			}
-			ps.addSecret(cleanText(en.Name, 64), v)
+		}
+		if len(unread) > 0 {
+			ps.scanner() // It clears the values.
+			return nil, newError(CodeUnavailable,
+				"Unlock the keychain or the password manager, then try again. If you do not need a secret any more, remove it with: sandpit secret rm",
+				"cannot check the template for secrets, because the daemon cannot read the value of: %s", listNames(unread))
 		}
 	}
 	m.addPlaceholders(&ps, "")

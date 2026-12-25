@@ -415,7 +415,9 @@ configuration of the image for these values:
 - the placeholders of your sandboxes
 
 When it finds one, the command stops and names the files. Nothing leaves the
-host. The daemon cannot find a secret that it does not store. Examine a
+host. The command also stops when the daemon cannot read the value of a stored
+secret, for example because the keychain or the password manager is locked. It
+names these secrets. The daemon cannot find a secret that it does not store. Examine a
 template with private data yourself before you give it to another person.
 
 ### Base disks
