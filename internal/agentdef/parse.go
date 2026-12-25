@@ -138,7 +138,12 @@ func (d *decoder) syntaxError(err error) error {
 		e.Line, _ = strconv.Atoi(m[1])
 		msg = m[2]
 	}
-	e.Msg = termtext.OneLine(strings.TrimPrefix(msg, "yaml: "), 256)
+	msg = strings.TrimPrefix(msg, "yaml: ")
+	if strings.HasPrefix(msg, "mapping values are not allowed") {
+		// The frequent mistake: a shell line such as "echo a: b".
+		msg += `; put a text that has a colon and a space in quotes, or write it on the lines after "|"`
+	}
+	e.Msg = termtext.OneLine(msg, 256)
 	return e
 }
 

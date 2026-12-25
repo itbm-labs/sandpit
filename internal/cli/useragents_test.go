@@ -410,8 +410,15 @@ func TestRunAgentChanged(t *testing.T) {
 	ws := h.workspace("p")
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "mine", Workspace: &ws, State: api.SandboxStateRunning, AgentChanged: ptr(true)})
 	h.srv.AddSandbox(api.Sandbox{Name: "same", Agent: "claude", Workspace: &ws, State: api.SandboxStateRunning})
+	h.srv.AddAgentFile(mineYAML)
 	h.mustRun(0, "run", "mine", ws, "-d")
 	hasAll(t, "stderr", h.errs(), "Warning: the agent file of mine changed after sandbox box was made", "sandpit rm -f box")
+	h.mustRun(0, "agent", "rm", "mine")
+	h.mustRun(0, "run", "mine", ws, "-d")
+	hasAll(t, "stderr", h.errs(), "Warning: the agent file of mine was removed, and sandbox box keeps the values that it was made with")
+	if strings.Contains(h.errs(), "sandpit rm") {
+		t.Errorf("the advice makes no new sandbox: %q", h.errs())
+	}
 	h.mustRun(0, "run", "claude", ws, "-d")
 	if strings.Contains(h.errs(), "changed after") {
 		t.Errorf("stderr %q", h.errs())

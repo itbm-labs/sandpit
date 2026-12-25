@@ -235,6 +235,10 @@ func (a *app) warnAgentChanged(ctx context.Context, c *client.Client, sb *api.Sa
 		sb = nsb
 	}
 	if sb.AgentChanged != nil && *sb.AgentChanged {
+		if _, err := c.Agent(ctx, sb.Agent); client.IsNotFound(err) {
+			a.warnf("the agent file of %s was removed, and sandbox %s keeps the values that it was made with", clean(sb.Agent), clean(sb.Name))
+			return
+		}
 		a.warnf("the agent file of %s changed after sandbox %s was made, and the sandbox keeps the earlier values. To use the new values, remove the sandbox first: sandpit rm -f %s", clean(sb.Agent), clean(sb.Name), clean(sb.Name))
 	}
 }

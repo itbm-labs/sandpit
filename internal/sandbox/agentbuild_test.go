@@ -160,14 +160,17 @@ func TestAgentBuild(t *testing.T) {
 	}
 	te.mustOp(te.m.Remove(bg, sb.ID, true))
 	te.mustOp(te.m.Remove(bg, other.ID, true))
-	te.mi.pruneAgentTemplates("built")
-	if refs := buildRefs(te); !slices.Equal(refs, []string{third.Template.Ref}) {
-		t.Errorf("references %q, want only %s", refs, third.Template.Ref)
-	}
-	te.mustOp(te.m.Remove(bg, third.ID, true))
+	eventually(t, "the removal of the old template", func() bool { return slices.Equal(buildRefs(te), []string{third.Template.Ref}) })
+
+	// Without its agent file, the template goes with its last sandbox.
 	if err := te.m.RemoveAgent("built"); err != nil {
 		t.Fatal(err)
 	}
+	te.mi.pruneAgentTemplates("built")
+	if refs := buildRefs(te); !slices.Equal(refs, []string{third.Template.Ref}) {
+		t.Errorf("references %q, want %s, which a sandbox uses", refs, third.Template.Ref)
+	}
+	te.mustOp(te.m.Remove(bg, third.ID, true))
 	eventually(t, "the removal of the template", func() bool { return len(buildRefs(te)) == 0 })
 
 	// No registry has such a template.

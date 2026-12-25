@@ -199,6 +199,9 @@ template one time, before the first sandbox of the agent.
 - The first command that fails stops the build. The error shows the last
   lines of the output, and it gives the path of the log. The log is
   `agent-builds/NAME.log` in the [state folder](configuration.md#files-and-folders).
+- Install the programs for all users, for example in `/usr/local`. In a
+  sandbox of a root user, the agent does not use the home folder
+  `/home/agent`.
 - Write a fixed version in each line, for example `my-agent@1.2.3`. The
   daemon makes the template again only when a line or the base image
   changes. It then removes the old template when no sandbox uses it.

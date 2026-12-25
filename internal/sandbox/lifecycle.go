@@ -918,8 +918,12 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	// The template that the import of a moved sandbox made goes with it
 	// (move_import.go).
 	m.removeMovedTemplate(sb)
-	// The sandbox can be the last user of a template that lost its tag.
+	// The sandbox can be the last user of a template that lost its tag, or
+	// of the template of an agent file that changed.
 	m.goBackground(m.pruneTemplates)
+	if sb.Definition != nil && sb.Definition.Build != nil {
+		m.goBackground(func() { m.pruneAgentTemplates(sb.Agent) })
+	}
 	return warnings, nil
 }
 

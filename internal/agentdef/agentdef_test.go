@@ -142,6 +142,7 @@ func TestParseErrors(t *testing.T) {
 		"null":           {"null\n", "the file is empty"},
 		"list":           {"- a\n", "agent.yaml:1:1: the file must be a mapping"},
 		"syntax":         {"version: 1\nname: [\n", "agent.yaml:"},
+		"colon":          {"version: 1\nname: mine\nbuild:\n  install:\n    - echo a: b: c\n", "agent.yaml:5: mapping values are not allowed in this context; put a text that has a colon and a space in quotes"},
 		"two documents":  {head + "---\nversion: 1\n", "agent.yaml:5:1: the file must hold only one YAML document"},
 		"no version":     {"name: mine\n", "agent.yaml:1:1: the key version is missing"},
 		"version":        {"version: 2\nname: mine\n", "agent.yaml:1:10: version: this version of Sandpit reads only version: 1"},
