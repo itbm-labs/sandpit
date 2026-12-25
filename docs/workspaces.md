@@ -536,7 +536,9 @@ Apply checks each change again before it writes:
   the file over the target. Thus a host file is never half written.
 - It never writes through a symbolic link, and each parent folder must be
   a real folder on the host.
-- It removes the set-user-ID, set-group-ID and sticky bits.
+- It removes the set-user-ID, set-group-ID and sticky bits of the sandbox. A
+  folder that the host already has keeps its set-group-ID bit, so its new files
+  get the group of the project.
 - It removes a host folder only when it removes each entry in the folder.
   When the host folder has an entry that the diff does not show, the
   change is in conflict.
