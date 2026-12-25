@@ -1454,10 +1454,14 @@ List the built-in credential services.
 sandpit secret services
 ```
 
-Services lists the built-in credential services of the daemon. The PHASE
-column shows the phase of the Sandpit plan that added each service. The
-AVAILABLE column shows "yes" for a service that you can use now. It shows
-"later" for a service that the daemon does not support. Only a later
+Services lists the built-in credential services of the daemon.
+
+The VARIABLES column shows the guest variables that get the placeholder of
+the secret. The HOSTS column shows the hosts that get the real value. The
+INJECTION column shows how the gateway writes the value into a request.
+
+The AVAILABLE column shows "yes" for a service that you can use now. It
+shows "later" for a service that the daemon does not support. Only a later
 version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
@@ -1605,10 +1609,14 @@ List the built-in credential services.
 sandpit services
 ```
 
-Services lists the built-in credential services of the daemon. The PHASE
-column shows the phase of the Sandpit plan that added each service. The
-AVAILABLE column shows "yes" for a service that you can use now. It shows
-"later" for a service that the daemon does not support. Only a later
+Services lists the built-in credential services of the daemon.
+
+The VARIABLES column shows the guest variables that get the placeholder of
+the secret. The HOSTS column shows the hosts that get the real value. The
+INJECTION column shows how the gateway writes the value into a request.
+
+The AVAILABLE column shows "yes" for a service that you can use now. It
+shows "later" for a service that the daemon does not support. Only a later
 version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for

@@ -269,7 +269,7 @@ func TestGitRemoteConnect(t *testing.T) {
 		gotStdin = b
 		io.WriteString(x.Stdout, "0008NAK\n")
 		x.Stdout.Write(b)
-		io.WriteString(x.Stderr, "\x1b[31mred\x1b[0m\r\nline2\x07 \x1b]8;;http://evil.example\x1b\\link\x1b]8;;\x1b\\ \x9b2J\u009b2J‮end")
+		io.WriteString(x.Stderr, "\x1b[31mred\x1b[0m\r\nline2\x07 \x1b]8;;http://evil.example\x1b\\link\x1b]8;;\x1b\\ \x9b2J\u009b2J\u202eend")
 		return 0
 	}
 	h.srv.Unlock()
@@ -442,7 +442,7 @@ func TestGuestText(t *testing.T) {
 		{"\x1b\xe2\x82\xac", "€"},
 		{"utf-8: é中\U0001f600", "utf-8: é中\U0001f600"},
 		{"c1: \u0085\u009b31m\u009d", "c1: 31m"},
-		{"bidi: ‮abc‬⁦x⁩‏", "bidi: abcx"},
+		{"bidi: \u202eabc\u202c\u2066x\u2069\u200f", "bidi: abcx"},
 		{"bad: \xff\xfe\xc3(\xe2\x28\xa1", "bad: (("},
 		{"replacement: �", "replacement: "},
 		{"\x1b]" + strings.Repeat("a", maxGuestString+10) + "shown", strings.Repeat("a", 9) + "shown"},
@@ -839,7 +839,7 @@ func FuzzGitRemoteCommand(f *testing.F) {
 func FuzzGitRemoteStderr(f *testing.F) {
 	for _, s := range []string{
 		"", "text\n", "\x1b[31mred\x1b[0m", "\x1b]0;t\x07", "\x1b]8;;u\x1b\\l", "\xe2\x82", "\xe2\x82\xac",
-		"\u009b31m", "‮", "\x1bP\x1b\x1b\\", "\r\n", "\xff\xfe",
+		"\u009b31m", "\u202e", "\x1bP\x1b\x1b\\", "\r\n", "\xff\xfe",
 	} {
 		f.Add([]byte(s), uint8(1))
 	}

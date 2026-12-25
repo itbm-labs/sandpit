@@ -47,7 +47,7 @@ func hostApp(t *testing.T) (*app, *fakeHost, *harness) {
 	return a, host, h
 }
 
-func commandLines(ps []hostProblem) []string {
+func hostCommands(ps []hostProblem) []string {
 	var out []string
 	for _, p := range ps {
 		for _, c := range p.cmds {
@@ -116,7 +116,7 @@ func TestHostProblemsLinux(t *testing.T) {
 			a, f, _ := hostApp(t)
 			tc.set(a, f)
 			got := a.hostProblems(tc.info)
-			if g, w := strings.Join(commandLines(got), "\n"), strings.Join(tc.want, "\n"); g != w {
+			if g, w := strings.Join(hostCommands(got), "\n"), strings.Join(tc.want, "\n"); g != w {
 				t.Errorf("commands:\n%s\nwant:\n%s", g, w)
 			}
 			for _, p := range got {
@@ -153,7 +153,7 @@ func TestRunscProblem(t *testing.T) {
 	ps = a.hostProblems(nil)
 	want := []string{"runsc: /src/scripts/fetch-runsc.sh -a amd64 /src/bin/gvisor", "runsc: mkdir -p /src/bin/lib/sandpit",
 		"runsc: cp -r /src/bin/gvisor/amd64/runsc /src/bin/gvisor/amd64/gvisor-bin /src/bin/lib/sandpit"}
-	if got := commandLines(ps); strings.Join(got, "\n") != strings.Join(want, "\n") || ps[0].root {
+	if got := hostCommands(ps); strings.Join(got, "\n") != strings.Join(want, "\n") || ps[0].root {
 		t.Errorf("a source folder: %q, %+v", got, ps)
 	}
 	// The daemon finds the new runsc, and the AppArmor profile gets its path.
@@ -211,7 +211,7 @@ func TestApparmorProfile(t *testing.T) {
 	a.probes.executable = func() (string, error) { return "/home/user/.local/bin/sandpit", nil }
 	src := filepath.Join(h.paths.StateDir, "setup", "sandpit.apparmor")
 	ps := a.hostProblems(nil)
-	if got, want := strings.Join(commandLines(ps), "\n"), "apparmor: install -m 0644 "+src+" /etc/apparmor.d/sandpit\napparmor: apparmor_parser -r /etc/apparmor.d/sandpit"; got != want {
+	if got, want := strings.Join(hostCommands(ps), "\n"), "apparmor: install -m 0644 "+src+" /etc/apparmor.d/sandpit\napparmor: apparmor_parser -r /etc/apparmor.d/sandpit"; got != want {
 		t.Fatalf("commands:\n%s\nwant:\n%s", got, want)
 	}
 	if err := ps[0].prepare(); err != nil {
@@ -236,7 +236,7 @@ func TestApparmorProfile(t *testing.T) {
 	// file, with other names.
 	f.files["/etc/apparmor.d/sandpit"] = pkgProfile
 	ps = a.hostProblems(nil)
-	if got := strings.Join(commandLines(ps), "\n"); !strings.Contains(got, " /etc/apparmor.d/sandpit-user\n") {
+	if got := strings.Join(hostCommands(ps), "\n"); !strings.Contains(got, " /etc/apparmor.d/sandpit-user\n") {
 		t.Fatalf("commands:\n%s", got)
 	}
 	if err := ps[0].prepare(); err != nil {
@@ -261,7 +261,7 @@ func TestApparmorProfile(t *testing.T) {
 func TestKVMProblem(t *testing.T) {
 	a, f, h := hostApp(t)
 	p, ok := a.kvmProblem()
-	if !ok || !p.optional || strings.Join(commandLines([]hostProblem{p}), "\n") != "kvm: usermod -aG kvm user" || !strings.Contains(p.after, "Log out") {
+	if !ok || !p.optional || strings.Join(hostCommands([]hostProblem{p}), "\n") != "kvm: usermod -aG kvm user" || !strings.Contains(p.after, "Log out") {
 		t.Errorf("problem %+v, %v", p, ok)
 	}
 	// After the command, the session has the old groups.
@@ -310,7 +310,7 @@ func TestHostProblemsMac(t *testing.T) {
 	version, entitlements = "12.7.6\n", ""
 	ps := a.hostProblems(nil)
 	src := filepath.Join(h.paths.StateDir, "setup", "vz.entitlements")
-	if got, want := strings.Join(commandLines(ps), "\n"), "macos: no command\nentitlement: codesign --force --sign - --entitlements "+src+" /usr/bin/sandpit-vmm"; got != want {
+	if got, want := strings.Join(hostCommands(ps), "\n"), "macos: no command\nentitlement: codesign --force --sign - --entitlements "+src+" /usr/bin/sandpit-vmm"; got != want {
 		t.Fatalf("commands:\n%s\nwant:\n%s", got, want)
 	}
 	if err := ps[1].prepare(); err != nil {

@@ -1,0 +1,37 @@
+# Checks that each commit of a pull request has a Signed-off-by line of its
+# author or committer (scripts/dco-check.sh). CONTRIBUTING.md tells
+# contributors how to add the line.
+#
+# The job runs the script of the pull request with a read-only token and no
+# secrets.
+
+name: DCO
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dco-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dco:
+    name: Sign-off of the commits
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # All commits, because the script lists the commits that are not on the
+      # base branch. filter gets the file contents only when Git needs them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      - name: Check the sign-offs
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: sh scripts/dco-check.sh "$BASE" "$HEAD"

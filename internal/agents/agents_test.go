@@ -36,14 +36,11 @@ func TestBuiltin(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Errorf("not sorted: %v", names)
 	}
-	want := map[string]int{"claude": 1, "codex": 1, "gemini": 1, "shell": 1, "copilot": 2, "opencode": 2, "kiro": 2, "docker-agent": 4}
-	if len(all) != len(want) {
-		t.Errorf("got %v", names)
+	want := []string{"claude", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode", "shell"}
+	if !slices.Equal(names, want) {
+		t.Errorf("got %v, want %v", names, want)
 	}
 	for _, a := range all {
-		if want[a.Name] != a.Phase {
-			t.Errorf("%s: phase %d, want %d", a.Name, a.Phase, want[a.Name])
-		}
 		if a.Template == "" {
 			t.Errorf("%s: no template", a.Name)
 		}
@@ -65,7 +62,6 @@ func TestBuiltin(t *testing.T) {
 		Services:    []string{"anthropic", "aws", "github"},
 		Rules:       []string{"api.anthropic.com:443", "claude.com:443", "platform.claude.com:443", "console.anthropic.com:443"},
 		Env:         map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "IS_SANDBOX": "1"},
-		Phase:       1,
 		OAuth:       &OAuth{Service: "anthropic", Files: claudeFiles},
 		MCP:         claudeMCP,
 		StatePaths: []string{
@@ -109,7 +105,6 @@ func TestBuiltin(t *testing.T) {
 		Services:    []string{"github", "copilot"},
 		Rules:       []string{"api.github.com:443", "**.githubcopilot.com:443", "copilot-proxy.githubusercontent.com:443"},
 		Env:         map[string]string{"COPILOT_ALLOW_ALL": "true", "COPILOT_AUTO_UPDATE": "false", "COPILOT_TELEMETRY_DISABLED": "true"},
-		Phase:       2,
 		MCP:         copilotMCP,
 		available:   true,
 	}
@@ -130,7 +125,6 @@ func TestBuiltin(t *testing.T) {
 			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
 		},
 		Env:       map[string]string{"OPENCODE_DISABLE_AUTOUPDATE": "1"},
-		Phase:     2,
 		MCP:       opencodeMCP,
 		available: true,
 	}
@@ -151,7 +145,6 @@ func TestBuiltin(t *testing.T) {
 			"management.us-east-1.kiro.dev:443", "management.eu-central-1.kiro.dev:443",
 		},
 		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		Phase:     2,
 		MCP:       kiroMCP,
 		available: true,
 	}
@@ -176,7 +169,6 @@ func TestBuiltin(t *testing.T) {
 			"DOCKER_AGENT_HIDE_TELEMETRY_BANNER": "1",
 			"DOCKER_AGENT_NO_TOUR":               "1",
 		},
-		Phase:      4,
 		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
 		available:  true,
 	}

@@ -1,17 +1,26 @@
 # Install Sandpit
 
 This page tells you how to install Sandpit, prepare the host for the gVisor
-and libkrun backends, and start the daemon. On Linux, one command installs
-Sandpit and prepares the computer. See
-[Install with one command](#install-with-one-command). The releases are for Linux
-hosts. The code also has the vz backend for macOS and the openvmm backend
-for Windows. The releases have no macOS or Windows files yet (see
-[macOS](#macos) and [Windows](#windows)). The optional desktop app has its
-own packages (see [Install the desktop app](#install-the-desktop-app)).
+and libkrun backends, and start the daemon.
+
+> **There is no release yet.** The releases page has no files, so the
+> installer script and the packages do not work today. Build Sandpit from
+> source on Linux: follow [Install from source](#install-from-source), then
+> run [`sandpit setup`](#set-up-sandpit). The other parts of this page tell
+> what a release contains and how you install it.
+
+The first release is for Linux hosts. The code also has the vz backend for
+macOS and the openvmm backend for Windows (see [macOS](#macos) and
+[Windows](#windows)). The optional desktop app has its own packages (see
+[Install the desktop app](#install-the-desktop-app)).
 
 ## Install with one command
 
-Run this command as your own user, not with `sudo`:
+There is no release yet, so this section applies only after the first
+release. Until then, use [Install from source](#install-from-source).
+
+On Linux, one command installs Sandpit and prepares the computer. Run it as
+your own user, not with `sudo`:
 
 ```console
 $ curl -fsSL https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh | sh
@@ -499,12 +508,15 @@ PowerShell as an administrator, then restart Windows.
 
 ## Install from a package
 
+There is no release yet, so these steps work only after the first release.
+Until then, use [Install from source](#install-from-source).
+
 The [installer script](#install-with-one-command) does these steps for you.
 To do them yourself, use this section.
 
-Sandpit has no apt or dnf repository yet. The packages are files on the
-GitHub releases page. The packages have no package signature: verify the signed `checksums.txt`
-before you install a package.
+Sandpit has no apt or dnf repository. The packages are files on the
+GitHub releases page. The packages have no package signature: verify the
+signed `checksums.txt` before you install a package.
 
 1. Go to the [releases page](https://github.com/itbm-labs/sandpit/releases).
 2. Download the package for your system and the files `checksums.txt` and
@@ -555,6 +567,9 @@ package needs `glibc` 2.34 or later and `libgcc`. libkrun needs
 `libgcc_s.so.1`.
 
 ## Install from the tarball
+
+There is no release yet. Until then, use
+[Install from source](#install-from-source).
 
 The [installer script](#install-with-one-command) with the option
 `--prefix ~/.local` does the steps of this section for you.
@@ -676,7 +691,8 @@ Build and install them from the source folder. See
 SDK, see [Go SDK](api.md#go-sdk).
 
 - The TypeScript SDK needs Node.js 20.18.1 or later.
-- The Python SDK needs Python 3.11 or later. Its import name is `sandpit`.
+- The Python SDK needs Python 3.11 or later. Its import name is
+  `sandpit_sdk`.
 - The SDKs read `SANDPIT_HOST`, `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and
   `SANDPIT_SSH_COMMAND`, as the CLI does. They do not read the saved hosts
   of `sandpit host add`. See
@@ -1177,6 +1193,20 @@ signatures. Verify one of them:
    ```console
    $ sha256sum --ignore-missing -c checksums.txt
    ```
+
+Each file in `checksums.txt` also has a build provenance attestation. It
+tells which commit and which workflow run made the file. GitHub stores the
+attestations. To check a file, you need the
+[GitHub CLI](https://cli.github.com/) with a login. Give the name of the
+file that you downloaded:
+
+```console
+$ gh attestation verify sandpit_0.1.0_amd64.deb --repo itbm-labs/sandpit \
+    --signer-workflow itbm-labs/sandpit/.github/workflows/release.yml
+```
+
+The command fails when the release workflow of Sandpit did not make the
+file. Do not use the file then.
 
 Each release also has an SBOM (`.sbom.json`, SPDX format) for each archive
 and package.

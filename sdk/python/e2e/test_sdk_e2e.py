@@ -26,8 +26,8 @@ from pathlib import Path
 import anyio
 import pytest
 
-import sandpit
-from sandpit.models import Sandbox
+import sandpit_sdk
+from sandpit_sdk.models import Sandbox
 
 HOST = os.environ.get("SANDPIT_HOST", "")
 TEMPLATE = os.environ.get("SANDPIT_E2E_TEMPLATE") or "alpine:3.22"
@@ -47,8 +47,8 @@ def test_settings() -> None:
 class Daemon:
     """The client, the event stream and the sandbox of the tests."""
 
-    client: sandpit.Client
-    events: sandpit.EventStream
+    client: sandpit_sdk.Client
+    events: sandpit_sdk.EventStream
     name: str
     sandbox: str
     """The ID of the sandbox."""
@@ -59,7 +59,7 @@ def daemon() -> Iterator[Daemon]:
     if HOST == "":
         pytest.skip("SANDPIT_HOST is not set")
     name = f"sdk-py-e2e-{os.getpid()}-{time.time_ns() // 1_000_000:x}"
-    with sandpit.Client.from_env() as c:
+    with sandpit_sdk.Client.from_env() as c:
         c.health()
         with c.events(types=["sandbox.state"]) as events:
             sandbox = name
@@ -75,8 +75,8 @@ def daemon() -> Iterator[Daemon]:
                 # Remove the sandbox also when its start failed.
                 try:
                     c.wait(c.remove_sandbox(sandbox, force=True).id)
-                except sandpit.SandpitError as err:
-                    if not sandpit.is_not_found(err):
+                except sandpit_sdk.SandpitError as err:
+                    if not sandpit_sdk.is_not_found(err):
                         raise
 
 
@@ -129,7 +129,7 @@ def test_copy(daemon: Daemon, tmp_path: Path) -> None:
         tf.addfile(info, io.BytesIO(data))
     daemon.client.copy_to(daemon.sandbox, "/tmp", buf.getvalue())
     with daemon.client.copy_from(daemon.sandbox, "/tmp/sdk-py-e2e.txt") as stream:
-        sandpit.extract_tar(stream, tmp_path, rename="sdk-py-e2e.txt")
+        sandpit_sdk.extract_tar(stream, tmp_path, rename="sdk-py-e2e.txt")
     assert (tmp_path / "sdk-py-e2e.txt").read_bytes() == data
 
 
@@ -146,7 +146,7 @@ def test_async_client(daemon: Daemon) -> None:
     """The async client reaches the same daemon and runs a command."""
 
     async def main() -> None:
-        async with sandpit.AsyncClient.from_env() as c:
+        async with sandpit_sdk.AsyncClient.from_env() as c:
             sb = await c.get_sandbox(daemon.sandbox)
             assert sb.id == daemon.sandbox
             x = await c.create_exec(daemon.sandbox, {"cmd": ["echo", "async"]})

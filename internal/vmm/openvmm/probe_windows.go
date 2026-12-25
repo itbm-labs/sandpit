@@ -46,8 +46,8 @@ func checkWHP() error {
 // job object. The daemon starts the probe in the jail of the helper, so
 // the test boot also shows that openvmm.exe works in that jail.
 func checkJail() error {
-	t, err := windows.OpenCurrentProcessToken()
-	if err != nil {
+	var t windows.Token
+	if err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &t); err != nil {
 		return fmt.Errorf("open the token of the probe: %w", err)
 	}
 	defer t.Close()

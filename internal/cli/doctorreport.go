@@ -260,12 +260,21 @@ func (a *app) hostText() string {
 func (a *app) markdown(r *report) string {
 	var b strings.Builder
 	section := func(name, text string) { fmt.Fprintf(&b, "### %s\n\n%s\n\n", name, text) }
+	hostOS := map[string]string{"linux": "Linux", "darwin": "macOS", "windows": "Windows"}[runtime.GOOS]
 	section("What happened?", "Tell us what you did, what you expected and what happened.")
 	section("Steps to reproduce", "1. ")
-	section(`Output of "sandpit version" and "sandpit doctor"`, fence(r.versionText()+"\n"+r.doctorText()))
-	section("Host operating system and kernel", r.text(a.hostText()))
-	section("Relevant log lines", fence(a.problemLines(r)))
+	section("Part of Sandpit", "For example: Network policy or gateway")
+	section("Backend", "For example: libkrun, gvisor, vz or openvmm")
+	section("Agent", "For example: claude, or no agent")
+	section("Host operating system", hostOS)
+	section("Version of the operating system, and architecture", r.text(a.hostText()))
+	section("How did you install Sandpit?", "For example: from source")
+	section(`Output of "sandpit version"`, fence(r.versionText()))
+	section(`Output of "sandpit doctor"`, fence(r.doctorText()))
+	section("Log lines about the problem", fence(a.problemLines(r)))
 	section("Diagnostics bundle", "Optional: the archive of sandpit doctor --bundle sandpit.tar.gz")
+	section("Before you send the report", "- [ ] I looked for an open issue about the same problem.\n"+
+		"- [ ] I removed secrets and private data from the texts above.")
 	return strings.TrimSuffix(b.String(), "\n")
 }
 

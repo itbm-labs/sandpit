@@ -301,6 +301,17 @@ func (a *app) signalContext(parent context.Context) (context.Context, context.Ca
 	}
 }
 
+// followErr returns the error of a command that follows a stream until
+// Ctrl-C. With follow, Ctrl-C is the usual end of the command and not a
+// failure, also while the command still connects or reads the history. ctx
+// is the context from signalContext.
+func followErr(ctx context.Context, follow bool, err error) error {
+	if follow && ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
+
 // warnf prints a warning to stderr.
 func (a *app) warnf(format string, args ...any) {
 	fmt.Fprintf(a.errOut, "Warning: "+format+"\n", args...)

@@ -509,15 +509,9 @@ signs:
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
-changelog:
-  sort: asc
-  use: github
-  filters:
-    exclude:
-      - "^docs:"
-      - "^test:"
-      - "^ci:"
-
+# The text of the release comes from CHANGELOG.md: release.yml gives the
+# output of scripts/release-notes.sh to GoReleaser with --release-notes. So
+# this file has no "changelog" part.
 release:
   github:
     owner: itbm-labs
@@ -558,6 +552,13 @@ release:
       --certificate-oidc-issuer https://token.actions.githubusercontent.com \
       checksums.txt
     sha256sum --ignore-missing -c checksums.txt
+    ```
+
+    Or check the build provenance of one file with the GitHub CLI:
+
+    ```sh
+    gh attestation verify FILE --repo itbm-labs/sandpit \
+      --signer-workflow itbm-labs/sandpit/.github/workflows/release.yml
     ```
 
     ## Source code of the guest kernel and mke2fs

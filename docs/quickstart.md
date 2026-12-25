@@ -16,16 +16,9 @@ same.
 
 ## Before you start
 
-1. On Linux, install Sandpit with this command:
-
-   ```console
-   $ curl -fsSL https://github.com/itbm-labs/sandpit/releases/latest/download/install.sh | sh
-   ```
-
-   For other systems and other ways, see [Install](install.md).
-
-2. The installer offers to prepare your computer. If you said no, run setup
-   yourself:
+1. Install Sandpit. There is no release yet, so build it from source on
+   Linux. See [Install from source](install.md#install-from-source).
+2. Prepare your computer:
 
    ```console
    $ sandpit setup
@@ -497,10 +490,10 @@ See [Remote daemons](remote.md).
 
 ## Use Sandpit in PowerShell on Windows
 
-The releases do not contain files for Windows yet. To build and install
-Sandpit on Windows, see [Windows](install.md#windows). Most steps on this
-page are the same in PowerShell. In the examples of this section, `>` is
-the PowerShell prompt.
+There is no package for Windows yet. To build and install Sandpit on
+Windows, see [Windows](install.md#windows). Most steps on this page are the
+same in PowerShell. In the examples of this section, `>` is the PowerShell
+prompt.
 
 1. Open PowerShell as your user. Do not use a terminal with administrator
    rights.

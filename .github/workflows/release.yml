@@ -1,4 +1,4 @@
-# Release of Sandpit. A tag v* starts this workflow. It has eleven jobs:
+# Release of Sandpit. A tag v* starts this workflow. It has thirteen jobs:
 #
 #   1. guest: .github/workflows/guest.yml builds the guest artefacts of
 #      the microVM backends for amd64 and arm64, or gets them from its
@@ -43,10 +43,11 @@
 #   7. release: GoReleaser builds the tarballs and the .deb and .rpm
 #      packages with the guest artefacts, writes checksums.txt and the
 #      SBOMs, signs checksums.txt with cosign (keyless, Sigstore), and
-#      publishes a GitHub release. When the secret SANDPIT_RELEASE_KEY
-#      exists, it also signs checksums.txt with this OpenSSH key
-#      (scripts/release-key.sh). The release also has the installer
-#      (scripts/install.sh), the GPL source
+#      publishes a GitHub release with the text of CHANGELOG.md for this
+#      version (scripts/release-notes.sh). When the secret
+#      SANDPIT_RELEASE_KEY exists, it also signs checksums.txt with this
+#      OpenSSH key (scripts/release-key.sh). The release also has the
+#      installer (scripts/install.sh), the GPL source
 #      archive of the guest artefacts (packaging/guest/build-source.sh),
 #      the macOS tarball when the darwin job ran, the Windows installers
 #      and winget manifests when the windows job ran, and the desktop
@@ -76,6 +77,18 @@
 #      the trusted publishers exist on npmjs.com and on PyPI (docs/sdks.md
 #      tells how). Then they set the repository variable
 #      SANDPIT_RELEASE_SDK to "true". The SDK jobs get no secret.
+#  12. attest: after the release, it makes the build provenance attestation
+#      of all files in checksums.txt (actions/attest). The attestation says
+#      which commit and which run of this workflow made each file. GitHub
+#      stores it, and "gh attestation verify" checks a file against it. It
+#      is a separate job, so that a maintainer can run it again when
+#      Sigstore is not available. GoReleaser cannot run two times for one
+#      release.
+#  13. check: it runs before all other jobs (scripts/release-check.sh). It
+#      stops the release when CHANGELOG.md has no section for the version,
+#      or when a page still says that there is no release. When the SDK jobs
+#      are on, it also looks for pages that say that the SDK packages are
+#      not published.
 #
 # The release job runs in an Ubuntu 22.04 container, pinned by digest.
 # sandpit-vmm is a cgo build, and it needs the glibc version of the build
@@ -98,8 +111,27 @@ permissions:
   contents: read
 
 jobs:
+  check:
+    name: Changelog and documentation
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the changelog and the documentation
+        env:
+          SDK_JOBS: ${{ vars.SANDPIT_RELEASE_SDK }}
+        run: |
+          set -eu
+          if [ "$SDK_JOBS" = true ]; then
+            set -- --sdk
+          fi
+          sh scripts/release-check.sh "$@" "$GITHUB_REF_NAME"
+
   guest:
     name: Guest artefacts
+    needs: check
     uses: ./.github/workflows/guest.yml
     permissions:
       contents: read
@@ -249,6 +281,7 @@ jobs:
 
   openvmm:
     name: openvmm.exe (${{ matrix.arch }})
+    needs: check
     # Off until the openvmm backend is ready (see the top of this file).
     if: vars.SANDPIT_RELEASE_WINDOWS == 'true'
     runs-on: windows-2025
@@ -602,6 +635,7 @@ jobs:
 
   desktop-linux-packages:
     name: Desktop app packages (linux/${{ matrix.arch }})
+    needs: check
     # Off until the desktop app is ready (see the top of this file).
     if: vars.SANDPIT_RELEASE_DESKTOP == 'true'
     runs-on: ${{ matrix.runner }}
@@ -994,17 +1028,51 @@ jobs:
           SANDPIT_RELEASE_KEY: ${{ secrets.SANDPIT_RELEASE_KEY }}
         run: scripts/release-key.sh prepare "$RUNNER_TEMP/release-key" >> "$GITHUB_ENV"
 
+      # GoReleaser refuses a checkout with new files, but Git ignores bin/.
+      - name: Write the release notes
+        run: |
+          set -eu
+          mkdir -p bin
+          sh scripts/release-notes.sh "$GITHUB_REF_NAME" > bin/release-notes.md
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.20.3
-          args: release --clean
+          args: release --clean --release-notes=bin/release-notes.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # The attest job reads the names and the digests of the files.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandpit-checksums
+          path: dist/checksums.txt
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Remove the release key
         if: always()
         run: rm -f "$RUNNER_TEMP/release-key"
+
+  attest:
+    name: Build provenance
+    needs: release
+    # The release job needs jobs that can be off, so "if" checks its result.
+    if: ${{ !cancelled() && needs.release.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      # Get the OIDC token for the signing certificate of Sigstore.
+      id-token: write
+      # Store the attestation in the repository.
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandpit-checksums
+          path: checksums
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-checksums: checksums/checksums.txt
 
   desktop-update-manifest:
     name: Desktop app update manifests
@@ -1118,6 +1186,7 @@ jobs:
   # the SDK files and builds the packages from them.
   sdk-build:
     name: SDK packages
+    needs: check
     if: vars.SANDPIT_RELEASE_SDK == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30

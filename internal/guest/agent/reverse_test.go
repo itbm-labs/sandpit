@@ -259,7 +259,6 @@ func TestPortReverseQueue(t *testing.T) {
 	// The daemon ends the call before a guest program connects.
 	cancelReverse(t, mustReverse(t, g, guestproto.ReverseTCP, port))
 
-	var conns []net.Conn
 	for i := range 2 {
 		c, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
@@ -267,7 +266,6 @@ func TestPortReverseQueue(t *testing.T) {
 		}
 		defer c.Close()
 		fmt.Fprintf(c, "conn %d", i)
-		conns = append(conns, c)
 	}
 	for i := range 2 {
 		st := mustReverse(t, g, guestproto.ReverseTCP, port)

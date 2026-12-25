@@ -18,7 +18,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from conftest import TS_TESTDATA
-from sandpit import (
+from sandpit_sdk import (
     DaemonHost,
     HostError,
     dial_stdio_args,

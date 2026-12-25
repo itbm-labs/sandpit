@@ -50,6 +50,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+//lint:file-ignore SA1019 The gateway passes the roots and the sampling of MCP on while the go-sdk has them.
+
 // Sandbox is the sandbox of a guest client.
 type Sandbox struct {
 	// ID is the ID of the sandbox. A new ID for the same name gives a new

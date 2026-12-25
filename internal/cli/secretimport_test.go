@@ -21,10 +21,10 @@ func importHarness(t *testing.T) (*harness, *fakeHost) {
 	host.run = func(string, ...string) (string, error) { return "", errors.New("exit status 1") }
 	h.probes = host.probes(t)
 	h.srv.Services = append(h.srv.Services,
-		api.Service{Name: "aws", Env: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, Phase: 2, Available: ptr(true)},
-		api.Service{Name: "copilot", Env: []string{"COPILOT_GITHUB_TOKEN"}, Phase: 2, Available: ptr(true)},
-		api.Service{Name: "groq", Env: []string{"GROQ_API_KEY"}, Phase: 1},
-		api.Service{Name: "xai", Env: []string{"XAI_API_KEY"}, Phase: 1, Available: ptr(false)})
+		api.Service{Name: "aws", Env: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"}, Available: ptr(true)},
+		api.Service{Name: "copilot", Env: []string{"COPILOT_GITHUB_TOKEN"}, Available: ptr(true)},
+		api.Service{Name: "groq", Env: []string{"GROQ_API_KEY"}},
+		api.Service{Name: "xai", Env: []string{"XAI_API_KEY"}, Available: ptr(false)})
 	return h, host
 }
 
@@ -198,7 +198,7 @@ func TestSecretImportNames(t *testing.T) {
 // login is never a key.
 func TestSecretImportAgentFiles(t *testing.T) {
 	h, host := importHarness(t)
-	h.srv.Services = append(h.srv.Services, api.Service{Name: "google", Env: []string{"GEMINI_API_KEY"}, Phase: 1,
+	h.srv.Services = append(h.srv.Services, api.Service{Name: "google", Env: []string{"GEMINI_API_KEY"},
 		LoginMethods: &[]api.SecretLoginMethod{api.SecretLoginMethodBrowser}})
 	h.file(".codex/auth.json", `{"OPENAI_API_KEY":"sk-test-from-login","tokens":{"refresh_token":"rt-test"}}`)
 	h.file(".claude/.credentials.json", `{"claudeAiOauth":{"accessToken":"at-test","refreshToken":"rt-test"}}`)
