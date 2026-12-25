@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -600,9 +601,13 @@ func (s *session) pump(f *os.File, typ byte) {
 	defer s.readers.Done()
 	defer recoverLog(s.log, "exec output")
 	defer f.Close()
+	var r io.Reader = f
+	if s.tty {
+		r = newJoinReader(f)
+	}
 	buf := make([]byte, maxChunk)
 	for {
-		n, err := f.Read(buf)
+		n, err := r.Read(buf)
 		if n > 0 {
 			if s.activity != nil {
 				s.activity.Add(1)

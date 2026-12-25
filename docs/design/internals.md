@@ -2897,6 +2897,10 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
   It keeps running when no client is attached. Output goes to a 256 KiB ring
   buffer, and a new attach gets the buffer first.
 - An exec with `detach: false` starts at its first attach.
+- In a TTY session, the guest agent joins the small pieces of continuous
+  output (`joinReader`), because each piece costs a frame through the daemon.
+  The first output after a pause goes out at once. Output that comes directly
+  after other output waits for at most 2 ms.
 - The attach bridge of the daemon writes to the WebSocket with no time
   limit: a slow client slows the guest stream down (flow control), and the
   guest agent drops a client after 2 minutes with no progress or 8 MiB of
