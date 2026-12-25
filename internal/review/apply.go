@@ -397,7 +397,8 @@ func validDigest(s string) bool {
 //     change of only the permission bits of a file changes the mode of the
 //     open file, or writes the file again when it has more than one hard
 //     link.
-//  5. It sets the permission bits of the other folders, deepest first.
+//  5. It sets the permission bits of the other folders, deepest first. A
+//     folder that the host had keeps its setgid bit.
 //
 // All host access goes through root, and each parent folder is opened one
 // name at a time: Apply never writes through a symbolic link. When the
@@ -1420,13 +1421,9 @@ func (a *applier) run() error {
 	}
 	slices.SortFunc(early, func(x, y *item) int { return -deeperFirst(x.path, y.path) })
 	for _, it := range early {
-		var keep fs.FileMode
-		if it.action == ActionMkdir {
-			// The files of step 4 get the group of a new folder in a
-			// folder with the setgid bit.
-			keep = fs.ModeSetgid
-		}
-		if err := a.step(it, func(it *item) error { return a.dirMode(it, keep) }); err != nil {
+		// The files of step 4 get the group of a folder with the setgid
+		// bit.
+		if err := a.step(it, func(it *item) error { return a.dirMode(it, fs.ModeSetgid) }); err != nil {
 			return err
 		}
 	}
@@ -1472,7 +1469,12 @@ func (a *applier) run() error {
 	}
 	slices.SortFunc(dirModes, func(x, y *item) int { return deeperFirst(x.path, y.path) })
 	for _, it := range dirModes {
-		if err := a.step(it, func(it *item) error { return a.dirMode(it, 0) }); err != nil {
+		var keep fs.FileMode
+		if it.action == ActionChmod {
+			// The host gave this folder its setgid bit.
+			keep = fs.ModeSetgid
+		}
+		if err := a.step(it, func(it *item) error { return a.dirMode(it, keep) }); err != nil {
 			return err
 		}
 	}
@@ -2067,8 +2069,13 @@ func (a *applier) recordBase(it *item) {
 	b := Base{Digest: DigestAbsent, After: nanos(a.now)}
 	if n := c.New; n != nil {
 		b.Type, b.Mode, b.Size = n.Type, UnixMode(n.Mode.Perm()), n.Size
-		if !hostModes && c.Old != nil {
+		switch {
+		case c.Old == nil:
+		case !hostModes:
 			b.Mode = UnixMode(c.Old.Mode)
+		case n.Type == TypeDir && c.Old.Type == TypeDir:
+			// dirMode keeps the setgid bit of the host folder.
+			b.Mode = UnixMode(n.Mode.Perm() | c.Old.Mode&fs.ModeSetgid)
 		}
 		switch n.Type {
 		case TypeFile:

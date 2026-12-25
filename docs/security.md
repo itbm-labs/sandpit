@@ -447,7 +447,8 @@ only when you apply a change. See [Review mode](workspaces.md#review-mode).
 - Apply writes each file to a temporary name (`.sandpit-apply-…`), checks
   its SHA-256 against the list of the sandbox, and then renames it over
   the target. It never writes through a symbolic link.
-- Apply removes the set-user-ID, set-group-ID and sticky bits.
+- Apply removes the set-user-ID, set-group-ID and sticky bits of the sandbox. A
+  folder that the host already has keeps only its own set-group-ID bit.
 - The CLI sends the digests of the changes that you saw. When the sandbox
   changed an entry after that, the change is in conflict, also with
   `--overwrite`. So apply never writes a version that you did not see.

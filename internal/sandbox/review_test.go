@@ -20,6 +20,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/itbm-labs/sandpit/internal/workspace"
@@ -342,6 +343,54 @@ func TestGitGuardBaselineAfterRestart(t *testing.T) {
 		return os.IsNotExist(err)
 	})
 	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+}
+
+// A start with no template on the host does not tell the user first to remove
+// the sandbox, which can have the only copy of the work. The command of the
+// advice works for the stopped sandbox.
+func TestStartTemplateGone(t *testing.T) {
+	te := newTestEnv(t, withReviewReader)
+	sb, ws, u := reviewBox(te, "proj")
+	u.file("a.txt", "agent\n")
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	e, _ := te.mi.lookup(sb.ID)
+	ref := sb.Template.Ref
+	fails := func(message string) {
+		t.Helper()
+		o := te.wait(mustOpStart(t, te, sb.ID))
+		if o.State != OpFailed || o.Err.Code != CodeConflict || !strings.Contains(o.Err.Message, message) {
+			t.Fatalf("start: %+v", o.Err)
+		}
+		save, remove := strings.Index(o.Err.Hint, "run: sandpit apply "+sb.Name+". A remove of the sandbox deletes the work"), strings.Index(o.Err.Hint, "sandpit rm "+sb.Name)
+		if save < 0 || remove < save || strings.Contains(o.Err.Hint, "template pull") {
+			t.Fatalf("hint = %q", o.Err.Hint)
+		}
+	}
+	gone := "sha256:" + hexSum("gone")
+	te.mi.update(e, func(s *Sandbox) { s.Template.Digest = gone })
+	fails("the reference now names another image")
+	te.mi.update(e, func(s *Sandbox) { s.Template.Ref = personalRepo + "x:1" })
+	fails("the image with the personal setup")
+	if res, err := te.m.Apply(bg, sb.Name, review.ApplyRequest{}); err != nil || res.Applied != 1 || readText(t, filepath.Join(ws, "a.txt")) != "agent\n" {
+		t.Fatalf("apply = %+v, %v", res, err)
+	}
+
+	clone := &CloneState{Ready: true, Head: "abc", CheckedAt: time.Now()}
+	for _, tc := range []struct {
+		sb        Sandbox
+		has, none string
+	}{
+		{Sandbox{Mode: ModeDirect, Template: TemplateRef{Ref: "docker.io/library/debian:13", Digest: gone}}, "sandpit template pull docker.io/library/debian:13@" + gone + ". A remove", "apply"},
+		{Sandbox{Mode: ModeDirect, Template: TemplateRef{Ref: ref, Digest: gone}}, "A remove", "template pull"},
+		{Sandbox{Mode: ModeReview, Backend: "other"}, "cannot read the changes of review mode before the sandbox starts", "apply"},
+		{Sandbox{Mode: ModeClone, Clone: clone}, "run: sandpit diff box. A remove", "apply"},
+		{Sandbox{Mode: ModeClone, Clone: &CloneState{}}, "A remove", "sandpit diff"},
+	} {
+		tc.sb.Name = "box"
+		if h := te.mi.templateGoneHint(&tc.sb); !strings.Contains(h, tc.has) || strings.Contains(h, tc.none) || !strings.Contains(h, "sandpit rm box") {
+			t.Errorf("%s %s: hint = %q", tc.sb.Mode, tc.sb.Template.Ref, h)
+		}
+	}
 }
 
 // A start with a missing mount source tells how to keep the sandbox: an

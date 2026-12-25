@@ -1367,6 +1367,38 @@ func TestApplyNewFolderModeWhileWriting(t *testing.T) {
 	}
 }
 
+// A new mode of a host folder does not remove its setgid bit, so the new files
+// in it get the group of the project.
+func TestApplyKeepsHostSetgid(t *testing.T) {
+	needUnix(t)
+	h := newHost(t).file("d/a", "a\n", 0o644).file("ro/a", "a\n", 0o644)
+	for _, p := range []string{"d", "ro"} {
+		if err := os.Chmod(filepath.Join(h.dir, p), 0o755|fs.ModeSetgid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if h.mode("d") != 0o2755 {
+		t.Skip("the host does not keep the setgid bit of a folder")
+	}
+	t.Cleanup(func() { _ = os.Chmod(filepath.Join(h.dir, "ro"), 0o700) })
+	u := newUpper().dir("d", 0o775).file("d/new", "n\n", 0o644).dir("ro", 0o555)
+	st := &State{}
+	res, _ := runApply(t, h, u, ApplyRequest{}, st)
+	checkItems(t, res, map[string]string{"d": "chmod applied", "d/new": "write applied", "ro": "chmod applied"})
+	if h.mode("d") != 0o2775 || h.mode("ro") != 0o2555 {
+		t.Errorf("modes %04o %04o", h.mode("d"), h.mode("ro"))
+	}
+	// The kept bit is no new change, and no conflict for the next mode.
+	if d := compare(t, h, u, CompareOptions{State: st}); len(d.Changes) != 0 {
+		t.Errorf("changes after the apply: %+v", d.Changes)
+	}
+	res, _ = runApply(t, h, newUpper().dir("d", 0o750), ApplyRequest{}, st)
+	checkItems(t, res, map[string]string{"d": "chmod applied"})
+	if h.mode("d") != 0o2750 {
+		t.Errorf("mode %04o after the second apply", h.mode("d"))
+	}
+}
+
 func TestApplyFolderModeOrder(t *testing.T) {
 	needUnix(t)
 	h := newHost(t).file("ro/a", "a\n", 0o644).mkdir("ro", 0o555).file("w/a", "a\n", 0o644)

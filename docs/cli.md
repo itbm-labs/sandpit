@@ -556,7 +556,8 @@ For review mode, it is the number of changes that you did not apply. For
 clone mode, it is the number of commits that you did not merge, of files that
 are not committed and of Git stash entries. The numbers come from the last
 check: a diff, an apply, the end of an agent session or a stop. "not checked"
-is for a stopped clone that the daemon could not check.
+is for a stopped sandbox whose work the daemon did not check, for example a
+fork that did not start yet.
 
 The column ALERTS is there when a sandbox changed something that can run code
 on the host. It is the number of open alerts: see them with sandpit guard ls.
@@ -725,7 +726,8 @@ sandpit-NAME/* with commits that you did not merge stay.
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
 from the last check of the changes: a diff, an apply or a stop. Rm also asks
-when Sandpit could not count the changes at the stop.
+when Sandpit did not count the changes, for example in a fork that did not
+start yet.
 
 Rm also asks first when the sandbox has checkpoints that you made (sandpit
 checkpoint). They are lost with the sandbox.
@@ -1527,7 +1529,9 @@ on stderr that tells how many there are:
 
 Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
-get a warning on stderr.
+get a warning on stderr. Diff names the first 20 changes of each kind, and
+then gives the number of the others. --name-status and --format json show
+all of them.
 
 In review mode, diff needs a running sandbox. For the gvisor backend, diff
 also works on a stopped sandbox.
