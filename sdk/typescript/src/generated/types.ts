@@ -152,6 +152,9 @@ export type KitSelection = components["schemas"]["KitSelection"];
 /** The schema KitWidening of the API. */
 export type KitWidening = components["schemas"]["KitWidening"];
 
+/** The schema ListeningPort of the API. */
+export type ListeningPort = components["schemas"]["ListeningPort"];
+
 /** The schema LoginCode of the API. */
 export type LoginCode = components["schemas"]["LoginCode"];
 

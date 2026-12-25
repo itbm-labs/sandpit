@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
     from ..models.display_size import DisplaySize
+    from ..models.listening_port import ListeningPort
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -86,6 +87,11 @@ class Sandbox:
         agent_session (AgentSession | Unset):
         services (list[str] | Unset): Credential services with a placeholder in this sandbox.
         ports (list[Port] | Unset): The published ports of the sandbox, with their live state.
+        listening_ports (list[ListeningPort] | Unset): The TCP ports that programs in the running sandbox listen on,
+            sorted by port, also the ports that are not published. Not set
+            when no program listens, and when the guest agent of the sandbox
+            is too old to report them. The data comes from the guest: do not
+            trust it.
         clone (CloneInfo | Unset): The clone of a sandbox in `clone` mode. Set only in `clone` mode.
         ssh_agent (SSHAgentConfig | Unset): SSH agent forwarding for a sandbox. The settings are fixed when the
             sandbox is created. The guest gets `SSH_AUTH_SOCK`, and sees only the
@@ -125,6 +131,7 @@ class Sandbox:
     agent_session: AgentSession | Unset = UNSET
     services: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
+    listening_ports: list[ListeningPort] | Unset = UNSET
     clone: CloneInfo | Unset = UNSET
     ssh_agent: SSHAgentConfig | Unset = UNSET
     display: DisplaySize | Unset = UNSET
@@ -204,6 +211,13 @@ class Sandbox:
                 ports_item = ports_item_data.to_dict()
                 ports.append(ports_item)
 
+        listening_ports: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.listening_ports, Unset):
+            listening_ports = []
+            for listening_ports_item_data in self.listening_ports:
+                listening_ports_item = listening_ports_item_data.to_dict()
+                listening_ports.append(listening_ports_item)
+
         clone: dict[str, Any] | Unset = UNSET
         if not isinstance(self.clone, Unset):
             clone = self.clone.to_dict()
@@ -274,6 +288,8 @@ class Sandbox:
             field_dict["services"] = services
         if ports is not UNSET:
             field_dict["ports"] = ports
+        if listening_ports is not UNSET:
+            field_dict["listening_ports"] = listening_ports
         if clone is not UNSET:
             field_dict["clone"] = clone
         if ssh_agent is not UNSET:
@@ -298,6 +314,7 @@ class Sandbox:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.listening_port import ListeningPort  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -385,6 +402,15 @@ class Sandbox:
 
                 ports.append(ports_item)
 
+        _listening_ports = d.pop("listening_ports", UNSET)
+        listening_ports: list[ListeningPort] | Unset = UNSET
+        if _listening_ports is not UNSET:
+            listening_ports = []
+            for listening_ports_item_data in _listening_ports:
+                listening_ports_item = ListeningPort.from_dict(listening_ports_item_data)
+
+                listening_ports.append(listening_ports_item)
+
         _clone = d.pop("clone", UNSET)
         clone: CloneInfo | Unset
         if isinstance(_clone, Unset):
@@ -459,6 +485,7 @@ class Sandbox:
             agent_session=agent_session,
             services=services,
             ports=ports,
+            listening_ports=listening_ports,
             clone=clone,
             ssh_agent=ssh_agent,
             display=display,

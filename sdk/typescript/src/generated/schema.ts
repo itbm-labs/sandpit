@@ -342,6 +342,13 @@ export interface paths {
          *     the host port at once. When the sandbox is stopped, the daemon opens
          *     the host port at the next start.
          *
+         *     With `host_port` 0, the daemon selects a free host port: the number
+         *     of the guest port when it is free, else a port from the system. The
+         *     answer has the host port. The daemon keeps it in the record, so the
+         *     host port stays the same when the sandbox or the daemon starts again.
+         *     When the guest port already has a record with the same host address,
+         *     the answer is that record.
+         *
          *     A publish that is identical to a record gives `201` and the record
          *     again. If the port of that record has the state `failed`, the daemon
          *     tries to open it again. The daemon ignores the read-only fields in the
@@ -760,7 +767,8 @@ export interface paths {
          *     continue after a sequence number. The event types are
          *     `sandbox.state`, `network.decision`, `approval.requested`,
          *     `approval.resolved`, `alert`, `operation`, `port.state`,
-         *     `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+         *     `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+         *     `oauth.login`,
          *     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
          *     `org.policy`, `display.connected` and `display.disconnected`.
          *
@@ -772,6 +780,12 @@ export interface paths {
          *     `port.state` tells that a published port changed its state. Its data
          *     has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
          *     `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+         *
+         *     `port.listen` tells that a program in a sandbox started or stopped
+         *     to listen on a TCP port. The port is not published because of it.
+         *     Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+         *     `process` and `agent`, as in `ListeningPort`. The data comes from
+         *     the guest.
          *
          *     `ssh.signature` tells the result of a signature request through the
          *     forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -2026,6 +2040,52 @@ export interface components {
             };
             agent_args?: string[];
             /**
+             * @description Guest ports to publish on the host, as for `POST
+             *     /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
+             *     before it pulls the template, so a host port that is in use
+             *     fails the create at once. With `host_port` 0, the daemon selects
+             *     a free host port. When the request finds a sandbox that exists,
+             *     the daemon publishes the ports that are missing.
+             */
+            ports?: components["schemas"]["Port"][];
+            /**
+             * @description The folder where the agent, and the commands with no folder,
+             *     start: an absolute path in the sandbox, or a path in the
+             *     workspace, for example `packages/api`. The default is the
+             *     workspace. A folder of the host must exist. The sandbox makes
+             *     another folder that does not exist. This value does not change
+             *     after the create.
+             */
+            workdir?: string;
+            /**
+             * @description When the daemon pulls the template. `missing` pulls it when the
+             *     host does not have it. `always` pulls it each time, and the
+             *     create fails when the pull fails. `never` does not pull it: the
+             *     create fails with `not_found` when the host does not have it.
+             *     The daemon never pulls an official agent template. A sandbox
+             *     with kits has no pull policy, and a request that finds a sandbox
+             *     that exists pulls nothing.
+             * @default missing
+             * @enum {string}
+             */
+            pull?: "missing" | "always" | "never";
+            /**
+             * @description Hosts that the sandbox can connect to, as in a network rule, for
+             *     example `api.example.com`, `*.example.com` or
+             *     `10.1.2.3:22`. The daemon adds one policy rule for each host,
+             *     with the scope of the sandbox and the source `user`, before the
+             *     first start. For a sandbox that exists, it adds the rules that
+             *     are missing. This field needs the `admin` scope, as a policy
+             *     rule does.
+             */
+            allow_network?: string[];
+            /**
+             * @description Hosts that the sandbox cannot connect to. The daemon adds the
+             *     policy rules as for `allow_network`. A deny rule needs no
+             *     `admin` scope here, because it only takes access away.
+             */
+            deny_network?: string[];
+            /**
              * @description Labels of the sandbox, for tools such as `sandpit env up`. A
              *     sandbox has at most 32 labels. A key has 1 to 128 characters:
              *     lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -2145,6 +2205,14 @@ export interface components {
             services?: string[];
             /** @description The published ports of the sandbox, with their live state. */
             ports?: components["schemas"]["Port"][];
+            /**
+             * @description The TCP ports that programs in the running sandbox listen on,
+             *     sorted by port, also the ports that are not published. Not set
+             *     when no program listens, and when the guest agent of the sandbox
+             *     is too old to report them. The data comes from the guest: do not
+             *     trust it.
+             */
+            listening_ports?: components["schemas"]["ListeningPort"][];
             clone?: components["schemas"]["CloneInfo"];
             ssh_agent?: components["schemas"]["SSHAgentConfig"];
             /** @description The screen size of the virtual display. Not set for a sandbox with no display. */
@@ -2245,11 +2313,14 @@ export interface components {
         Port: {
             /**
              * @description The host address, an IPv4 or IPv6 address. The default is
-             *     `127.0.0.1`, so only programs on the host can connect. An address
-             *     that is not a loopback address lets other computers connect.
+             *     `127.0.0.1`, so only programs on the host can connect. In a
+             *     request, `localhost` is also correct: it is `127.0.0.1`. An
+             *     address that is not a loopback address lets other computers
+             *     connect.
              * @default 127.0.0.1
              */
             host_ip?: string;
+            /** @description The host port. In a request, 0 means that the daemon selects a free host port. It is never 0 in an answer. */
             host_port: number;
             /** @description The TCP port in the guest. The guest agent connects to it on the loopback address of the guest. */
             guest_port: number;
@@ -2267,6 +2338,34 @@ export interface components {
             readonly created_at?: string;
             /** @description The number of open connections through the port. */
             readonly connections?: number;
+            /**
+             * @description True when the daemon published the port itself, because a program
+             *     in the sandbox listens on it (`ports.auto_publish`). The daemon
+             *     removes the port when the program or the sandbox stops. A publish
+             *     of the same port keeps it.
+             */
+            readonly auto?: boolean;
+        };
+        /**
+         * @description A TCP port that a program in a running sandbox listens on, and that a
+         *     published port can reach.
+         */
+        ListeningPort: {
+            /** @description The TCP port in the guest. */
+            guest_port: number;
+            /**
+             * @description The name of the program, for example `node`. Not set when the
+             *     guest agent cannot tell it. It has no control character.
+             */
+            process?: string;
+            /**
+             * @description True when the coding agent itself listens on the port, for
+             *     example for its login. The daemon never publishes such a port
+             *     itself.
+             */
+            agent?: boolean;
+            /** @description True when the sandbox publishes the guest port. */
+            published: boolean;
         };
         /** @enum {string} */
         Preset: "allow-all" | "balanced" | "deny-all";
@@ -2545,7 +2644,10 @@ export interface components {
         };
         Template: {
             id: string;
+            /** @description The newest name of the template, or its digest when it has no name. */
             ref: string;
+            /** @description All names of the template, `ref` included. */
+            refs?: string[];
             digest: string;
             /** Format: int64 */
             size_bytes: number;
@@ -2953,6 +3055,15 @@ export interface components {
             };
             /** @description True when new sandboxes get the MCP gateway (`mcp.gateway`). */
             mcp_gateway?: boolean;
+            /**
+             * @description What happens with a port that a program in a sandbox listens on
+             *     and that is not published (`ports.auto_publish`). With `off`, a
+             *     client can show the port. With `ask`, a client asks the user if
+             *     the daemon must publish the port. With `on`, the daemon publishes
+             *     the port itself.
+             * @enum {string}
+             */
+            readonly ports_auto_publish?: "off" | "ask" | "on";
         };
         DaemonSettingsUpdate: {
             /** @description The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`. */
@@ -4410,8 +4521,8 @@ export interface operations {
             };
             /**
              * @description `invalid_argument`: a port is out of range, the protocol is not
-             *     `tcp`, the host address is not an IP address, or the host has no
-             *     such address.
+             *     `tcp`, the host address is not an IP address or `localhost`, or
+             *     the host has no such address.
              */
             400: {
                 headers: {

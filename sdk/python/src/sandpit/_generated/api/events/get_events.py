@@ -78,7 +78,8 @@ def sync_detailed(
     continue after a sequence number. The event types are
     `sandbox.state`, `network.decision`, `approval.requested`,
     `approval.resolved`, `alert`, `operation`, `port.state`,
-    `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+    `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+    `oauth.login`,
     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
     `org.policy`, `display.connected` and `display.disconnected`.
 
@@ -90,6 +91,12 @@ def sync_detailed(
     `port.state` tells that a published port changed its state. Its data
     has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
     `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+
+    `port.listen` tells that a program in a sandbox started or stopped
+    to listen on a TCP port. The port is not published because of it.
+    Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+    `process` and `agent`, as in `ListeningPort`. The data comes from
+    the guest.
 
     `ssh.signature` tells the result of a signature request through the
     forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -203,7 +210,8 @@ def sync(
     continue after a sequence number. The event types are
     `sandbox.state`, `network.decision`, `approval.requested`,
     `approval.resolved`, `alert`, `operation`, `port.state`,
-    `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+    `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+    `oauth.login`,
     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
     `org.policy`, `display.connected` and `display.disconnected`.
 
@@ -215,6 +223,12 @@ def sync(
     `port.state` tells that a published port changed its state. Its data
     has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
     `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+
+    `port.listen` tells that a program in a sandbox started or stopped
+    to listen on a TCP port. The port is not published because of it.
+    Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+    `process` and `agent`, as in `ListeningPort`. The data comes from
+    the guest.
 
     `ssh.signature` tells the result of a signature request through the
     forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -323,7 +337,8 @@ async def asyncio_detailed(
     continue after a sequence number. The event types are
     `sandbox.state`, `network.decision`, `approval.requested`,
     `approval.resolved`, `alert`, `operation`, `port.state`,
-    `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+    `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+    `oauth.login`,
     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
     `org.policy`, `display.connected` and `display.disconnected`.
 
@@ -335,6 +350,12 @@ async def asyncio_detailed(
     `port.state` tells that a published port changed its state. Its data
     has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
     `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+
+    `port.listen` tells that a program in a sandbox started or stopped
+    to listen on a TCP port. The port is not published because of it.
+    Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+    `process` and `agent`, as in `ListeningPort`. The data comes from
+    the guest.
 
     `ssh.signature` tells the result of a signature request through the
     forwarded SSH agent of a sandbox. Its data has `sandbox`,
@@ -446,7 +467,8 @@ async def asyncio(
     continue after a sequence number. The event types are
     `sandbox.state`, `network.decision`, `approval.requested`,
     `approval.resolved`, `alert`, `operation`, `port.state`,
-    `ssh.signature`, `review`, `oauth.browser`, `oauth.login`,
+    `port.listen`, `ssh.signature`, `review`, `oauth.browser`,
+    `oauth.login`,
     `oauth.refresh`, `token`, `kit.phase`, `ssh.session`, `mcp.server`,
     `org.policy`, `display.connected` and `display.disconnected`.
 
@@ -458,6 +480,12 @@ async def asyncio(
     `port.state` tells that a published port changed its state. Its data
     has `sandbox`, `host_ip`, `host_port`, `guest_port`, `protocol`,
     `state` (`listening`, `stopped`, `failed` or `removed`) and `error`.
+
+    `port.listen` tells that a program in a sandbox started or stopped
+    to listen on a TCP port. The port is not published because of it.
+    Its data has `sandbox`, `guest_port`, `state` (`open` or `closed`),
+    `process` and `agent`, as in `ListeningPort`. The data comes from
+    the guest.
 
     `ssh.signature` tells the result of a signature request through the
     forwarded SSH agent of a sandbox. Its data has `sandbox`,

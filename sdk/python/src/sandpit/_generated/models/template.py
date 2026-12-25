@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -21,11 +21,12 @@ class Template:
     """
     Attributes:
         id (str):
-        ref (str):
+        ref (str): The newest name of the template, or its digest when it has no name.
         digest (str):
         size_bytes (int):
         pulled_at (datetime.datetime):
         in_use (bool):
+        refs (list[str] | Unset): All names of the template, `ref` included.
         agent (str | Unset):
         workdir (str | Unset):
         labels (TemplateLabels | Unset):
@@ -39,6 +40,7 @@ class Template:
     size_bytes: int
     pulled_at: datetime.datetime
     in_use: bool
+    refs: list[str] | Unset = UNSET
     agent: str | Unset = UNSET
     workdir: str | Unset = UNSET
     labels: TemplateLabels | Unset = UNSET
@@ -57,6 +59,10 @@ class Template:
         pulled_at = self.pulled_at.isoformat()
 
         in_use = self.in_use
+
+        refs: list[str] | Unset = UNSET
+        if not isinstance(self.refs, Unset):
+            refs = self.refs
 
         agent = self.agent
 
@@ -80,6 +86,8 @@ class Template:
                 "in_use": in_use,
             }
         )
+        if refs is not UNSET:
+            field_dict["refs"] = refs
         if agent is not UNSET:
             field_dict["agent"] = agent
         if workdir is not UNSET:
@@ -108,6 +116,8 @@ class Template:
 
         in_use = d.pop("in_use")
 
+        refs = cast(list[str], d.pop("refs", UNSET))
+
         agent = d.pop("agent", UNSET)
 
         workdir = d.pop("workdir", UNSET)
@@ -128,6 +138,7 @@ class Template:
             size_bytes=size_bytes,
             pulled_at=pulled_at,
             in_use=in_use,
+            refs=refs,
             agent=agent,
             workdir=workdir,
             labels=labels,

@@ -25,6 +25,7 @@ from .clone_info import CloneInfo
 from .custom_secret_spec import CustomSecretSpec
 from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
+from .daemon_settings_ports_auto_publish import DaemonSettingsPortsAutoPublish
 from .daemon_settings_update import DaemonSettingsUpdate
 from .disk_usage import DiskUsage
 from .display_size import DisplaySize
@@ -79,6 +80,7 @@ from .kit_selection import KitSelection
 from .kit_selection_selected_item import KitSelectionSelectedItem
 from .kit_selection_skipped_item import KitSelectionSkippedItem
 from .kit_widening import KitWidening
+from .listening_port import ListeningPort
 from .login_code import LoginCode
 from .mcp_auth import McpAuth
 from .mcp_auth_kind import McpAuthKind
@@ -152,6 +154,7 @@ from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
 from .sandbox_create import SandboxCreate
 from .sandbox_create_env import SandboxCreateEnv
 from .sandbox_create_labels import SandboxCreateLabels
+from .sandbox_create_pull import SandboxCreatePull
 from .sandbox_display import SandboxDisplay
 from .sandbox_display_state import SandboxDisplayState
 from .sandbox_helper import SandboxHelper
@@ -235,6 +238,7 @@ __all__ = (
     "CustomSecretSpec",
     "DaemonSettings",
     "DaemonSettingsAgents",
+    "DaemonSettingsPortsAutoPublish",
     "DaemonSettingsUpdate",
     "DiskUsage",
     "DisplaySize",
@@ -289,6 +293,7 @@ __all__ = (
     "KitSelectionSelectedItem",
     "KitSelectionSkippedItem",
     "KitWidening",
+    "ListeningPort",
     "LoginCode",
     "McpAuth",
     "McpAuthKind",
@@ -362,6 +367,7 @@ __all__ = (
     "SandboxCreate",
     "SandboxCreateEnv",
     "SandboxCreateLabels",
+    "SandboxCreatePull",
     "SandboxDisplay",
     "SandboxDisplayState",
     "SandboxHelper",

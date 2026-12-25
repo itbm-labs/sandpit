@@ -32,6 +32,7 @@ export const EventTypes = {
   alert: "alert",
   operation: "operation",
   portState: "port.state",
+  portListen: "port.listen",
   sshSignature: "ssh.signature",
   review: "review",
   oauthBrowser: "oauth.browser",
