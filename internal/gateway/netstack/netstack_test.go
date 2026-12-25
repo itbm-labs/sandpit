@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+	"gvisor.dev/gvisor/pkg/buffer"
 	"gvisor.dev/gvisor/pkg/tcpip"
 	"gvisor.dev/gvisor/pkg/tcpip/adapters/gonet"
 	"gvisor.dev/gvisor/pkg/tcpip/checksum"
@@ -445,10 +446,86 @@ func testUDPOtherPortDropped(t *testing.T, link LinkKind) {
 		t.Fatal(err)
 	}
 	h.waitStats("udp drop", func(s Stats) bool { return s.UDPDropped == 1 })
+	// The guest gets ICMP port unreachable, so that the program fails at
+	// once.
+	_ = c.SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Read(make([]byte, 10)); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Fatalf("read after a dropped packet: %v", err)
+	}
+	// The daemon gets a report with no data, once for the destination.
+	hdr := <-h.headers
+	if hdr.Type != helperproto.TypeDrop || hdr.Transport != "udp" || hdr.Dst != netip.MustParseAddrPort("1.2.3.4:443") || hdr.Src.Addr() != netconf.GuestIP || hdr.Count != 1 {
+		t.Fatalf("report %+v", hdr)
+	}
+	_, _ = c.Write([]byte("quic"))
+	h.waitStats("udp drop", func(s Stats) bool { return s.UDPDropped == 2 })
 	select {
 	case hdr := <-h.headers:
 		t.Fatalf("dropped UDP made a stream %+v", hdr)
 	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// TestDropReports checks the limits of the reports of dropped packets.
+func TestDropReports(t *testing.T) {
+	var d dropReporter
+	now := time.Now()
+	k := dropDest{transport: "udp", dst: netip.MustParseAddrPort("1.2.3.4:443")}
+	if n := d.add(k, now); n != 1 {
+		t.Fatalf("first packet: %d", n)
+	}
+	for range 5 {
+		if n := d.add(k, now.Add(time.Second)); n != 0 {
+			t.Fatalf("report before the interval: %d", n)
+		}
+	}
+	if n := d.add(k, now.Add(dropInterval)); n != 6 {
+		t.Fatalf("report after the interval: %d packets, want 6", n)
+	}
+	if n := d.add(dropDest{transport: "icmp", dst: k.dst}, now); n != 1 {
+		t.Fatalf("another transport: %d", n)
+	}
+	// A scan of many destinations makes a limited number of reports, and
+	// the map does not grow.
+	total := uint64(0)
+	for i := range 5000 {
+		total += d.add(dropDest{transport: "udp", dst: netip.AddrPortFrom(k.dst.Addr(), uint16(i+1000))}, now.Add(dropInterval))
+	}
+	if total > maxDropDests || len(d.dests) > maxDropDests {
+		t.Fatalf("%d reports, %d destinations", total, len(d.dests))
+	}
+	// The old destinations make place later.
+	if n := d.add(dropDest{transport: "udp", dst: netip.MustParseAddrPort("9.9.9.9:9")}, now.Add(3*dropInterval)); n != 1 {
+		t.Fatalf("a new destination later: %d", n)
+	}
+}
+
+// TestDropReportOldDaemon checks that a daemon with no FeatureDropReport
+// gets no report.
+func TestDropReportOldDaemon(t *testing.T) {
+	a, b := net.Pipe()
+	ch := make(chan *helperproto.Session, 1)
+	go func() {
+		s, err := helperproto.Server(a, helperproto.Hello{SandboxID: "test"})
+		if err != nil {
+			t.Error(err)
+		}
+		ch <- s
+	}()
+	var hello helperproto.Hello
+	if err := helperproto.ReadJSON(b, &hello); err != nil {
+		t.Fatal(err)
+	}
+	if err := helperproto.WriteJSON(b, helperproto.HelloAck{Version: helperproto.Version}); err != nil {
+		t.Fatal(err)
+	}
+	sess := <-ch
+	defer sess.Close()
+	s := &stack{opts: Options{Session: func() *helperproto.Session { return sess }}}
+	s.drops.reports = make(chan helperproto.StreamHeader, 1)
+	s.dropped("udp", netip.AddrPort{}, netip.MustParseAddrPort("1.2.3.4:443"))
+	if len(s.drops.reports) != 0 {
+		t.Fatal("a report for an old daemon")
 	}
 }
 
@@ -520,6 +597,30 @@ func testRawDrops(t *testing.T, link LinkKind) {
 	send(frame(header.IPv4ProtocolNumber, ipv4Packet(guest, other, header.ICMPv4ProtocolNumber, icmpEcho())))
 	send(frame(header.IPv4ProtocolNumber, ipv4Packet(guest, netconf.GatewayIP, header.ICMPv4ProtocolNumber, icmpEcho())))
 	h.waitStats("icmp", func(s Stats) bool { return s.ICMPDropped == 2 })
+	want := map[netip.Addr]bool{other: true, netconf.GatewayIP: true}
+	for len(want) > 0 {
+		select {
+		case hdr := <-h.headers:
+			if hdr.Type != helperproto.TypeDrop || hdr.Transport != "icmp" || !want[hdr.Dst.Addr()] {
+				t.Fatalf("report %+v", hdr)
+			}
+			delete(want, hdr.Dst.Addr())
+		case <-time.After(10 * time.Second):
+			t.Fatal("no report of a dropped ping")
+		}
+	}
+	// No report for other ICMP messages, and for multicast and broadcast.
+	unreachable := icmpEcho()
+	unreachable[0] = byte(header.ICMPv4DstUnreachable)
+	send(frame(header.IPv4ProtocolNumber, ipv4Packet(guest, other, header.ICMPv4ProtocolNumber, unreachable)))
+	send(frame(header.IPv4ProtocolNumber, ipv4Packet(guest, netip.MustParseAddr("224.0.0.1"), header.ICMPv4ProtocolNumber, icmpEcho())))
+	send(frame(header.IPv4ProtocolNumber, ipv4Packet(guest, netip.MustParseAddr("255.255.255.255"), header.ICMPv4ProtocolNumber, icmpEcho())))
+	h.waitStats("icmp", func(s Stats) bool { return s.ICMPDropped == 5 })
+	select {
+	case hdr := <-h.headers:
+		t.Fatalf("report %+v", hdr)
+	case <-time.After(50 * time.Millisecond):
+	}
 
 	ipv6 := make([]byte, header.IPv6MinimumSize)
 	ipv6[0] = 0x60
@@ -656,6 +757,21 @@ func FuzzClassify(f *testing.F) {
 			if len(hdr) < header.IPv4MinimumSize || header.IPv4(hdr).SourceAddress().As4() != guestIP4 {
 				t.Fatalf("passed a bad IPv4 header %x", hdr)
 			}
+		}
+	})
+}
+
+func FuzzEchoRequest(f *testing.F) {
+	guest, other := netconf.GuestIP, netip.MustParseAddr("8.8.8.8")
+	f.Add(ipv4Packet(guest, other, header.ICMPv4ProtocolNumber, icmpEcho()))
+	f.Add(ipv4Packet(guest, other, header.ICMPv4ProtocolNumber, nil))
+	f.Add([]byte{0x4f})
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, b []byte) {
+		pkt := tstack.NewPacketBuffer(tstack.PacketBufferOptions{Payload: buffer.MakeWithData(append([]byte(nil), b...))})
+		defer pkt.DecRef()
+		if _, dst, ok := echoRequest(pkt); ok && (len(b) <= header.IPv4MinimumSize || !dst.Addr().Is4()) {
+			t.Fatalf("%x: %v", b, dst)
 		}
 	})
 }

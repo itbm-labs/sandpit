@@ -277,6 +277,11 @@ func (s *Service) Close() error {
 	return s.broker.Close()
 }
 
+// FlushRecords writes the records, and sends the alerts, that the Service only
+// counted until now because of the limits of a sandbox. Call it after Close,
+// when the connections of the sandboxes ended.
+func (s *Service) FlushRecords() { s.audit.Flush() }
+
 // Handler implements gateway.MCPHandler. It returns the handler of the
 // broker for the sandbox, or nil (a deny) for a sandbox with no MCP
 // gateway or no MCP token.

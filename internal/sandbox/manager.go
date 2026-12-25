@@ -169,6 +169,7 @@ type manager struct {
 	pol      *policy.Engine
 	sec      secrets.Store
 	custom   customStore
+	accounts *secrets.Accounts
 	portReg  *portfwd.Registry
 	// reservedPort is Options.ReservedPort, or nil.
 	reservedPort func(ip netip.Addr, port uint16) bool
@@ -282,6 +283,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		pol:            opts.Policy,
 		sec:            opts.Secrets,
 		custom:         opts.CustomSecrets,
+		accounts:       opts.Accounts,
 		portReg:        opts.PortRegistry,
 		reservedPort:   opts.ReservedPort,
 		bus:            opts.Bus,
@@ -466,6 +468,7 @@ func (m *manager) load(ctx context.Context) error {
 		}
 		m.byID[sb.ID] = e
 		m.byName[sb.Name] = e
+		m.accounts.Set(sb.Name, sb.Accounts)
 		if migrate {
 			if err := m.save(e); err != nil {
 				m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)

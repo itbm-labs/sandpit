@@ -538,6 +538,41 @@ sandboxes:
 	}
 }
 
+func TestPlanGroups(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, `version: 1
+sandboxes:
+  web:
+    agent: claude
+    name: web-dev
+    network:
+      groups: [playwright, rust, rust]
+`)
+	it := e.plan(t, f).Item("web")
+	if len(it.AddRules) != 2 || it.AddRules[0].Kind != api.Group || !slices.Equal(strs(it.AddRules[0].Groups), []string{"playwright"}) || it.AddRules[0].Hosts == nil || len(it.AddRules[0].Hosts) != 0 {
+		t.Fatalf("add rules %+v", it.AddRules)
+	}
+	// The user sees what the group opens.
+	if !hasText(it.Sensitive, `network rule: allow group "playwright" (`) || !hasText(it.Sensitive, "cdn.playwright.dev") {
+		t.Errorf("Sensitive %q", it.Sensitive)
+	}
+	e.srv.AddSandbox(api.Sandbox{Name: "web-dev", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct,
+		State: api.SandboxStateRunning, Labels: labels(f, "web")})
+	group := func(name string) api.PolicyRule {
+		// The daemon gives the hosts of the group. They can change with a
+		// new version of the daemon.
+		return api.PolicyRule{Id: "r-" + name, Decision: api.RuleDecisionAllow, Kind: api.Group, Groups: &[]string{name}, Hosts: []string{"old.example"},
+			Sandbox: ptr("web-dev"), Source: api.PolicyRuleSourceEnv}
+	}
+	e.srv.Lock()
+	e.srv.Rules = []api.PolicyRule{group("rust"), group("go")}
+	e.srv.Unlock()
+	it = e.plan(t, f).Item("web")
+	if len(it.AddRules) != 1 || strs(it.AddRules[0].Groups)[0] != "playwright" || len(it.RemoveRules) != 1 || it.RemoveRules[0].Id != "r-go" {
+		t.Errorf("add %+v remove %+v", it.AddRules, it.RemoveRules)
+	}
+}
+
 func TestPlanCustomServiceName(t *testing.T) {
 	e := newTestEnv(t)
 	e.srv.Lock()
@@ -974,6 +1009,48 @@ func TestPlanDisplay(t *testing.T) {
 		}
 		if strings.Join(got, " ") != want {
 			t.Errorf("%s: display drift %q, want %q (all: %+v)", key, got, want, p.Item(key).Drift)
+		}
+	}
+}
+
+// TestCustomSecretHosts checks a custom secret with more than one host, a
+// wildcard and places: the validation, the text of the plan and the
+// definition for the daemon.
+func TestCustomSecretHosts(t *testing.T) {
+	c := CustomSecret{Host: "api.example.com", Hosts: []string{"*.example.net:8443"}, In: []string{"header", "body"}}
+	spec := customSpec(c)
+	if spec.Host != nil || !slices.Equal(*spec.Hosts, []string{"api.example.com", "*.example.net:8443"}) || !slices.Equal(*spec.Places, []api.SecretPlace{"header", "body"}) {
+		t.Errorf("spec = %+v", spec)
+	}
+	if got, want := customText(specHosts(spec), specPlaces(spec)), `the hosts "api.example.com", "*.example.net:8443" in the header and the body`; strings.ReplaceAll(got, `"`, "") != strings.ReplaceAll(want, `"`, "") {
+		t.Errorf("text = %s, want %s", got, want)
+	}
+	// An older daemon knows only host.
+	if spec := customSpec(CustomSecret{Host: "api.example.com"}); spec.Host == nil || spec.Hosts != nil || spec.Places != nil {
+		t.Errorf("one host: %+v", spec)
+	}
+	if spec := customSpec(CustomSecret{Host: "*.example.com"}); spec.Host != nil {
+		t.Errorf("a wildcard in host: %+v", spec)
+	}
+
+	have := func(hosts []string, places ...api.SecretPlace) []api.Secret {
+		return []api.Secret{{Scope: "web", Name: "tok", Kind: api.SecretKindCustom, Hosts: &hosts, Places: &places, Env: &[]string{"TOK"}, Store: ptr("file")}}
+	}
+	for _, tt := range []struct {
+		name    string
+		want    CustomSecret
+		have    []api.Secret
+		changed bool
+	}{
+		{"same hosts in another order", CustomSecret{Hosts: []string{"b.example", "A.example."}}, have([]string{"a.example", "b.example"}, "header"), false},
+		{"other host", CustomSecret{Hosts: []string{"b.example", "c.example"}}, have([]string{"a.example", "b.example"}, "header"), true},
+		{"no places in the file", CustomSecret{Host: "a.example"}, have([]string{"a.example"}, "header", "query", "body"), false},
+		{"same places", CustomSecret{Host: "a.example", In: []string{"body", "header"}}, have([]string{"a.example"}, "header", "body"), false},
+		{"other places", CustomSecret{Host: "a.example", In: []string{"body"}}, have([]string{"a.example"}, "header"), true},
+	} {
+		s := &Spec{Secrets: Secrets{Custom: map[string]CustomSecret{"tok": tt.want}}}
+		if got := len(diffSecrets(s, "web", tt.have)) > 0; got != tt.changed {
+			t.Errorf("%s: changed %v, want %v", tt.name, got, tt.changed)
 		}
 	}
 }

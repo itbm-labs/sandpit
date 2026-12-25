@@ -133,11 +133,25 @@ func TestCredentialHelperAWS(t *testing.T) {
 	})
 
 	t.Run("missing secret", func(t *testing.T) {
-		// The helper has no value for the key (exit code 2), so the
-		// secret counts as missing. The gateway sends the request as the
-		// guest made it, with the placeholder, and the daemon sends an
-		// alert.
-		d.MustRun(t, "secret", "set", "anthropic", "--helper", "aws", "--key", missingName)
+		// The helper has no value for the key (exit code 2). The command
+		// checks the value at once: it sets the secret, tells that it has
+		// no value, and ends with the exit code 1.
+		r := d.Run(t, "secret", "set", "anthropic", "--helper", "aws", "--key", missingName)
+		if r.Code != 1 || !strings.Contains(r.Stdout, "Secret anthropic is set") ||
+			!strings.Contains(r.Stderr, "the secret anthropic has no value") || !strings.Contains(r.Stderr, "Hint: Check the key.") {
+			t.Fatalf("set a helper key with no value: %s", r)
+		}
+		// The secret counts as missing. The gateway sends the request as
+		// the guest made it, with the placeholder.
+		call(t, ph)
+	})
+
+	t.Run("deleted secret", func(t *testing.T) {
+		// The secret goes away in AWS after the user set it. The user did
+		// not see an error in a command, so the daemon sends an alert.
+		d.MustRun(t, "secret", "set", "anthropic", "--helper", "aws", "--key", plainName)
+		call(t, value1)
+		awsCLI("secretsmanager", "delete-secret", "--secret-id="+plainName, "--force-delete-without-recovery", "--output=json")
 		call(t, ph)
 		Poll(t, 30*time.Second, "an alert credential-helper for the helper aws", func() error {
 			_, raw := events.events()

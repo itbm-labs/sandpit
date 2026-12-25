@@ -80,6 +80,8 @@ func TestRule(t *testing.T) {
 		{Host: "Gateway.Sandpit.Internal.", Port: 53, Decision: Allow, Scope: ScopeGlobal},
 		// A network rule does not change these records.
 		{Host: "example.com", Port: 53, PathType: "dns", Decision: Allow, Scope: ScopeGlobal},
+		{Host: "example.com", Port: 443, PathType: "udp", Decision: Allow, Scope: ScopeGlobal},
+		{Host: "example.com", Port: 443, PathType: "icmp", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "127.0.0.1", Port: 8080, PathType: "host-port", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "mcp.example.com", Port: 443, PathType: "mcp", Kind: "mcp-call", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "api.example.com", Port: 443, Kind: "credential-misuse", Decision: Allow, Scope: ScopeGlobal},
@@ -94,6 +96,10 @@ func TestRule(t *testing.T) {
 		if in.Host != "" && len(in.Host) > 3 && strings.Contains(err.Error(), strings.Trim(in.Host, "[]*.-")) {
 			t.Errorf("the error of Rule(%+v) has the host: %v", in, err)
 		}
+	}
+	// A summary record is for more than one host.
+	if _, err := Rule(Record{Host: "*", Decision: Allow, Scope: ScopeGlobal}); err == nil || !IsInvalid(err) || !strings.Contains(err.Error(), "summary") {
+		t.Errorf("the error of a summary record: %v", err)
 	}
 	if IsInvalid(nil) {
 		t.Error("IsInvalid(nil) is true")
@@ -181,4 +187,34 @@ func FuzzRule(f *testing.F) {
 			t.Fatalf("the pattern of %q is a range", h)
 		}
 	})
+}
+
+func TestAllowGroup(t *testing.T) {
+	text := func(s string) *string { return &s }
+	for _, c := range []struct {
+		name string
+		f    func(*api.NetworkRecord)
+		want string
+	}{
+		{"default", func(*api.NetworkRecord) {}, "playwright"},
+		{"network kind", func(r *api.NetworkRecord) { r.Kind = text("network") }, "playwright"},
+		{"approval", func(r *api.NetworkRecord) { r.RuleId = policy.RuleApprovalTimeout }, "playwright"},
+		{"hook", func(r *api.NetworkRecord) { r.RuleId = policy.RuleHookPrefix + "x" }, "playwright"},
+		{"DNS", func(r *api.NetworkRecord) { r.PathType, r.Port = api.PathTypeDns, 53 }, "playwright"},
+		{"allowed", func(r *api.NetworkRecord) { r.Decision = api.NetworkRecordDecisionAllow }, ""},
+		{"deny rule", func(r *api.NetworkRecord) { r.RuleId = "r-1a2b3c4d" }, ""},
+		{"organisation", func(r *api.NetworkRecord) { r.RuleId = policy.RuleOrgNotAllowed }, ""},
+		{"misuse", func(r *api.NetworkRecord) { r.Kind = text("credential-misuse") }, ""},
+		{"UDP", func(r *api.NetworkRecord) { r.PathType = api.PathTypeUdp }, ""},
+		{"ping", func(r *api.NetworkRecord) { r.PathType = api.PathTypeIcmp }, ""},
+		{"bad port", func(r *api.NetworkRecord) { r.Port = 65536 + 443 }, ""},
+		{"no group", func(r *api.NetworkRecord) { r.Host = "a.example" }, ""},
+		{"address", func(r *api.NetworkRecord) { r.Host, r.Ip = "", text("203.0.113.9") }, ""},
+	} {
+		r := api.NetworkRecord{Decision: api.NetworkRecordDecisionDeny, Host: "cdn.playwright.dev", Port: 443, PathType: api.PathTypeTransparent, RuleId: policy.RulePresetDefault}
+		c.f(&r)
+		if got := AllowGroup(r); got != c.want {
+			t.Errorf("%s: group %q, want %q", c.name, got, c.want)
+		}
+	}
 }

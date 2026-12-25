@@ -59,6 +59,12 @@ type value struct {
 
 	// scope is the secret scope of real.
 	scope string
+	// places are the places of a request where the value of a custom secret
+	// goes (Custom.Places).
+	places []string
+	// failed is set when the credential helper of the secret failed. real
+	// is then nil, and the requests to the hosts of the binding fail.
+	failed *SecretError
 	// prov is the OAuth provider of the service, or nil.
 	prov *oauthProvider
 	// format is ValueOAuth when real is an OAuth record, else "".
@@ -130,7 +136,9 @@ func (i *Injector) load(ctx context.Context, sb *Sandbox, refresh bool) ([]value
 		case err == nil:
 			v.real, v.scope = real, scope
 		case !errors.Is(err, secrets.ErrNotFound):
-			return nil, err
+			if v.failed = helperFailure(err); v.failed == nil {
+				return nil, err
+			}
 		}
 		if v.prov != nil {
 			i.loadOAuth(ctx, sb.Name, &v, refresh)
@@ -150,14 +158,16 @@ func (i *Injector) loadCustom(sandbox string, b Binding) (value, bool, error) {
 	if !ok {
 		return value{}, false, nil
 	}
-	v := value{b: b, cs: cs}
+	v := value{b: b, cs: cs, scope: c.Scope, places: c.Places}
 	real, err := lookupCustomValue(i.store, c)
 	switch {
 	case err == nil:
 		v.real = real
 		v.split()
 	case !errors.Is(err, secrets.ErrNotFound):
-		return value{}, false, err
+		if v.failed = helperFailure(err); v.failed == nil {
+			return value{}, false, err
+		}
 	}
 	return v, true, nil
 }
@@ -262,6 +272,9 @@ type needle struct {
 	real    bool
 	// custom is true when service is the name of a custom secret.
 	custom bool
+	// place is set for the placeholder of a custom secret that binds the
+	// host, but not the body. Only wrapRequestBody uses it.
+	place *PlaceError
 }
 
 func (i *Injector) prepare(r *http.Request, sb *Sandbox, host string, tls bool) (*Misuse, error) {
@@ -290,6 +303,9 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 	}
 	vals := v.vals
 	if len(vals) == 0 {
+		if err := v.onlyInjected(r, host, tls, nil); err != nil {
+			return nil, err
+		}
 		return nil, v.takeRate(host, extra)
 	}
 	h, port := splitRequestHost(host)
@@ -331,6 +347,9 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 	// When more than one built-in service owns the host, only one of them
 	// writes its value.
 	owners = selectOwner(r, owners, h, port)
+	if err := v.onlyInjected(r, host, tls, owners); err != nil {
+		return nil, err
+	}
 
 	// signer is the owner that signs the request with SigV4. It signs
 	// last, because the signature covers the final body. replace are the
@@ -343,6 +362,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 	var signer *value
 	var replace, writers []value
 	var bindings []string
+	var used []Use
 	for i, o := range owners {
 		if o.prov != nil && o.format != ValueOAuth && o.prov.p.IsBlocked(r.Method, h, r.URL.EscapedPath()) {
 			// A blocked endpoint of the provider would make a real
@@ -359,6 +379,9 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 			}
 			continue
 		}
+		if o.failed != nil && (!o.b.Custom || customUsed(r, o)) {
+			return nil, o.failed
+		}
 		if o.real == nil {
 			// No secret: leave the request as the guest made it.
 			continue
@@ -367,6 +390,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 			writers = append(writers, o)
 			if o.oauthUsed(r, h, port) {
 				bindings = append(bindings, o.b.Service)
+				used = append(used, o.use())
 			}
 			continue
 		}
@@ -380,15 +404,28 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 			if signer == nil {
 				signer = &owners[i]
 				bindings = append(bindings, o.b.Service)
+				used = append(used, o.use())
 			}
 		case InjectReplace:
+			pe, inBody := customPlace(r, o)
+			if pe != nil {
+				if !inBody {
+					return nil, pe
+				}
+				needles = append(needles, needle{s: o.b.Placeholder, service: o.b.Service, custom: true, place: pe})
+				continue
+			}
 			replace = append(replace, o)
 			if customUsed(r, o) {
 				bindings = append(bindings, o.b.Service)
 			}
+			if customInHead(r, o) {
+				used = append(used, o.use())
+			}
 		default:
 			writers = append(writers, o)
 			bindings = append(bindings, o.b.Service)
+			used = append(used, o.use())
 		}
 	}
 	if err := v.takeRate(host, append(bindings, extra...)); err != nil {
@@ -411,6 +448,8 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 		}
 	}
 
+	v.used = used
+
 	if len(needles) > 0 {
 		wrapRequestBody(r, needles, v.redact(host))
 	}
@@ -428,7 +467,7 @@ func (v *Values) prepare(r *http.Request, host string, tls bool, extra ...string
 //     of its service, or in the query parameter of its injection rule. In
 //     a Basic auth value, the check uses the decoded credentials.
 //  2. When the request has no such placeholder, the first binding that
-//     has a secret.
+//     has a secret, also when its credential helper failed.
 //
 // The order is the order of the bindings in the sandbox. A binding that
 // the request selects by its placeholder stays the owner when it has no
@@ -457,7 +496,7 @@ func selectOwner(r *http.Request, owners []value, host string, port uint16) []va
 	}
 	if pick < 0 {
 		for _, i := range services {
-			if owners[i].real != nil {
+			if owners[i].real != nil || owners[i].failed != nil {
 				pick = i
 				break
 			}
@@ -681,7 +720,7 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 	default:
 		return fmt.Errorf("credential service %s has an unknown injection kind %q", v.b.Service, rule.Kind)
 	}
-	if rule.QueryParam != "" && v.b.Placeholder != "" && r.URL.RawQuery != "" {
+	if rule.QueryParam != "" && r.URL.RawQuery != "" {
 		r.URL.RawQuery = replaceQueryParam(r.URL.RawQuery, rule.QueryParam, v.b.Placeholder, real)
 		r.URL.ForceQuery = false
 	}
@@ -689,31 +728,32 @@ func inject(r *http.Request, v value, host string, port uint16) error {
 }
 
 // replaceQueryParam replaces old with new in the values of the query
-// parameter name. It keeps all other parts of the query as they are.
+// parameter name. It removes the parameter when its value does not have old:
+// it is then another key, as in an owned header. It keeps all other parts of
+// the query as they are.
 func replaceQueryParam(raw, name, old, new string) string {
 	parts := strings.Split(raw, "&")
 	changed := false
-	for i, part := range parts {
+	out := parts[:0]
+	for _, part := range parts {
 		k, v, _ := strings.Cut(part, "=")
-		dk, err := url.QueryUnescape(k)
-		if err != nil || dk != name {
+		if dk, err := url.QueryUnescape(k); err != nil || dk != name {
+			out = append(out, part)
 			continue
 		}
-		dv, err := url.QueryUnescape(v)
-		if err != nil || !strings.Contains(dv, old) {
-			continue
-		}
-		parts[i] = k + "=" + url.QueryEscape(strings.ReplaceAll(dv, old, new))
 		changed = true
+		if dv, err := url.QueryUnescape(v); err == nil && old != "" && strings.Contains(dv, old) {
+			out = append(out, k+"="+url.QueryEscape(strings.ReplaceAll(dv, old, new)))
+		}
 	}
 	if !changed {
 		return raw
 	}
-	return strings.Join(parts, "&")
+	return strings.Join(out, "&")
 }
 
 // wrapRequestBody makes the body of r fail with a *Misuse when it carries
-// a needle. It also wraps GetBody, which the transport uses to send the
+// a needle, or with the *PlaceError of the needle. It also wraps GetBody, which the transport uses to send the
 // body again.
 func wrapRequestBody(r *http.Request, needles []needle, host string) {
 	pats := make([]string, len(needles))
@@ -741,10 +781,14 @@ func wrapRequestBody(r *http.Request, needles []needle, host string) {
 			return body
 		}
 		s := newStream(body, m, func(i int) ([]byte, error) {
+			if pe := info[i].place; pe != nil {
+				return nil, pe
+			}
 			return nil, info[i].misuse(host, "body")
 		})
 		if trailer != nil {
 			// Trailers arrive with the end of the body.
+			needles := slices.DeleteFunc(slices.Clone(needles), func(n needle) bool { return n.place != nil })
 			s.atEOF = func() error {
 				for k, vs := range trailer {
 					if mu := findFold("header", k, needles, host); mu != nil {
@@ -796,30 +840,9 @@ func (v *Values) scrubResponse(resp *http.Response) {
 		failResponse(resp)
 		return
 	}
-	pairs := make(map[string]string)
-	sameLen := true
-	for _, x := range v.vals {
-		for _, p := range x.parts {
-			if len(p.real) < minRealLen || p.placeholder == "" {
-				continue
-			}
-			pairs[p.real] = p.placeholder
-			if len(p.real) != len(p.placeholder) {
-				sameLen = false
-			}
-		}
-	}
-	if len(pairs) == 0 {
+	m, repl := v.scrubPairs()
+	if m == nil {
 		return
-	}
-	olds := make([]string, 0, len(pairs))
-	for o := range pairs {
-		olds = append(olds, o)
-	}
-	m := newMatcher(olds)
-	repl := make([][]byte, len(m.pats))
-	for i, p := range m.pats {
-		repl[i] = []byte(pairs[string(p)])
 	}
 	scrubHeader(resp.Header, m, repl)
 
@@ -835,22 +858,49 @@ func (v *Values) scrubResponse(resp *http.Response) {
 	}
 	if ce := strings.TrimSpace(resp.Header.Get("Content-Encoding")); ce != "" && !strings.EqualFold(ce, "identity") {
 		// A compressed body cannot be scrubbed as a stream with no
-		// decompression, and the proxy must give the guest the bytes that
-		// the server sent. The proxy asks the upstream for an identity
-		// body for bound hosts, so this case is rare. Only the headers
-		// are scrubbed.
+		// decompression, so only the headers are scrubbed. ScrubHost also
+		// scrubs the compressed body of a bound host.
 		scrubTrailerAtEOF(resp, m, repl, nil)
 		return
 	}
+	scrubStream(resp, m, repl)
+}
+
+// scrubPairs returns the matcher of the real values and the placeholder of
+// each of them, or nil when there is no value to find.
+func (v *Values) scrubPairs() (*matcher, [][]byte) {
+	pairs := make(map[string]string)
+	for _, x := range v.vals {
+		for _, p := range x.parts {
+			if len(p.real) < minRealLen || p.placeholder == "" {
+				continue
+			}
+			pairs[p.real] = p.placeholder
+		}
+	}
+	if len(pairs) == 0 {
+		return nil, nil
+	}
+	olds := make([]string, 0, len(pairs))
+	for o := range pairs {
+		olds = append(olds, o)
+	}
+	m := newMatcher(olds)
+	repl := make([][]byte, len(m.pats))
+	for i, p := range m.pats {
+		repl[i] = []byte(pairs[string(p)])
+	}
+	return m, repl
+}
+
+// scrubStream replaces the values in the body and the trailer of resp. The
+// body changes as a stream.
+func scrubStream(resp *http.Response, m *matcher, repl [][]byte) {
 	s := newStream(resp.Body, m, func(i int) ([]byte, error) { return repl[i], nil })
 	scrubTrailerAtEOF(resp, m, repl, s)
-	if !sameLen {
+	if !sameLength(m, repl) {
 		// The length can change, so the body has no known length.
-		resp.ContentLength = -1
-		resp.Header.Del("Content-Length")
-		if resp.ProtoMajor == 1 && resp.ProtoMinor >= 1 {
-			resp.TransferEncoding = []string{"chunked"}
-		}
+		unknownLength(resp)
 	}
 }
 

@@ -62,7 +62,7 @@ func TestMirrorCommands(t *testing.T) {
 	h.mustRun(0, "doctor")
 	for _, want := range []string{
 		"info  mirror           off; no cache; uses no registry credentials\n",
-		"Hint: Set mirror.enabled: true in settings.yaml.",
+		"Hint: Turn it on: sandpit settings set mirror.enabled true.",
 	} {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor has no %q:\n%s", want, h.out())

@@ -122,6 +122,8 @@ type logRecord struct {
 	Path      string `json:"path,omitempty"`
 	Status    int    `json:"status,omitempty"`
 	Reason    string `json:"reason,omitempty"`
+	Count     int    `json:"count,omitempty" jsonschema:"The number of records that this summary record stands for. A record with no count is one decision."`
+	Since     string `json:"since,omitempty" jsonschema:"The time of the first record that a summary record stands for."`
 	MCPServer string `json:"mcp_server,omitempty"`
 	MCPTool   string `json:"mcp_tool,omitempty"`
 	MCPMethod string `json:"mcp_method,omitempty"`
@@ -183,6 +185,8 @@ func (s *Server) policyLog(ctx context.Context, in policyLogIn) (policyLogOut, e
 			Path:      cleanText(deref(r.Path), 2048),
 			Status:    deref(r.Status),
 			Reason:    cleanText(deref(r.Reason), 1024),
+			Count:     deref(r.Count),
+			Since:     timeText(r.Since),
 			MCPServer: cleanText(deref(r.McpServer), 128),
 			MCPTool:   cleanText(deref(r.McpTool), 128),
 			MCPMethod: cleanText(deref(r.McpMethod), 128),

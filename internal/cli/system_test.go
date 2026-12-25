@@ -639,6 +639,13 @@ func shutdownServer(t *testing.T, sock string, code int) *atomic.Int32 {
 	return shutdownServerPID(t, sock, code, 0)
 }
 
+// unknownCall answers as a daemon that does not have the call.
+func unknownCall(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusNotFound)
+	_, _ = fmt.Fprintf(w, `{"code":"not_found","message":"no API endpoint %s %s"}`, r.Method, r.URL.Path)
+}
+
 // shutdownServerPID is shutdownServer for a daemon that gives its process ID
 // pid. With 0 it does not have the call.
 func shutdownServerPID(t *testing.T, sock string, code, pid int) *atomic.Int32 {
@@ -660,14 +667,15 @@ func shutdownServerPID(t *testing.T, sock string, code, pid int) *atomic.Int32 {
 			_, _ = fmt.Fprintf(w, `{"version":"0.1.0","pid":%d}`, pid)
 		})
 	}
-	mux.HandleFunc("POST /v1/system/shutdown", func(w http.ResponseWriter, _ *http.Request) {
+	mux.HandleFunc("/", unknownCall)
+	mux.HandleFunc("POST /v1/system/shutdown", func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(code)
 		if code != http.StatusAccepted {
-			_, _ = w.Write([]byte(`{"code":"not_found","message":"no such route"}`))
+			unknownCall(w, r)
 			return
 		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(code)
 		_, _ = w.Write([]byte(`{"status":"stopping"}`))
 		w.(http.Flusher).Flush()
 		// The daemon stops: it closes the listener and all connections.

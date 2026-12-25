@@ -812,3 +812,66 @@ func FuzzHelperRefs(f *testing.F) {
 		}
 	})
 }
+
+// TestHelperStatus checks the state of a helper secret: unknown before the
+// first call, then the result of the last call, and unknown again after a
+// change of the reference.
+func TestHelperStatus(t *testing.T) {
+	fail := true
+	run := &fakeRunner{get: func(helper, key string) (credhelper.Value, error) {
+		if fail {
+			return credhelper.Value{}, &credhelper.Error{Helper: helper, Verb: "get", Code: 3, Err: credhelper.ErrNeedsLogin}
+		}
+		return credhelper.Value{Data: []byte("value")}, nil
+	}}
+	allowed := true
+	bus := events.NewBus(0)
+	alerts, cancel := bus.Subscribe(events.Filter{})
+	defer cancel()
+	s := NewHelperStore(NewMemory(), HelperOptions{Runner: run, Bus: bus, Allowed: func(string) bool { return allowed }})
+	set := func(key string) {
+		t.Helper()
+		if _, err := s.SetHelper(HelperRef{Scope: ScopeGlobal, Name: "github", Helper: "pass", Key: key}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set("a")
+	if st, ok := s.HelperStatus(ScopeGlobal, "github"); ok {
+		t.Errorf("a new helper secret has the state %+v", st)
+	}
+	if _, err := s.CheckHelper(ScopeGlobal, "github"); !errors.Is(err, credhelper.ErrNeedsLogin) {
+		t.Errorf("CheckHelper: %v", err)
+	}
+	st, ok := s.HelperStatus(ScopeGlobal, "github")
+	if !ok || !errors.Is(st.Err, credhelper.ErrNeedsLogin) || st.Time.IsZero() {
+		t.Errorf("state after an error: %+v, %v", st, ok)
+	}
+	select {
+	case ev := <-alerts:
+		t.Errorf("CheckHelper sent %+v", ev)
+	default:
+	}
+	// CheckHelper does not use the error in the cache.
+	fail = false
+	if v, err := s.CheckHelper(ScopeGlobal, "github"); err != nil || string(v) != "value" {
+		t.Errorf("CheckHelper: %q, %v", v, err)
+	}
+	if st, ok := s.HelperStatus(ScopeGlobal, "github"); !ok || st.Err != nil {
+		t.Errorf("state after a value: %+v, %v", st, ok)
+	}
+	allowed = false
+	if st, ok := s.HelperStatus(ScopeGlobal, "github"); !ok || !errors.Is(st.Err, ErrHelperNotAllowed) {
+		t.Errorf("state of a helper that is not allowed: %+v, %v", st, ok)
+	}
+	allowed = true
+	set("b")
+	if st, ok := s.HelperStatus(ScopeGlobal, "github"); ok {
+		t.Errorf("a new reference has the state %+v", st)
+	}
+	if _, ok := s.HelperStatus(ScopeGlobal, "anthropic"); ok {
+		t.Error("a secret with no helper has a state")
+	}
+	if _, err := s.CheckHelper(ScopeGlobal, "anthropic"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("CheckHelper of a secret with no helper: %v", err)
+	}
+}

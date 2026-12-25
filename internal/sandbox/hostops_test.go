@@ -447,6 +447,19 @@ func TestPushOAuthFiles(t *testing.T) {
 	pushed(t, "global", "anthropic", 1)
 	pushed(t, b.Name, "anthropic", 1)
 
+	// A login of an account goes only to the sandboxes of the account, and
+	// a global login does not go to them.
+	te.mi.mu.Lock()
+	te.mi.byID[a.ID].sb.Accounts = map[string]string{"anthropic": "work"}
+	te.mi.mu.Unlock()
+	pushed(t, "global", "anthropic", 0)
+	pushed(t, "account_work", "anthropic", 1)
+	pushed(t, "account_home", "anthropic", 0)
+	pushed(t, a.Name, "anthropic", 1)
+	te.mi.mu.Lock()
+	te.mi.byID[a.ID].sb.Accounts = nil
+	te.mi.mu.Unlock()
+
 	// A guest error names the sandbox.
 	d.mu.Lock()
 	d.fail = "cannot write"

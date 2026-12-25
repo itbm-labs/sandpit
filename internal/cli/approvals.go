@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,8 +22,15 @@ func (a *app) approvalsCmd() *cobra.Command {
 		Use:   "approvals",
 		Short: "List the connections, SSH signatures, URLs and kits that wait for approval",
 		Long: `Approvals lists the requests that wait for an answer. Answer them with
-"sandpit approve ID" or "sandpit deny ID". With --follow, approvals shows
-new requests as they come.
+"sandpit approve ID" or "sandpit deny ID". When no request waits, approvals
+also tells if the daemon asks about connections at all ("sandpit policy
+approvals").
+
+With --follow, approvals shows new requests as they come. In a terminal, it
+shows one request at a time, and one key answers it: o allows it once, s
+allows it for the sandbox, A allows it always, d denies it, and q stops the
+command. With --no-input, or when the output is not a terminal, it reads no
+keys and writes one line for each request.
 
 The KIND column tells the type of each request:
 
@@ -68,6 +76,12 @@ list and for the new requests and answers. Its state tells a request
 			if err != nil {
 				return followErr(ctx, follow, err)
 			}
+			if follow && a.answersKeys() {
+				if restore, err := a.term.MakeRaw(); err == nil {
+					defer func() { _ = restore() }()
+					return a.answerApprovals(ctx, c, stream, list)
+				}
+			}
 			switch {
 			case a.jsonOut() && follow:
 				for _, ap := range list {
@@ -79,6 +93,9 @@ list and for the new requests and answers. Its state tells a request
 				for _, ap := range list {
 					fmt.Fprintln(a.out, clean(ap.Id))
 				}
+			case len(list) == 0:
+				fmt.Fprintln(a.out, "No request waits for an answer.")
+				a.approvalsState(ctx, c)
 			default:
 				t := newTable(a.out, "ID", "KIND", "SANDBOX", "TARGET", "PROCESS", "EXPIRES", "WARNING")
 				for _, ap := range list {
@@ -124,17 +141,8 @@ list and for the new requests and answers. Its state tells a request
 					// (pending) from an answer.
 					_ = a.printJSONLine(ap)
 				case ev.Type == "approval.requested":
-					what := approvalTarget(ap)
-					switch {
-					case isSSHSign(ap):
-						what = "a signature with " + sshSignTarget(ap.Ssh, true)
-					case isBrowser(ap):
-						what = "to open " + what + " in the browser of the host"
-					case isKit(ap):
-						what = "to use the kits " + what + " with more permissions than their grant"
-					}
 					fmt.Fprintf(a.out, "Request %s: %s wants %s (expires %s). Answer: sandpit approve %s\n",
-						clean(ap.Id), clean(ap.Sandbox), oneLine(what), ap.ExpiresAt.Local().Format("15:04:05"), clean(ap.Id))
+						clean(ap.Id), clean(ap.Sandbox), oneLine(approvalWants(ap)), ap.ExpiresAt.Local().Format("15:04:05"), clean(ap.Id))
 					if isKit(ap) {
 						a.printKitApproval(ap)
 					}
@@ -149,6 +157,17 @@ list and for the new requests and answers. Its state tells a request
 	}
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "show new approval requests as they come")
 	return cmd
+}
+
+// approvalsState tells that the approvals of connections are off, so that
+// the user does not wait for requests that do not come. It says nothing when
+// they are on, or when it cannot read the state.
+func (a *app) approvalsState(ctx context.Context, c *client.Client) {
+	pol, err := c.GetPolicy(ctx)
+	if err != nil || pol.Approvals.Enabled && !orgApprovalsOff(ctx, c) {
+		return
+	}
+	a.printApprovals(ctx, c, pol)
 }
 
 func approvalRow(ap api.Approval) []string {
@@ -376,11 +395,17 @@ func sshPurposeText(s *api.SSHSignRequest, full bool) string {
 func (a *app) answerCmd(decision api.ApprovalAnswerDecision) *cobra.Command {
 	scope := string(api.ApprovalAnswerScopeOnce)
 	var reject []string
+	var all, yes bool
 	deny := decision == api.ApprovalAnswerDecisionDeny
 	cmd := &cobra.Command{
-		Use:   "approve ID [--scope once|sandbox|always] [--reject TYPE]...",
+		Use:   "approve ID...|--all [--scope once|sandbox|always] [--reject TYPE]...",
 		Short: "Allow a connection, an SSH signature, a URL or kits that wait for approval",
-		Long: `For a connection (kind network), the scope "once" allows this connection
+		Long: `Approve answers one or more requests of "sandpit approvals". With --all, it
+answers each request that waits now. It shows the requests and asks you
+first, because the sandboxes select what they ask for. Use --yes to answer
+with no question.
+
+For a connection (kind network), the scope "once" allows this connection
 only. "sandbox" also adds an allow rule for the sandbox, and "always" adds a
 global allow rule.
 
@@ -401,14 +426,21 @@ this. The scope "sandbox" is not valid for kits.
 Use --reject to turn off an optional capability of the kits, for example
 --reject volume@1. "sandpit approvals" shows the optional capabilities.
 Give --reject one time for each capability. --reject is valid for kits
-only.`,
-		Args: exactArgs(1, "one approval ID"),
+only, with one ID.`,
+		Example: `  sandpit approve a87a1433c4c0
+  sandpit approve a87a1433c4c0 51be0c2f7d10 --scope sandbox
+  sandpit approve --all`,
 	}
 	if deny {
-		cmd.Use, cmd.Short = "deny ID", "Deny a connection, an SSH signature, a URL or kits that wait for approval"
-		cmd.Long = `Deny blocks this connection only, and adds no rule. A later connection to
-the same host asks again. To block a host for longer, add a deny rule with
-sandpit policy deny.
+		cmd.Use, cmd.Short = "deny ID...|--all", "Deny a connection, an SSH signature, a URL or kits that wait for approval"
+		cmd.Example = `  sandpit deny a87a1433c4c0
+  sandpit deny --all`
+		cmd.Long = `Deny answers one or more requests of "sandpit approvals". With --all, it
+denies each request that waits now.
+
+For a connection, deny blocks this connection only, and adds no rule. A
+later connection to the same host asks again. To block a host for longer,
+add a deny rule with sandpit policy deny.
 
 For an SSH signature, deny refuses this signature only. The next signature
 with the key asks again.
@@ -418,6 +450,18 @@ For a URL, deny refuses to open this URL only. The next URL asks again.
 For kits, deny stops this create only. The next create with the same kits
 asks again.`
 	}
+	cmd.Args = func(cmd *cobra.Command, args []string) error {
+		switch {
+		case all && len(args) > 0:
+			return usagef(cmd, "give approval IDs or --all, not both")
+		case !all && len(args) == 0:
+			return usagef(cmd, "give one or more approval IDs, or --all; to see the IDs, run: sandpit approvals")
+		case len(reject) > 0 && len(args) != 1:
+			return usagef(cmd, "--reject needs one approval ID")
+		}
+		return nil
+	}
+	cmd.ValidArgsFunction = a.completeApprovals
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
 		sc := api.ApprovalAnswerScope(scope)
 		if !sc.Valid() {
@@ -427,46 +471,124 @@ asks again.`
 		if err != nil {
 			return err
 		}
+		if all {
+			if args, err = a.allApprovals(cmd, c, !deny && !yes); err != nil || len(args) == 0 {
+				return err
+			}
+		}
 		answer := api.ApprovalAnswer{Decision: decision, Scope: &sc}
 		if len(reject) > 0 {
 			answer.Reject = &reject
 		}
-		ap, err := c.AnswerApproval(cmd.Context(), args[0], answer)
-		if err != nil {
-			return err
-		}
-		if a.jsonOut() {
-			return a.printJSON(ap)
-		}
-		if w := str(ap.Warning); w != "" {
-			a.warnf("%s", oneLine(w))
-		}
-		what := approvalTarget(*ap)
-		switch {
-		case isSSHSign(*ap):
-			what = "the signature with " + sshSignText(ap.Ssh, true)
-		case isBrowser(*ap):
-			what = "the URL " + what
-		case isKit(*ap):
-			what = "the kits " + what
-		}
-		if deny {
-			_, err = fmt.Fprintf(a.out, "Denied %s for %s.\n", oneLine(what), clean(ap.Sandbox))
-			return err
-		}
-		if _, err = fmt.Fprintf(a.out, "Allowed %s for %s (%s).\n", oneLine(what), clean(ap.Sandbox), sc); err != nil {
-			return err
-		}
-		if len(reject) > 0 {
-			_, err = fmt.Fprintf(a.out, "Turned off: %s.\n", oneLine(strings.Join(reject, ", ")))
+		done := []*api.Approval{}
+		err = a.each(args, func(id string) error {
+			ap, err := c.AnswerApproval(cmd.Context(), id, answer)
+			if err != nil {
+				return err
+			}
+			if a.jsonOut() {
+				done = append(done, ap)
+				return nil
+			}
+			// The warnings are about the effect of an allow.
+			if w := str(ap.Warning); w != "" && !deny {
+				a.warnf("%s", oneLine(w))
+			}
+			a.printAnswer(ap, decision, sc)
+			if len(reject) > 0 {
+				fmt.Fprintf(a.out, "Turned off: %s.\n", oneLine(strings.Join(reject, ", ")))
+			}
+			return nil
+		})
+		if a.jsonOut() && (len(done) > 0 || err == nil) {
+			// One ID gives one object, as before; more IDs give a list.
+			var v any = done
+			if len(args) == 1 && !all {
+				v = done[0]
+			}
+			if perr := a.printJSON(v); perr != nil {
+				return perr
+			}
 		}
 		return err
 	}
+	cmd.Flags().BoolVar(&all, "all", false, "answer each request that waits now")
 	if !deny {
 		cmd.Flags().StringVar(&scope, "scope", scope, "once, sandbox or always")
+		cmd.Flags().BoolVarP(&yes, "yes", "y", false, "with --all: allow the requests with no question")
 		cmd.Flags().StringArrayVar(&reject, "reject", nil, "optional capability type of kits to turn off, for example volume@1 (repeatable)")
 	}
 	return cmd
+}
+
+// allApprovals returns the IDs of the requests that wait. With ask, it
+// shows them and asks the user first.
+func (a *app) allApprovals(cmd *cobra.Command, c *client.Client, ask bool) ([]string, error) {
+	list, err := c.ListApprovals(cmd.Context())
+	if err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		if a.jsonOut() {
+			return nil, a.printJSON([]api.Approval{})
+		}
+		a.infof("No request waits for an answer.")
+		return nil, nil
+	}
+	ids := make([]string, len(list))
+	for i, ap := range list {
+		ids[i] = ap.Id
+	}
+	if !ask {
+		return ids, nil
+	}
+	for _, ap := range list {
+		fmt.Fprintf(a.errOut, "  %s wants %s\n", clean(ap.Sandbox), oneLine(approvalWants(ap)))
+	}
+	return ids, a.confirm(fmt.Sprintf("Allow %s?", plural(len(list), "request")), a.sandpitCmd("approve --all --yes"))
+}
+
+// completeApprovals completes the IDs of the requests that wait.
+func (a *app) completeApprovals(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	c, err := a.client()
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	list, err := c.ListApprovals(cmd.Context())
+	if err != nil {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+	var out []string
+	for _, ap := range list {
+		if !slices.Contains(args, ap.Id) {
+			out = append(out, clean(ap.Id)+"\t"+oneLine(clean(ap.Sandbox)+": "+approvalTarget(ap)))
+		}
+	}
+	return out, cobra.ShellCompDirectiveNoFileComp
+}
+
+// approvalSubject names what an answer is about, for example "the URL
+// https://example.com".
+func approvalSubject(ap api.Approval) string {
+	switch {
+	case isSSHSign(ap):
+		return "the signature with " + sshSignText(ap.Ssh, true)
+	case isBrowser(ap):
+		return "the URL " + approvalTarget(ap)
+	case isKit(ap):
+		return "the kits " + approvalTarget(ap)
+	}
+	return approvalTarget(ap)
+}
+
+// printAnswer tells the result of an answer.
+func (a *app) printAnswer(ap *api.Approval, decision api.ApprovalAnswerDecision, scope api.ApprovalAnswerScope) {
+	what := oneLine(approvalSubject(*ap))
+	if decision == api.ApprovalAnswerDecisionDeny {
+		fmt.Fprintf(a.out, "Denied %s for %s.\n", what, clean(ap.Sandbox))
+		return
+	}
+	fmt.Fprintf(a.out, "Allowed %s for %s (%s).\n", what, clean(ap.Sandbox), scope)
 }
 
 func (a *app) approveCmd() *cobra.Command { return a.answerCmd(api.ApprovalAnswerDecisionAllow) }

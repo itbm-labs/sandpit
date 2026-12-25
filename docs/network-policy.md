@@ -1,10 +1,10 @@
 # Network policy
 
 This page explains how Sandpit controls the network traffic of a sandbox:
-the presets, the rule syntax, the scopes, the order of the rules, DNS
-filtering, host services, published ports, the registry mirror,
-connection limits, approvals, decision hooks, the organisation policy, the
-rules of kits and the policy log.
+the presets, the groups of hosts, the rule syntax, the scopes, the order of
+the rules, DNS filtering, host services, published ports, the registry
+mirror, connection limits, approvals, decision hooks, the organisation
+policy, the rules of kits and the policy log.
 
 ## How a connection goes out
 
@@ -18,7 +18,7 @@ For each connection, the gateway does these steps:
    (`HTTP_PROXY` and `HTTPS_PROXY`), the gateway reads the `CONNECT` line or
    the URL. On the transparent path, it reads the TLS SNI or the HTTP `Host`
    header. If it finds neither, it uses the DNS answers that it gave to the
-   sandbox.
+   sandbox. This is the case for protocols such as SSH, MySQL, SMTP and FTP.
 2. It asks the policy engine for a decision.
 3. For an allowed connection with a host name, it resolves the name on the
    host and connects to the result, not to the address that the guest
@@ -39,8 +39,30 @@ For each connection, the gateway does these steps:
 
 Containers that the agent starts in the sandbox use the same path.
 
-The gateway blocks all UDP traffic except DNS, and all ICMP. QUIC clients
-then use TCP. `ping` does not work in a sandbox.
+In some protocols, the server sends the first bytes, for example in MySQL,
+SMTP and FTP. When a program connects and sends nothing for 0.1 seconds, the
+gateway connects to the server if a rule or the preset allows the
+destination. It then sends the first bytes of the server to the program. If
+the program sends the first bytes, the gateway reads the host name from them
+and decides as usual.
+
+On a loaded computer, a program can need some seconds for its first bytes.
+The gateway waits up to 30 seconds for them when it is connected to the
+server, for each connection to port 443 or 80, and for a destination with an
+HTTP rule. In other cases, it waits 3 seconds. These are the cases when the
+decision needs an approval, when a credential applies, when no rule allows the
+destination, and when the server does not answer. After the wait,
+the gateway can no longer check a host name in the connection. If the program
+then sends TLS or HTTP, the gateway closes the connection, with the rule ID
+`builtin:invalid-request`.
+
+The gateway blocks all UDP traffic except DNS, and all ICMP. No rule can
+allow it. For a UDP packet, the sandbox gets the ICMP message "port
+unreachable", so a program sees the failure at once. QUIC clients then use
+TCP. `ping` gets no answer. The first blocked packet to a destination gives a
+policy log record. For more packets to the same destination, Sandpit writes
+one record each minute at most, with the number of packets in the reason. The
+log shows at most 256 destinations each minute for a sandbox.
 
 ## The policy file
 
@@ -61,19 +83,21 @@ rules:
     hosts: ["api.github.com"]
     methods: [GET]
     sandbox: my-sandbox
+  - allow: group               # the hosts of a common tool
+    groups: [playwright]
 ```
 
 The `sandpit policy allow`, `deny` and `rm` commands change this file. You
 can also edit the file. After you edit it, tell the daemon to read it again:
 
 ```console
-$ systemctl --user reload sandpitd
+$ sandpit daemon reload
 ```
 
-If the file has an error, the daemon keeps the old policy. The error message
-gives the line of the problem. Until you correct the file, the commands that
-change the rules fail, and so does `sandpit rm`, because it removes the rules
-of the sandbox.
+If the file has an error, the daemon keeps the old policy, and the command
+shows the error with the line of the problem. Until you correct the file, the
+commands that change the rules fail, and so does `sandpit rm`, because it
+removes the rules of the sandbox.
 
 When a command changes the rules, the daemon writes the file again with its
 own comment at the top. It does not keep your comments.
@@ -104,18 +128,45 @@ mostly on port 443:
 - Package registries, for example npm, PyPI, the Go module proxy, crates.io,
   RubyGems and Maven Central.
 - Code hosts: GitHub, GitLab, Bitbucket and Codeberg.
-- Container registries, for example Docker Hub, GitHub Container Registry
-  and Quay. On AWS, Docker Hub can send downloads to its own S3 bucket. The
+- Container registries, for example Docker Hub, Docker Hardened Images
+  (`dhi.io`), GitHub Container Registry and Quay. An image of `dhi.io` needs
+  a [login on the host](templates.md#private-images-and-host-credentials).
+  On AWS, Docker Hub can send downloads to its own S3 bucket. The
   gateway decrypts the connections to this bucket, and allows only `GET` and
   `HEAD` requests to it.
-- OS package mirrors for Debian, Ubuntu and Alpine, on ports 80 and 443.
+- Downloads of common toolchains, for example Playwright, Cypress, rustup,
+  uv, PyTorch, Deno, Bun, .NET, the JDK, Terraform, `kubectl`, Helm and Nix.
+- OS package mirrors for Debian, Ubuntu, Alpine, Fedora, Rocky Linux and
+  AlmaLinux, and the package repositories of Docker, PostgreSQL and LLVM.
+  The mirrors of Debian, Ubuntu, Alpine, PostgreSQL and LLVM are also open
+  on port 80.
 
 The preset does not open SSH. For Git over SSH, add a rule for port 22,
 for example `github.com:22`, and turn on SSH agent forwarding for the
 sandbox. See [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
-The preset also does not open hosts that accept uploads of any data, such
-as paste sites and generic object storage. Each
-preset rule has the ID `balanced:<name>`, for example `balanced:github`.
+Each preset rule has the ID `balanced:<name>`, for example
+`balanced:github`.
+
+The preset also does not open hosts that exist to take uploads from each
+person. Through such a host, an agent that follows a hostile instruction can
+send your files to another person. Examples are paste sites, Amazon S3,
+Google Cloud Storage and Hugging Face. The model APIs, the code hosts and the
+registries of the preset also take uploads, but only with a key. See
+[Keys that are not yours](#keys-that-are-not-yours).
+Some tools have their files on such a host. The preset then has one of these
+rules:
+
+- **A shared storage host.** Each person can have a bucket on
+  `storage.googleapis.com`, so a rule for the full host is not safe. The
+  gateway decrypts the connections to this host. It allows only `GET` and
+  `HEAD` requests, and only for the buckets of Go, Chrome for Testing,
+  Flutter and Dart. A rule of your own for the host has priority over this
+  limit.
+- **A bucket with its own host name.** The bucket of Docker Hub on S3 has the
+  same limit to `GET` and `HEAD` requests.
+- **A tool that takes uploads.** The host is not in the preset. It is in a
+  [group](#groups-of-hosts), for example `huggingface`, and the group tells
+  you about the uploads.
 
 The preset has a version. A new version of Sandpit can change the preset
 rules. The daemon uses the preset of its own version.
@@ -125,7 +176,8 @@ rules. The daemon uses the preset of its own version.
 | `1` | The first rules. |
 | `2` | Adds the rule `balanced:aws-bedrock` for the Amazon Bedrock runtime API. |
 | `3` | Adds `cdn.alpinelinux.org` to the rule `balanced:alpine`. New Alpine releases get their packages from this host. |
-| `4` | Adds the rules `balanced:docker-hub-s3` and `balanced:docker-hub-s3-read` for the S3 bucket of Docker Hub, for downloads only. |
+| `4` | Adds the S3 bucket of Docker Hub, for downloads only (`balanced:docker-hub-s3` and `balanced:docker-hub-s3-read`). Docker Hub sends clients on AWS to this bucket. |
+| `5` | Adds the download hosts of common toolchains, for example `balanced:playwright`, `balanced:rustup` and `balanced:dotnet`. Adds the buckets of Go, Chrome for Testing, Flutter and Dart on `storage.googleapis.com`, for downloads only (`balanced:google-storage-read`). Adds `dhi.io`, the registry of the Docker Hardened Images (`balanced:docker-hardened-images`). |
 
 A host pattern cannot have `*` in the middle of a name, so the
 `balanced:aws-bedrock` rule names the host of each region. It does not have
@@ -137,8 +189,9 @@ for its runtime host:
 $ sandpit policy allow network bedrock-runtime.ap-southeast-3.amazonaws.com:443
 ```
 
-To see the preset rules and the preset version, list the rules with the
-preset included. See [Rules in the API](api.md#policy).
+To see the preset rules and the preset version, run
+`sandpit policy ls --preset-rules`. See also
+[Rules in the API](api.md#policy).
 
 ### Agent rules
 
@@ -176,14 +229,61 @@ deny rule for the sandbox, for example
 `sandpit policy deny network api.anthropic.com --sandbox my-sandbox`. A deny
 rule always wins.
 
+## Groups of hosts
+
+A group is a list of the hosts that a common tool needs. With a group, you
+allow the tool with one command, and you do not have to find its hosts.
+
+1. List the groups with their hosts:
+
+   ```console
+   $ sandpit policy groups
+   ```
+
+2. Allow a group for one sandbox:
+
+   ```console
+   $ sandpit policy allow group playwright --sandbox claude-my-app
+   ```
+
+| Groups | Tools |
+| --- | --- |
+| `playwright`, `cypress`, `puppeteer` | Browsers and browser tests |
+| `go`, `rust`, `python`, `java`, `android`, `dotnet`, `php`, `ruby`, `dart`, `deno`, `bun`, `nodesource`, `prisma` | Languages, their toolchains and their package registries |
+| `pytorch`, `huggingface`, `python-ml` | Machine learning. `python-ml` has the hosts of `pytorch`, `huggingface` and PyPI. |
+| `terraform`, `opentofu`, `kubernetes` | Infrastructure tools |
+| `github-extra` | GitHub hosts that are not in the `balanced` preset, for example Git LFS and GitHub Pages |
+| `docs` | Documentation pages of languages, frameworks and tools |
+| `linux-distros`, `nix`, `postgresql`, `llvm` | Package repositories |
+
+- `sandpit policy groups NAME` also shows the web page that names the hosts.
+- The policy file stores the name of the group. When a new version of
+  Sandpit corrects the hosts of a group, your rule has the new hosts.
+- A group can only allow. To block one host of a group, add a deny rule for
+  the host. A deny rule always wins. When you allow a group and a deny rule
+  blocks some of its hosts, the command shows these hosts.
+- A group does not permit uploads to a shared storage host. For example, the
+  group `go` allows only downloads from its bucket on
+  `storage.googleapis.com`.
+- Read the note of a group before you allow it. For example, each person with
+  an account can upload data to the hosts of `huggingface`.
+- When the policy blocks a host that is in a group, the reason in the policy
+  log and the page in the sandbox name the group.
+
+You can also use groups in the policy file (`allow: group`), in
+[sandpit.yaml](environment-files.md#network-rules) (`network.groups`)
+and in the API. The Kit Specification has no key for groups, so a kit names
+its hosts.
+
 ## Rules
 
 A rule has these keys:
 
 | Key | Value |
 | --- | --- |
-| `allow` or `deny` | The rule kind: `network` or `http`. |
-| `hosts` | A list of [host patterns](#host-patterns). |
+| `allow` or `deny` | The rule kind: `network` or `http`. `allow` also has the kind `group`. |
+| `hosts` | A list of [host patterns](#host-patterns). A group rule has no hosts. |
+| `groups` | A list of [groups](#groups-of-hosts), for `group` rules only. |
 | `methods` | HTTP methods, for `http` rules only. Empty or `ANY` means all methods. |
 | `paths` | HTTP path patterns that start with `/`, for `http` rules only. Empty means all paths. |
 | `sandbox` | The sandbox name. Empty means all sandboxes. |
@@ -215,10 +315,32 @@ A rule has these keys:
    $ sandpit policy rm r-1a2b3c4d
    ```
 
+You can give a URL in place of a host. A network rule uses the host and the
+port of the URL. An HTTP rule also uses its path:
+
+```console
+$ sandpit policy allow http https://api.github.com/repos/ --method GET
+Added rule r-1a2b3c4d: allow http api.github.com:443 methods GET paths /repos/** (global).
+Only requests with the method GET and the path /repos/** can now go to api.github.com:443. The gateway blocks other requests, if no other http rule allows them. To allow more requests, add one more http rule.
+```
+
+A path of a URL that ends with a slash is for all paths below it. A path with
+no slash at the end is for this path only.
+
 A new rule has an effect at once, also for connections that start later in
 a running sandbox. The daemon refuses a rule with the opposite decision for
 the same kind, hosts and scope as an existing rule. Remove the old rule
-first.
+first. When the same rule exists already, the command says so and shows its
+ID.
+
+Some rules cannot work. The command tells you about them:
+
+- It refuses a rule that allows `localhost`. This name is the sandbox itself.
+  For a service on the host, allow `host.sandpit.internal:PORT`.
+- It adds the rule and shows a warning when another rule stops its effect,
+  for example a deny rule for the same host, or when no network rule allows
+  the host of an HTTP rule. The warning has the command that corrects the
+  problem.
 
 `sandpit policy rm --sandbox NAME` removes all your rules of one sandbox.
 `sandpit policy reset` removes all your rules, the approval rules and the env
@@ -237,7 +359,7 @@ rules, global and for each sandbox, and sets the `balanced` preset.
 | `2001:db8::1`, `[2001:db8::1]:22` | One IPv6 address. |
 | `10.0.0.0/8`, `192.168.50.0/24:5432` | An IPv4 range (CIDR). |
 | `2001:db8::/32`, `[2001:db8::/32]:443` | An IPv6 range (CIDR). |
-| `host.sandpit.internal:8080` | Port 8080 on the host. See [Host services](#host-services). |
+| `host.sandpit.internal:8080`, `host.docker.internal:8080` | Port 8080 on the host. See [Host services](#host-services). |
 
 Each pattern can have a port. Sandpit compares host names in lower case,
 with no trailing dot. It compares internationalised names in their ASCII
@@ -327,7 +449,8 @@ rules:
 
 - When an `allow: http` rule applies to a host, each request to that host
   must match one `allow: http` rule. The gateway blocks other requests with
-  the rule ID `builtin:http-not-allowed`.
+  the rule ID `builtin:http-not-allowed`. This is also so when a network rule
+  or the preset allows the host.
 - A `deny: http` rule blocks the requests that it matches. Other requests to
   the host follow the other rules.
 - In `paths`, `*` matches one path segment and `**` matches all depths.
@@ -351,6 +474,92 @@ The guest trusts this CA. A program that pins its certificates, or that has
 its own trust store, can fail on such a host. See
 [Troubleshooting](troubleshooting.md#tls-errors-on-intercepted-hosts).
 
+## Keys that are not yours
+
+The `balanced` preset allows the hosts of many model APIs and code hosts.
+A host does not know which program sends a request. It only sees the key of
+the request. So a hostile instruction, for example in a web page or in an
+issue, can give the agent the key of an attacker. The agent can then send
+your files to the account of the attacker, through a host that the policy
+allows.
+
+Sandpit writes your key into the requests to a host when you set a secret
+for its service. It then also removes the other keys that the service uses.
+But for a service with no secret, the request goes out as the sandbox made
+it.
+
+To stop this, set `credentials.only_injected`:
+
+```console
+$ sandpit settings set credentials.only_injected true
+```
+
+The setting works with each preset. It applies at once, but a connection
+that is already open and that the gateway does not decrypt keeps its old
+rules until it closes. The gateway then decrypts the connections to these
+hosts and checks each request:
+
+| Hosts | A request passes when |
+| --- | --- |
+| The model APIs of the preset, for example `api.anthropic.com`, `api.openai.com`, `api.deepseek.com` and Vertex AI. Also the hosts of GitHub Copilot, Kiro, Hugging Face inference and Azure OpenAI. | The gateway writes your credential into it. |
+| The code hosts: `github.com`, `api.github.com`, `uploads.github.com`, `gist.github.com`, `gitlab.com`, `bitbucket.org`, `api.bitbucket.org` and `codeberg.org`. | The gateway writes your credential into it, or it has no credential. So the agent can clone public repositories. |
+| The hosts of OAuth logins: `platform.claude.com`, `console.anthropic.com`, `auth.openai.com` and `oauth2.googleapis.com`. | It has no credential, or it renews your login. |
+
+- For a request that passes, the gateway removes each other credential: the
+  headers and query parameters of API keys and tokens, presigned URLs, and
+  the cookies of a login. The record in the policy log tells you when it
+  removed a key.
+- It blocks other requests with the rule ID `builtin:only-injected`. The
+  page of the block has the command that sets the secret. When the sandbox
+  used a key of its own, you also get an alert of the kind
+  `own-credential`.
+- An agent cannot log in from a sandbox, because the page of a login can be
+  for the account of an attacker. Log in on the host with
+  `sandpit secret login SERVICE`.
+- For a host with no built-in service, use a
+  [custom secret](credentials.md#custom-secrets). Do the same for a host of a
+  service that the agent of the sandbox does not use. For example, the
+  `shell` agent uses only the `github` service, so a secret for `openai` has
+  no effect in its sandbox. The page of the block tells you this.
+
+To let the sandboxes use their own keys with one of these hosts, add the
+host to `credentials.own_key_hosts`:
+
+```console
+$ sandpit settings set credentials.own_key_hosts api.deepseek.com
+```
+
+### What this does not stop
+
+The setting makes one way out much smaller. It does not make an allowed host
+safe for secret data:
+
+- **Your own credential.** The agent can still do all that your credential
+  allows. With a GitHub token, it can push your code to a public repository
+  or make a public gist. Use a token for one repository, and
+  [HTTP rules](#http-method-and-path-rules).
+- **Hosts that are not in the table.** Package registries and container
+  registries also take uploads with a key, for example `npm publish`. For
+  these hosts, allow only downloads:
+
+  ```console
+  $ sandpit policy allow http registry.npmjs.org --method GET --method HEAD
+  ```
+
+  Some tools then lose a function. `npm audit`, for example, sends a `POST`
+  request.
+- **Requests with no key.** The agent can put data in a path, a query or a
+  host name. The owner of an allowed host can read it.
+- **Hosts on the same network of servers.** The gateway sees only the TLS
+  server name of a connection that it does not decrypt. Some content
+  delivery networks let a client name one host in TLS and another one in the
+  request.
+- **Rules of your own.** A rule for an IP address, or the `allow-all` preset,
+  opens ways to these services that have other names.
+
+For work with secret data, use the `deny-all` preset, and allow only the
+hosts that the task needs.
+
 ## DNS filtering
 
 The gateway answers all DNS queries of the sandbox.
@@ -371,13 +580,47 @@ The gateway answers all DNS queries of the sandbox.
   the name and the address again for each connection.
 - With `allow-all`, the gateway resolves all names, except names of deny
   rules for all ports.
-- The gateway returns only IPv4 (A) records, because the sandbox has no IPv6
-  route. An AAAA query gets an empty answer.
+- The gateway gives only IPv4 addresses (A records), because the sandbox has
+  no IPv6 route. An AAAA query gets an empty answer.
+- The gateway also answers SRV, TXT, MX and CNAME queries for a name that a
+  rule or the `allow-all` preset allows. See
+  [Other DNS records](#other-dns-records).
 - The gateway leaves out the addresses that an IP or CIDR deny rule for all
   ports matches, and the blocked addresses that no IP or CIDR rule allows.
   The guest then connects to another address of the name.
 - `gateway.sandpit.internal` resolves to `192.168.127.1`, and
-  `host.sandpit.internal` resolves to `192.168.127.254`.
+  `host.sandpit.internal` resolves to `192.168.127.254`. The Docker names
+  `host.docker.internal` and `gateway.docker.internal` also resolve to
+  `192.168.127.254`.
+
+### Other DNS records
+
+Some programs need DNS records other than addresses. For example, a client of
+a `mongodb+srv://` URL looks up the SRV record and the TXT record of the
+cluster. It then connects to the servers in the SRV record. For such a URL,
+allow the cluster and its servers with one rule:
+
+```console
+$ sandpit policy allow network "**.abc12.mongodb.net:27017" --sandbox NAME
+```
+
+These conditions apply to the SRV, TXT, MX and CNAME records:
+
+- The name of an SRV query starts with a service and a protocol, for example
+  `_mongodb._tcp.cluster0.abc12.mongodb.net`. A rule for
+  `cluster0.abc12.mongodb.net` also allows this query. A deny rule for the
+  complete name still wins. The names in the answer need their own rules.
+- For a name that no rule allows, the gateway does not ask the DNS servers of
+  the host. With approvals on, the answer is empty, because there is no
+  connection to approve. Add a rule for the name.
+- One answer has at most 64 records and 16 KiB of text. The gateway leaves out
+  names that are not valid host names.
+- A sandbox can send 100 of these queries at once, and 10 each second after
+  that. For more queries, the answer is `REFUSED`, and the record has the rule
+  ID `builtin:dns-limit`. The limit does not apply to addresses.
+- HTTPS and SVCB queries get an empty answer. These records can hide the host
+  name of a TLS connection, and the policy needs that name. All other types
+  also get an empty answer.
 
 ## Host services
 
@@ -394,8 +637,15 @@ host. A rule must allow each port.
 
 3. In the sandbox, use `http://host.sandpit.internal:8080`.
 
-Only a rule that names `host.sandpit.internal` opens a host service. The
-pattern `**` does not open it. No rule opens a port that a sandbox
+`host.docker.internal` and `gateway.docker.internal` are other names of
+`host.sandpit.internal`. You can use them in a sandbox and in rules, so the
+settings of a Docker project work with no change. The service on the host
+gets the name that the program in the sandbox uses. In the policy log and in
+the messages, the name is `host.sandpit.internal`.
+
+Only a rule that names `host.sandpit.internal` or one of its other names
+opens a host service. The rule needs a port. The patterns `**` and
+`**.docker.internal` do not open a host service. No rule opens a port that a sandbox
 publishes on the host. See
 [Published ports of other sandboxes](#published-ports-of-other-sandboxes).
 
@@ -434,6 +684,67 @@ To reach a server of the sandbox from the sandbox itself, connect to the
 guest port on `127.0.0.1`. A connection from one sandbox to a server in
 another sandbox is not possible.
 
+## Networks where only the proxy resolves names
+
+With an upstream proxy (`network.upstream_proxy`, or the proxy variables
+of the daemon), the gateway resolves each name on the host first. It
+checks the addresses, and then sends the name to the proxy. By default, it
+refuses a name that the host cannot resolve.
+
+In some company networks, only the proxy resolves external names. For such
+a network, do these steps:
+
+1. Set the proxy:
+
+   ```console
+   $ sandpit settings set network.upstream_proxy http://proxy.example.com:3128
+   ```
+
+2. Let the proxy resolve the names:
+
+   ```console
+   $ sandpit settings set network.upstream_proxy_resolves true
+   ```
+
+3. Add an allow rule for each host that the sandboxes need:
+
+   ```console
+   $ sandpit policy allow network api.example.com
+   ```
+
+The gateway then sends a name that the host cannot resolve to the proxy,
+when one of these conditions is true:
+
+- A network allow rule names the host. The rule can have a wildcard, for
+  example `*.example.com`. The rules of a preset, a template, an
+  environment file and an approval count too.
+- You allowed the connection one time, in an approval.
+
+These things do not count, because an agent can then choose the name:
+
+- the `allow-all` preset and a rule for `**`
+- the rules of a kit
+- a decision hook
+
+The setting has a cost. The gateway does not know the addresses of such a
+name, so it cannot do these checks:
+
+- the block of private addresses, which stops DNS rebinding
+- the deny rules for an IP address or a CIDR range
+- the block of the [published ports](#published-ports-of-other-sandboxes)
+  of other sandboxes
+- the block of the TLS listener of the Sandpit daemon
+
+The rules of your proxy must do this work. The reason in the
+[policy log](#policy-log) tells you that the gateway did not check the
+addresses. The setting does not apply when your organisation policy has a
+deny rule for an IP address or a CIDR range.
+
+A name that the host can resolve gets all checks, also with this setting.
+A program in the sandbox that resolves the name gets a placeholder address
+from `198.18.0.0/15`. The gateway keeps the result that the host cannot
+resolve a name for one minute.
+
 ## Registry mirror
 
 Docker Engine in a sandbox pulls images through the registry mirror of the
@@ -457,9 +768,8 @@ applies to each of them:
   has the rule of the registry host, or the first deny. A request that the
   mirror answered itself has the rule ID `builtin:mirror`. Examples are the
   version check (`/v2/`), data from the cache, and a request that the
-  mirror does not serve. As for DNS records and deny records, the gateway
-  writes at most 50 of these records each second for a sandbox, after a
-  burst of 500. It counts the others in a summary record.
+  mirror does not serve. These records have the same limits as the records
+  of denied connections. See [Many records](#many-records).
 - The mirror is off for a sandbox when `mirror.enabled` was `false` at its
   start, or when the cache did not open. Then the gateway denies each
   connection to the mirror with the rule ID `builtin:gateway`.
@@ -469,8 +779,8 @@ applies to each of them:
 - A sandbox can have at most 1024 open connections and 1024 upstream
   connections at a time. The gateway closes extra connections and refuses
   extra upstream connections, with the rule ID `builtin:stream-limit`. It
-  writes at most one such record each second, with the number of closed
-  connections.
+  writes at most one record each minute for the closed connections, with
+  their number.
 - A connection that the gateway closed stays open in the network stack of
   the sandbox until the program closes it, or until the program sends
   nothing for 5 minutes. The gateway keeps at most 1024 such connections
@@ -491,54 +801,66 @@ With approvals on, the gateway holds a connection that no rule matches and
 asks you to decide. The question replaces the default deny of the preset.
 Approvals are off by default. Keep them off for unattended runs.
 
-1. Turn on approvals in `~/.config/sandpit/settings.yaml`:
-
-   ```yaml
-   approvals:
-     enabled: true
-     timeout: 30s
-   ```
-
-2. Tell the daemon to read the settings again:
+1. Turn on approvals:
 
    ```console
-   $ systemctl --user reload sandpitd
+   $ sandpit policy approvals on --timeout 2m
    ```
 
-3. List the connections that wait:
+   A connection then waits 2 minutes for your answer. The default is
+   30 seconds.
+
+2. Show the requests, and answer them with keys:
 
    ```console
-   $ sandpit approvals
+   $ sandpit approvals --follow
    ```
 
-4. Allow or deny a connection by its ID:
+In a terminal, `sandpit approvals --follow` shows one request at a time. One
+key answers it:
 
-   ```console
-   $ sandpit approve ID
-   $ sandpit deny ID
-   ```
+| Key | Answer | Scope |
+| --- | --- | --- |
+| `o` | Allows this connection only. | `once` |
+| `s` | Also adds an allow rule for the sandbox. | `sandbox` |
+| `A` | Also adds a global allow rule. | `always` |
+| `d` | Denies this connection. | |
+| `q` | Stops the command. The requests continue to wait. | |
 
-`sandpit approvals --follow` shows new requests when they come.
-`sandpit approve` has a `--scope` option:
+You can also answer in a second terminal or in a script:
 
-| Scope | Effect |
-| --- | --- |
-| `once` | Allows this connection only. This is the default. |
-| `sandbox` | Also adds an allow rule for the sandbox. |
-| `always` | Also adds a global allow rule. |
+```console
+$ sandpit approvals
+$ sandpit approve ID --scope sandbox
+$ sandpit deny ID ID
+```
+
+- `sandpit approve` and `sandpit deny` take one or more IDs. With `--all`,
+  they answer each request that waits now. `sandpit approve --all` shows the
+  requests and asks you first.
+- With no `--scope`, the scope is `once`.
+- `sandpit policy approvals` with no argument shows the state.
+  `sandpit approvals` also tells you when approvals are off.
+- `sandpit policy approvals off` turns approvals off.
+
+The terminal dashboard ([`sandpit tui`](tui.md)) and the desktop app also
+show the requests, and can turn approvals on. The settings are
+`approvals.enabled` and `approvals.timeout`.
 
 `sandpit deny` blocks this connection only, and adds no rule. A later
 connection to the same host and port asks again. To block a host for
 longer, add a deny rule, for example `sandpit policy deny network HOST`.
 The API refuses a deny with the scope `sandbox` or `always`.
 
-- With no answer before the timeout, the decision is deny.
+- With no answer before the timeout, the decision is deny, with the rule ID
+  `approval:timeout`.
 - The gateway joins the requests for the same sandbox, host and port into
   one approval.
 - A sandbox can have at most 5 approvals that wait. The gateway denies new
-  requests above this limit.
-- An approval shows a warning when the scope is wide, for example for a
-  wildcard.
+  requests above this limit, with the rule ID `approval:limit`.
+- An approval shows a warning only when something is unusual. Examples are a
+  connection with no host name, and a host name with encoded letters
+  (`xn--`), which can look like the name of another site.
 - The rules that an approval adds have the source `approval` in the policy
   file.
 
@@ -576,8 +898,8 @@ URL in a browser on the host. See
 3. A login URL of a service of the sandbox opens when a rule allows its
    host.
 4. A URL to a host that you allowed for the sandbox before opens.
-5. With `approvals.enabled: true`, each other URL waits for your answer.
-   With approvals off, the URL does not open.
+5. With approvals on, each other URL waits for your answer. With approvals
+   off, the URL does not open.
 
 `sandpit approvals` shows these requests with the kind `browser`. The
 `TARGET` column shows the URL. A long URL is cut in the table, and the full
@@ -604,7 +926,8 @@ connection when no rule matches. The policy engine calls it before it asks
 you and before the default of the preset. Use it for company rules, for
 example in OPA or Cedar.
 
-Add hooks to `~/.config/sandpit/settings.yaml`:
+Add hooks to the settings file with `sandpit settings edit`, then restart
+the daemon:
 
 ```yaml
 decision_hooks:
@@ -798,6 +1121,66 @@ connection gets `org:invalid` when the organisation policy is not valid
 or expired. It gets `kit:host-port-removed` when the organisation policy
 denies `host-port@1`.
 
+## A blocked connection in the sandbox
+
+The gateway tells a program in the sandbox that the policy blocked its
+connection:
+
+| Connection | Answer |
+| --- | --- |
+| HTTPS through the proxy settings (`CONNECT`) | The status line `403 Blocked by Sandpit policy (RULE-ID)`, and the page below. |
+| Plain HTTP, and HTTPS that the gateway decrypts | The status 403 and the page below. |
+| HTTPS with no proxy settings | The TLS alert `access_denied`. |
+| A name that no rule can allow | The DNS answer `NXDOMAIN`. |
+| Other TCP | The gateway closes the connection. |
+
+Each 403 has the header `X-Sandpit-Blocked` with the rule ID.
+
+Many programs show only the status line of a failed `CONNECT`:
+
+- Go: `Get "https://api.stripe.com/": Blocked by Sandpit policy (preset:default-deny)`
+- Python: `Tunnel connection failed: 403 Blocked by Sandpit policy (preset:default-deny)`
+- curl and Git: `CONNECT tunnel failed, response 403`. To see the status
+  line and the page, run `curl -v`.
+- Node.js: `Proxy response (403) !== 200 when HTTP Tunneling`
+
+The page tells the host, the rule and the reason. If a rule can allow the
+request, the page has the complete command:
+
+```text
+Blocked by Sandpit policy
+
+Host:   api.stripe.com:443
+Rule:   preset:default-deny
+Reason: No rule allows api.stripe.com:443, and the balanced preset denies all other destinations.
+
+To allow this host, run on the host:
+
+  sandpit policy allow network api.stripe.com:443 --sandbox claude-my-app
+```
+
+Read a command from a sandbox before you run it. The agent chooses the
+host, the method and the path in it. To allow the host in all sandboxes,
+remove `--sandbox NAME` from the command.
+
+When the host is in a [group](#groups-of-hosts), the page also has the
+command that allows the group.
+
+After `sandpit run` and `sandpit attach` end, the CLI shows the hosts that
+the policy blocked during the session, with the commands that allow them:
+
+```text
+Sandpit blocked 2 hosts in this session:
+  api.stripe.com:443 (12 times). To allow it, run: sandpit policy allow network api.stripe.com:443 --sandbox claude-my-app
+  huggingface.co:443 (1 time). To allow it, run: sandpit policy allow network huggingface.co:443 --sandbox claude-my-app
+    Or allow all hosts of the group huggingface: sandpit policy allow group huggingface --sandbox claude-my-app
+```
+
+With `--quiet`, the CLI does not show this list.
+
+Sandpit also tells the agent how a block looks and which command allows a
+host. See [The text for the agent](concepts.md#the-text-for-the-agent).
+
 ## Policy log
 
 The daemon writes a record for each network decision.
@@ -820,20 +1203,42 @@ The daemon writes a record for each network decision.
    $ sandpit policy log --decision deny --since 10m
    ```
 
+4. Count the denied connections of the last day for each host, and show the
+   commands that allow the hosts:
+
+   ```console
+   $ sandpit policy log --summary --decision deny --since 1d
+   ```
+
+The command has these options:
+
+| Option | Effect |
+| --- | --- |
+| `--sandbox NAME` | Only the records of this sandbox. The command shows a warning when no sandbox has the name. |
+| `--decision allow` or `deny` | Only the records with this decision. |
+| `--dest PATTERN` | Only the records of a [host pattern](#host-patterns), an IP address or a range, for example `'*.example.com'`. The value `'*'` gives the [summary records](#many-records) for more than one host. |
+| `--rule ID` | Only the records of a rule, for example `preset:default-deny`. |
+| `--since TIME` | Only the records after a time (`2026-11-28T10:00:00Z`) or in the last period (`10m`, `2d`). |
+| `--limit N` | The newest N records. The default is 100. With `--limit 0 --follow`, the command shows only new records. |
+| `--wide` | Also the IP address, the bytes and the duration. |
+| `--summary` | One line for each destination and rule, with the number of records. The number includes the records that a [summary record](#many-records) stands for. |
+| `--follow` | Waits for new records. |
+
 Each record has these fields:
 
 | Field | Value |
 | --- | --- |
 | `time` | The time of the decision. |
 | `sandbox` | The sandbox name. |
-| `host`, `ip`, `port` | The destination. |
-| `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP), `dns`, or `mirror` (a request to the [registry mirror](#registry-mirror)). |
+| `host`, `ip`, `port` | The destination. The host `*` is for a [summary record](#many-records) of more than one host. |
+| `path_type` | `forward` (proxy settings), `intercepted` (TLS decrypted), `transparent` (no proxy settings), `tcp` (raw TCP), `dns`, `mirror` (a request to the [registry mirror](#registry-mirror)), `udp` (blocked UDP packets), or `icmp` (blocked `ping` packets). |
 | `decision` | `allow` or `deny`. |
 | `rule_id` | The rule that made the decision, or a built-in ID. |
 | `reason` | The reason in plain words. |
 | `kind` | `network`, or `credential-misuse` for a blocked secret. |
 | `bytes_sent`, `bytes_received`, `duration_ms` | The size and the duration of the connection. |
 | `method`, `path`, `status` | The HTTP request, for intercepted requests and mirror requests only. |
+| `count`, `since` | Only in a [summary record](#many-records): the number of the records that it stands for, and the time of the first one. |
 
 Built-in rule IDs:
 
@@ -847,19 +1252,27 @@ Built-in rule IDs:
 | `builtin:credential-misuse` | The request sent a credential or its placeholder to a host outside its binding. |
 | `builtin:interception-required` | The host needs TLS decryption or HTTP checks that the gateway cannot do on this connection. |
 | `builtin:dns-approvals` | A DNS answer with a placeholder address, because approvals are on. |
+| `builtin:dns-limit` | The sandbox sent too many SRV, TXT, MX and CNAME queries. See [Other DNS records](#other-dns-records). |
+| `builtin:udp-blocked` | The gateway blocks UDP other than DNS. No rule can allow it. |
+| `builtin:icmp-blocked` | The gateway blocks ICMP, for example `ping`. No rule can allow it. |
 | `builtin:stream-limit` | The sandbox reached its limit of open connections or upstream connections. |
 | `builtin:invalid-request` | The request has no valid destination, or the gateway cannot handle it, for example a `CONNECT` in HTTP/2. |
 | `builtin:mirror` | The registry mirror answered the request itself, with no request to a registry. Examples are the version check and data from the cache. |
 | `builtin:oauth-blocked` | The request went to an OAuth endpoint that the gateway blocks, for example an endpoint that makes an API key. See [Credentials](credentials.md). |
 | `builtin:daemon-api` | The destination is the TLS listener of the Sandpit daemon. No rule can allow it. See [Remote access](remote.md). |
 | `builtin:credential-rate-limit` | A credential binding of the sandbox is over its rate limit (`credentials.rate_limits`). The gateway did not send the request. It answers with HTTP 429 and a `Retry-After` header. An MCP call gets the MCP error `-32003`. See [Credentials](credentials.md). |
+| `builtin:credential-place` | The request has the placeholder of a custom secret only in a place where the gateway does not write the value, for example in the body. See [Places of a custom secret](credentials.md#places-of-a-custom-secret). |
+| `builtin:only-injected` | The setting `credentials.only_injected` is on, and the request does not have the credential of the gateway. See [Keys that are not yours](#keys-that-are-not-yours). |
 | `preset:allow-all` | The `allow-all` preset allowed the connection. |
 | `preset:default-deny` | No rule matched, and the preset denied the connection. |
 | `approval:once` | You allowed this connection one time. |
-| `approval:denied` | You denied the connection, or the approval timed out. |
+| `approval:denied` | You denied the connection. |
+| `approval:timeout` | You did not answer the approval before its timeout. |
+| `approval:limit` | The gateway did not ask you, because 5 approvals already wait for the sandbox. |
 | `hook:<name>` | A decision hook made the decision. |
 
-The daemon writes each record to the disk at once. When it cannot write a
+The daemon writes each record to the disk at once. Only the
+[summary records](#many-records) come later. When the daemon cannot write a
 record, for example because the disk is full, the record is lost. The
 decision does not change: the daemon does not stop the traffic. The event
 stream still has the record. `sandpit doctor` and `sandpit system info`
@@ -873,6 +1286,71 @@ The API gives the same records at `GET /v1/policy/log`, and the event
 stream sends a `network.decision` event for each record. See
 [API](api.md#events). For a SIEM, Sandpit also gives the records in the
 OCSF format. See [OCSF export](#ocsf-export).
+
+### Many records
+
+All sandboxes write to the same log file. So that a sandbox in a loop does
+not push the records of the other sandboxes out, Sandpit limits these
+records of each sandbox:
+
+- Denied connections and requests.
+- Allowed connections and requests that fail before the gateway is connected
+  to a server, for example because the name does not exist.
+- DNS queries.
+- Requests to the registry mirror that need no connection to a registry.
+- Refused MCP calls, and calls to an MCP server that is not available.
+- Connections of the MCP gateway and of `host-port@1` that fail.
+
+There are two limits:
+
+- **Equal records.** The log gets the first 10 records of each minute with
+  the same destination, rule, method and path. When the method or the path is
+  different, it gets at most 20 denied records with the same destination and
+  rule. Summary records at the end of the minute stand for the others.
+- **All records of a sandbox.** The log gets 500 records at once, and then
+  one record each second. A record of more than 512 bytes counts as more
+  than one record. For the records over this limit, the log gets one summary
+  record each minute for each rule. When they are for more than one
+  host, the summary record has the host `*`.
+
+Sandpit keeps 100 of the 500 records for new destinations. So a program that
+tries the same hosts again and again does not hide a new blocked host.
+
+A summary record has the fields `count` and `since`, and its reason tells
+the number of records:
+
+```text
+590 more records like this in the last 1m0s. No rule matched, and …
+```
+
+A summary record has a method, a path, a status and an IP address only when
+they are the same in all the records that it stands for.
+
+`sandpit policy log` shows the open summaries at once, and does not wait for
+the end of the minute. The filter `--dest` does not find a host in a summary
+record with the host `*`. When the log has such records, the command tells
+you their number. To see them, use `--dest '*'`.
+
+The records of connections to a server have no such limits. Sandpit always
+writes each of them.
+
+### Open connections
+
+The policy log has an allowed connection only after its end, because the
+record has the bytes and the duration. To see the connections that are open
+now, use this command:
+
+```console
+$ sandpit policy connections --sandbox NAME
+```
+
+The table has the host, the rule that allowed the connection, the time since
+the start, and the bytes until now. For a TLS connection that the gateway
+decrypts, the table has the connection and also each request that runs. It
+does not have the connections of published ports and of `host-port@1`. For
+each sandbox, the list has at most 1000 connections, the oldest ones.
+
+The API gives the same list at `GET /v1/policy/connections`.
 
 ## OCSF export
 
@@ -966,10 +1444,13 @@ The network records have these fields:
 - `traffic.bytes_out` and `traffic.bytes_in` are `bytes_sent` and
   `bytes_received`. `unmapped.sandpit.duration_ms` is the duration of the
   connection, because OCSF uses a duration only for aggregate records.
+- A [summary record](#many-records) has `count`, `start_time` and
+  `end_time`. No other record has them.
 - `http_request.url` has the scheme, the host, the port and the path. It
   never has the query or the fragment.
 - A DNS deny has `rcode` `NXDomain`, because the gateway answers a denied
-  name with NXDOMAIN. A DNS allow has `rcode` `NoError` and the address in
+  name with NXDOMAIN. A query over the limit (`builtin:dns-limit`) has
+  `Refused`. A DNS allow has `rcode` `NoError` and the address in
   `answers`.
 - An MCP call has `unmapped.sandpit.mcp_server`, `mcp_tool`, `mcp_method`,
   and `mcp_status` for a JSON-RPC error.
@@ -1025,6 +1506,8 @@ gateway refuses the connection. See
 
 | Task | Command or rule |
 | --- | --- |
+| Allow what a tool needs | `sandpit policy groups`, then `sandpit policy allow group NAME --sandbox NAME` |
+| Find out what the policy blocked | `sandpit policy log --summary --decision deny --since 1d` |
 | Git over SSH to GitHub | `sandpit policy allow network github.com:22`, and `--ssh-agent --ssh-key KEY` when you make the sandbox (see [SSH agent forwarding](credentials.md#ssh-agent-forwarding)) |
 | A private registry on your network | `sandpit policy allow network 10.0.0.5:5000` |
 | Block a telemetry host | `sandpit policy deny network telemetry.example.com` |

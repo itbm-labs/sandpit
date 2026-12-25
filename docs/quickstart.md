@@ -171,6 +171,10 @@ If the agent needs a host that the policy blocks, add a rule.
    $ sandpit policy allow network api.stripe.com --sandbox claude-my-app
    ```
 
+   To allow all hosts of a common tool, use a group, for example
+   `sandpit policy allow group playwright`. `sandpit policy groups` lists the
+   groups.
+
 2. Check the decision for a URL:
 
    ```console
@@ -539,8 +543,8 @@ prompt.
   > sandpit secret import-env ANTHROPIC_API_KEY
   ```
 
-- Windows has no signal for a reload. After a change of `policy.yaml` or
-  `settings.yaml`, run `sandpit daemon restart`. The sandboxes keep running.
+- After you change `policy.yaml` or `settings.yaml` in an editor, run
+  `sandpit daemon reload`. Windows has no signal for a reload.
 - To complete the commands with the Tab key, run this command, or add it
   to your PowerShell profile:
 

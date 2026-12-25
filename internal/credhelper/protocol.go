@@ -26,7 +26,7 @@
 // MaxStderr bytes of stderr. It never logs stdout, and it removes the key
 // and the value from stderr before it logs stderr. An error of this
 // package never holds the key, the value, stdout or stderr: the Detail
-// and Stderr fields of Error are for the daemon log only.
+// and Stderr fields of Error never go to a sandbox.
 //
 // The helper gets these variables of the daemon only: PATH, HOME,
 // XDG_RUNTIME_DIR and DBUS_SESSION_BUS_ADDRESS (on Windows also
@@ -214,16 +214,21 @@ type Error struct {
 	Detail string
 	// Stderr is the cleaned start of stderr: the key and the value are
 	// removed, control characters are replaced, and it has at most
-	// MaxStderrText bytes. It is for the daemon log only. Never send it
-	// to a sandbox.
+	// MaxStderrText bytes. It is for the daemon log, and for the API client
+	// that set the helper of a secret. Never send it to a sandbox.
 	Stderr string
 	// Hint tells the user what to do, or "". It can have host paths.
 	Hint string
 }
 
 func (e *Error) Error() string {
+	return fmt.Sprintf("credential helper %q: %s", e.Helper, e.ShortError())
+}
+
+// ShortError is the text of Error with no helper name.
+func (e *Error) ShortError() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "credential helper %q: %v", e.Helper, e.Err)
+	b.WriteString(e.Err.Error())
 	if e.Reason != "" {
 		b.WriteString(": ")
 		b.WriteString(e.Reason)

@@ -289,7 +289,7 @@ func TestSignatureLimit(t *testing.T) {
 			if a, sc, err := m.AskSignature(context.Background(), signReq("box")); a || sc != ScopeOnce || !errors.Is(err, ErrTooManyPending) {
 				t.Errorf("signature over the limit = %v %s %v", a, sc, err)
 			}
-			if a, id := m.Ask(context.Background(), Request{Sandbox: "box", Host: "d.example", Port: 443}); a != policy.Deny || id != policy.RuleApprovalDenied {
+			if a, id := m.Ask(context.Background(), Request{Sandbox: "box", Host: "d.example", Port: 443}); a != policy.Deny || id != policy.RuleApprovalLimit {
 				t.Errorf("network over the limit = %s %s", a, id)
 			}
 			if d := time.Since(start); d > 20*time.Second {

@@ -129,6 +129,20 @@ func TestFilterListSelects(t *testing.T) {
 			if got := comments(keys); !slices.Equal(got, tt.want) {
 				t.Fatalf("keys %q, want %q", got, tt.want)
 			}
+			// Selects agrees with the filter for each entry.
+			all, err := fx.upstream.List()
+			if err != nil {
+				t.Fatal(err)
+			}
+			infos := make([]Key, len(all))
+			for i, k := range all {
+				infos[i] = Key{Fingerprint: keyFingerprint(k.Blob), Comment: k.Comment}
+			}
+			for _, sel := range tt.keys {
+				if got := Selects(sel, infos); got != (len(tt.want) > 0) {
+					t.Errorf("Selects(%q) = %v", sel, got)
+				}
+			}
 		})
 	}
 }

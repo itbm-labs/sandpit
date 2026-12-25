@@ -13,6 +13,7 @@ import (
 
 	"github.com/docker/sandbox-kit-spec/v3/spec"
 
+	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
@@ -614,7 +615,9 @@ func (b *ruleBuilder) add(r *spec.NetworkRulesV2) error {
 // "**" both allow all hosts, which is "**" in Sandpit. An allow pattern
 // cannot be an IP address or range, because only such a pattern can open
 // a private address, and it cannot name or cover a Sandpit service name
-// (sandpit.internal).
+// (sandpit.internal). A kit for Docker can allow host.docker.internal. The
+// policy engine never lets a kit rule open a host service, so this pattern
+// has no effect.
 func (b *ruleBuilder) pattern(h string, allow bool) (policy.Pattern, error) {
 	s := h
 	if s == "*" || strings.HasPrefix(s, "*:") {
@@ -630,7 +633,7 @@ func (b *ruleBuilder) pattern(h string, allow bool) (policy.Pattern, error) {
 	if p.IsIP() {
 		return policy.Pattern{}, errorf(ReasonInvalid, "the %s network rules of the kits allow the IP address or range %q; a kit can allow only host names", b.name, clip(h, b.private))
 	}
-	if internalHost(p) {
+	if h, _, _ := strings.Cut(strings.ToLower(s), ":"); internalHost(p) && !netconf.IsHostAlias(strings.TrimSuffix(h, ".")) {
 		return policy.Pattern{}, errorf(ReasonInvalid, "the %s network rules of the kits allow %q, which is a Sandpit service name; a kit cannot allow it", b.name, clip(h, b.private))
 	}
 	return p, nil

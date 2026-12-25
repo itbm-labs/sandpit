@@ -597,12 +597,15 @@ func TestUnreadableScope(t *testing.T) {
 				if err := te.sec.Set(name, "openai", []byte("value")); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := custom.Put(credentials.Custom{Scope: name, Name: "mykey", Host: "api.example.com", Prefix: credentials.DefaultCustomPrefix}); err != nil {
+				if _, err := custom.Put(credentials.Custom{Scope: name, Name: "mykey", Hosts: []string{"api.example.com"}, Prefix: credentials.DefaultCustomPrefix}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if err := te.sec.Set(secrets.ScopeGlobal, "openai", []byte("value")); err != nil {
-				t.Fatal(err)
+			// These scopes never have a sandbox.
+			for _, scope := range []string{secrets.ScopeGlobal, secrets.ScopeSystem, secrets.AccountScope("work")} {
+				if err := te.sec.Set(scope, "openai", []byte("value")); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if err := te.m.Close(); err != nil {
 				t.Fatal(err)

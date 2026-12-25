@@ -85,6 +85,8 @@ type stack struct {
 	icmpDropped  atomic.Uint64
 	otherDropped atomic.Uint64
 	linkDropped  atomic.Uint64
+	// drops reports the dropped packets to the daemon.
+	drops dropReporter
 
 	activeFlows atomic.Int64
 	dnsEPs      atomic.Int64
@@ -167,6 +169,7 @@ func makeStack(opts Options) (*Stack, error) {
 		link:   link,
 		dnsSem: make(chan struct{}, maxDNSInFlight),
 	}
+	s.drops.reports = make(chan helperproto.StreamHeader, dropQueue)
 	if link == LinkStream {
 		mac, err := net.ParseMAC(netconf.GatewayMAC)
 		if err != nil {
@@ -206,6 +209,11 @@ func (s *stack) run(ctx context.Context) error {
 		}
 		return err
 	}
+	s.enter()
+	go func() {
+		defer s.leave()
+		s.sendDrops(ctx)
+	}()
 	<-ctx.Done()
 	// Close aborts all endpoints, so that the copy loops end; then wait for
 	// the goroutines that use the stack before it goes away.
@@ -494,7 +502,12 @@ func (s *stack) handleUDP(r *udp.ForwarderRequest) bool {
 	id := r.ID()
 	if id.LocalPort != netconf.DNSPort {
 		s.udpDropped.Add(1)
-		return true // Handled: drop it with no ICMP answer.
+		s.dropped(transportUDP, toAddrPort(id.RemoteAddress, id.RemotePort), toAddrPort(id.LocalAddress, id.LocalPort))
+		// Not handled: the stack answers with ICMP port unreachable, so
+		// that the program fails at once and does not wait for a timeout.
+		// QUIC clients then use TCP. The stack sends no ICMP for a
+		// multicast or broadcast packet.
+		return false
 	}
 	if s.opts.Session() == nil {
 		s.udpDropped.Add(1)

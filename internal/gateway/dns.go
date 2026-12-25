@@ -237,7 +237,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		return done()
 	}
 	name := strings.ToLower(strings.TrimSuffix(qq.Name, "."))
-	switch name {
+	switch netconf.Canonical(name) {
 	case netconf.GatewayName, netconf.MirrorName, netconf.MCPName:
 		// The registry mirror and the MCP gateway are services of the
 		// gateway. Their names resolve also when the service is off: the
@@ -263,7 +263,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		qtype = fmt.Sprintf("TYPE%d", qq.Qtype)
 	}
 	// A decision hook can allow a name that no rule allows (PhaseDNS).
-	dd := g.opts.Policy.DecideDNS(ctx, sb.Name, name)
+	dd := g.decideDNS(ctx, sb.Name, name, qq.Qtype)
 	if !dd.Allowed {
 		resp.Rcode = dns.RcodeNameError
 		rec.Decision = string(policy.Deny)
@@ -293,10 +293,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		rec.RuleID = g.dnsRuleID(sb.Name, name, true)
 	}
 	if qq.Qtype != dns.TypeA {
-		// The guest has no IPv6 route, and the gateway resolves only
-		// addresses.
-		rec.Reason = fmt.Sprintf("%s query: the gateway gives only A records.", qtype)
-		g.auditLimited(st, rec)
+		g.answerRecords(ctx, st, qq, name, qtype, resp, rec)
 		return done()
 	}
 	if rec.RuleID == ruleDNSApprovals {
@@ -316,7 +313,21 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		g.auditLimited(st, rec)
 		return done()
 	}
-	addrs, err := g.lookup(ctx, name)
+	addrs, err := g.lookupGuest(ctx, sb, name)
+	if errors.Is(err, errProxyResolves) {
+		// The guest gets an address that stands for the name. The gateway
+		// then sends the name to the upstream proxy.
+		if a := st.dns.placeholder(name, time.Now()); a.IsValid() {
+			resp.Answer = []dns.RR{aRecord(qq.Name, a)}
+			rec.IP = a.String()
+			rec.Reason = "A query: the host cannot resolve the name, but the upstream proxy may (network.upstream_proxy_resolves). The gateway gives a placeholder address."
+		} else {
+			resp.Rcode = dns.RcodeServerFailure
+			rec.Reason = "A query: the gateway has no free placeholder address."
+		}
+		g.auditLimited(st, rec)
+		return done()
+	}
 	if err != nil {
 		var de *net.DNSError
 		if errors.As(err, &de) && de.IsNotFound {
@@ -352,7 +363,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		}
 		if policy.IsPrivate(a) {
 			if rules == nil {
-				rules = g.opts.Policy.Rules(sb.Name, true)
+				rules = g.opts.Policy.HostRules(sb.Name)
 			}
 			if !ipRuleAllows(rules, a) {
 				blocked = a
@@ -414,30 +425,39 @@ func isLocalhostName(name string) bool {
 	return name == "localhost" || strings.HasSuffix(name, ".localhost")
 }
 
-// lookupHost resolves name on the host, in lookupTimeout at most. When no
+// lookupHost resolves name on the host (see lookupTwice).
+func (g *gw) lookupHost(ctx context.Context, network, name string) ([]netip.Addr, error) {
+	return lookupTwice(ctx, func(ctx context.Context) ([]netip.Addr, error) {
+		return g.res.LookupNetIP(ctx, network, name)
+	})
+}
+
+// lookupTwice does a lookup on the host, in lookupTimeout at most. When no
 // answer comes in lookupRetry, it asks a second time, because a DNS packet
 // can get lost. An answer, also "no such host", ends the lookup.
-func (g *gw) lookupHost(ctx context.Context, network, name string) ([]netip.Addr, error) {
+func lookupTwice[T any](ctx context.Context, lookup func(context.Context) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, lookupTimeout)
 	defer cancel()
 	// The end of the first try must come before the second one starts: the
 	// Go resolver joins two lookups of a name that run at the same time.
 	first, cancelFirst := context.WithTimeout(ctx, lookupRetry)
-	addrs, err := g.res.LookupNetIP(first, network, name)
+	out, err := lookup(first)
 	retry := err != nil && first.Err() != nil && ctx.Err() == nil
 	cancelFirst()
 	if !retry {
-		return addrs, err
+		return out, err
 	}
-	return g.res.LookupNetIP(ctx, network, name)
+	return lookup(ctx)
 }
 
 // lookup resolves name to IPv4 addresses on the host.
 func (g *gw) lookup(ctx context.Context, name string) ([]netip.Addr, error) {
 	addrs, err := g.lookupHost(ctx, "ip4", name)
-	if err != nil {
-		return nil, err
-	}
+	return onlyIPv4(addrs), err
+}
+
+// onlyIPv4 returns the IPv4 addresses of a list, each one time.
+func onlyIPv4(addrs []netip.Addr) []netip.Addr {
 	out := make([]netip.Addr, 0, len(addrs))
 	for _, a := range addrs {
 		a = a.WithZone("").Unmap()
@@ -445,7 +465,7 @@ func (g *gw) lookup(ctx context.Context, name string) ([]netip.Addr, error) {
 			out = append(out, a)
 		}
 	}
-	return out, nil
+	return out
 }
 
 func containsAddr(list []netip.Addr, a netip.Addr) bool {
@@ -502,7 +522,7 @@ func (g *gw) dnsRuleID(sandbox, name string, allowed bool) string {
 			}
 		}
 	}
-	for _, r := range g.opts.Policy.Rules(sandbox, true) {
+	for _, r := range g.opts.Policy.HostRules(sandbox) {
 		if r.Kind != policy.KindNetwork {
 			continue
 		}

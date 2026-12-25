@@ -11,6 +11,7 @@
 //	  enabled: false
 //	  timeout: 30s
 //	docker: true
+//	agent_context: true
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -26,6 +27,7 @@
 //	network:
 //	  upstream_ca_file: /etc/ssl/corp-ca.pem
 //	  upstream_proxy: http://proxy.example.com:3128   # http:// or https://
+//	  upstream_proxy_resolves: false   # true: only the proxy resolves external names
 //	ssh_agent:
 //	  socket: ""              # empty: the first socket of a fixed list
 //	file_events:
@@ -116,6 +118,10 @@ type Settings struct {
 	// Docker turns on the Docker Engine in the guest. On the gVisor backend
 	// this mode is limited.
 	Docker *bool `yaml:"docker,omitempty" json:"docker,omitempty"`
+	// AgentContext puts a short text about the sandbox in the instruction
+	// file of the agent, in the home folder of the guest. Nil means on.
+	// Use AgentContextEnabled to read it.
+	AgentContext *bool `yaml:"agent_context,omitempty" json:"agent_context,omitempty"`
 	// Runsc configures the gVisor backend.
 	Runsc Runsc `yaml:"runsc" json:"runsc"`
 	// Hooks are host commands that run on sandbox lifecycle events. Only the
@@ -355,6 +361,10 @@ type EventSink struct {
 	// sink drops the oldest event. 0 means DefaultSinkQueue. Use
 	// QueueSize to read it.
 	Queue int `yaml:"queue,omitempty" json:"queue,omitempty"`
+	// LoadError tells why Load could not read the entry of the settings
+	// file. The other keys are then empty. It is empty for an entry that
+	// Load read.
+	LoadError string `yaml:"-" json:"-"`
 }
 
 // The values of the event sink keys.
@@ -440,6 +450,17 @@ type Credentials struct {
 	// binding. Above the limit, the gateway refuses the request. Empty
 	// means no limit. Use CredentialRateLimit to read it.
 	RateLimits map[string]RateLimit `yaml:"rate_limits,omitempty" json:"rate_limits,omitempty"`
+	// OnlyInjected lets the sandboxes use the hosts of the model APIs and
+	// the code hosts, such as GitHub, only with the credential that the
+	// gateway writes. A code host also takes requests with no credential.
+	// The gateway blocks a request with another credential, and a login in
+	// a sandbox, because a program in the sandbox can use the key of
+	// another person to send data to the account of that person.
+	OnlyInjected bool `yaml:"only_injected" json:"only_injected"`
+	// OwnKeyHosts are the hosts to which OnlyInjected does not apply: host
+	// names, "*.example.com" for one label, or "**.example.com" for one or
+	// more labels.
+	OwnKeyHosts []string `yaml:"own_key_hosts,omitempty" json:"own_key_hosts,omitempty"`
 }
 
 // Limits of the credentials keys.
@@ -448,6 +469,8 @@ const (
 	MaxRateLimits = 256
 	// MaxBindingName is the largest length of a binding name.
 	MaxBindingName = 64
+	// MaxOwnKeyHosts is the largest number of credentials.own_key_hosts.
+	MaxOwnKeyHosts = 64
 	// AnyBinding is the binding name of the rate limit for each binding
 	// that has no rate limit of its own.
 	AnyBinding = "*"
@@ -691,6 +714,12 @@ type Network struct {
 	// means the system proxy from HTTPS_PROXY, HTTP_PROXY and NO_PROXY of
 	// the daemon.
 	UpstreamProxy string `yaml:"upstream_proxy,omitempty" json:"upstream_proxy,omitempty"`
+	// UpstreamProxyResolves is for networks where only the upstream proxy
+	// resolves external names. The gateway then sends a name that the host
+	// cannot resolve to the proxy, when an allow rule names the host. It
+	// cannot check the addresses of the name, so the name can lead to a
+	// private address in the network of the proxy.
+	UpstreamProxyResolves bool `yaml:"upstream_proxy_resolves,omitempty" json:"upstream_proxy_resolves,omitempty"`
 }
 
 // MicroVM configures the microVM backends: libkrun on Linux, vz on macOS
@@ -797,6 +826,10 @@ func (s Settings) WindowsAppContainerEnabled() bool {
 // RemoteSSHEnabled tells if the daemon makes the remote socket.
 func (s Settings) RemoteSSHEnabled() bool { return s.Remote.SSH == nil || *s.Remote.SSH }
 
+// AgentContextEnabled tells if the agents of the sandboxes that start get
+// the text of Sandpit in their instruction file. The default is true.
+func (s Settings) AgentContextEnabled() bool { return s.AgentContext == nil || *s.AgentContext }
+
 // MCPGatewayEnabled tells if the sandboxes that start get the MCP
 // gateway.
 func (s Settings) MCPGatewayEnabled() bool { return s.MCP.Gateway == nil || *s.MCP.Gateway }
@@ -884,7 +917,7 @@ func Defaults() Settings {
 	return Settings{
 		Backend:    "auto",
 		Resources:  Resources{CPUs: cpus, Memory: ByteSize(defaultMemory(runtime.GOOS, hostMemory())), Disk: 64 << 30},
-		Approvals:  Approvals{Enabled: false, Timeout: Duration(30 * time.Second)},
+		Approvals:  Approvals{Enabled: false, Timeout: Duration(DefaultApprovalTimeout)},
 		Runsc:      Runsc{Platform: "systrap"},
 		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},
 		Mirror:     Mirror{MaxSize: DefaultMirrorSize},
@@ -920,7 +953,7 @@ func Load(path string) (Settings, error) {
 	if err != nil {
 		return s, err
 	}
-	if err := yaml.Unmarshal(data, &s); err != nil {
+	if err := decodeSettings(data, &s); err != nil {
 		return Defaults(), &FileError{Path: path, Err: err}
 	}
 	if err := s.Validate(); err != nil {
@@ -929,9 +962,55 @@ func Load(path string) (Settings, error) {
 	return s, nil
 }
 
+// decodeSettings decodes the text of a settings file into s. An entry of
+// event_sinks that it cannot decode does not stop it: the entry gets a
+// LoadError.
+func decodeSettings(data []byte, s *Settings) error {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		return err
+	}
+	if doc.Kind == 0 {
+		return nil // An empty file.
+	}
+	bad := map[int]EventSink{}
+	if len(doc.Content) > 0 && doc.Content[0].Kind == yaml.MappingNode {
+		root := doc.Content[0]
+		for i := 0; i+1 < len(root.Content); i += 2 {
+			list := root.Content[i+1]
+			if root.Content[i].Value != "event_sinks" || list.Kind != yaml.SequenceNode {
+				continue
+			}
+			for j, n := range list.Content {
+				var e EventSink
+				if n.Decode(&e) == nil {
+					continue
+				}
+				// The text of the YAML error can have the value of a key,
+				// for example an endpoint with a token.
+				bad[j] = EventSink{Name: e.Name, LoadError: fmt.Sprintf("the entry at line %d has a value of the wrong type", n.Line)}
+				list.Content[j] = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Line: n.Line}
+			}
+		}
+	}
+	if err := doc.Decode(s); err != nil {
+		return err
+	}
+	for j, e := range bad {
+		if j < len(s.EventSinks) {
+			s.EventSinks[j] = e
+		}
+	}
+	return nil
+}
+
 // Validate checks the settings. It refuses a zero file_events.max_watches,
 // mcp.call_timeout, mcp.max_result and credential_helpers.timeout, so
 // start from Defaults when you make a Settings value to validate.
+//
+// Validate does not check the event sinks: SinkProblems does. The daemon
+// disables a sink with an error, so that a mistake in one sink does not
+// stop the other settings.
 func (s Settings) Validate() error {
 	if err := validateBackend(s.Backend, s.Drivers.Plugins); err != nil {
 		return err
@@ -978,9 +1057,6 @@ func (s Settings) Validate() error {
 		return err
 	}
 	if err := s.MCP.validate(); err != nil {
-		return err
-	}
-	if err := ValidateEventSinks(s.EventSinks); err != nil {
 		return err
 	}
 	if err := s.Credentials.validate(); err != nil {
@@ -1081,24 +1157,42 @@ func (m MCP) validate() error {
 
 // ValidateEventSinks checks a list of event sinks with the rules of the
 // event_sinks key: the number of sinks, each sink (EventSink.Validate) and
-// a different name for each sink. Load uses it for the settings file. The
-// organisation policy can use it for the sinks of its bundle. The error
-// does not hold an endpoint.
+// a different name for each sink. The organisation policy uses it for the
+// sinks of its bundle: one sink with an error makes the bundle not valid.
+// For the settings file, the daemon uses SinkProblems. The error does not
+// hold an endpoint.
 func ValidateEventSinks(sinks []EventSink) error {
 	if len(sinks) > MaxEventSinks {
 		return fmt.Errorf("event_sinks has %d sinks; the limit is %d", len(sinks), MaxEventSinks)
 	}
-	names := make(map[string]bool, len(sinks))
-	for i, e := range sinks {
-		if err := e.validate(); err != nil {
+	for i, err := range SinkProblems(sinks) {
+		if err != nil {
 			return fmt.Errorf("event_sinks[%d]: %w", i, err)
 		}
-		if names[e.Name] {
-			return fmt.Errorf("event_sinks[%d]: the name %q is also the name of an earlier sink; give each sink a different name", i, e.Name)
-		}
-		names[e.Name] = true
 	}
 	return nil
+}
+
+// SinkProblems returns an error for each sink that cannot run, and nil for
+// each other sink: the entry is not valid, an earlier sink has its name, or
+// it is over the limit of MaxEventSinks. No error holds an endpoint.
+func SinkProblems(sinks []EventSink) []error {
+	out := make([]error, len(sinks))
+	names := make(map[string]bool, len(sinks))
+	for i, e := range sinks {
+		err := e.validate()
+		switch {
+		case i >= MaxEventSinks:
+			out[i] = fmt.Errorf("event_sinks has %d sinks; the limit is %d", len(sinks), MaxEventSinks)
+		case err != nil:
+			out[i] = err
+		case names[e.Name]:
+			out[i] = fmt.Errorf("the name %q is also the name of an earlier sink; give each sink a different name", e.Name)
+		default:
+			names[e.Name] = true
+		}
+	}
+	return out
 }
 
 // Validate checks one event sink with the rules of an entry of the
@@ -1109,6 +1203,9 @@ func (e EventSink) Validate() error { return e.validate() }
 // validate checks one event sink. The error does not hold the endpoint,
 // because an endpoint can hold a token.
 func (e EventSink) validate() error {
+	if e.LoadError != "" {
+		return errors.New(e.LoadError)
+	}
 	if !validSinkName(e.Name) {
 		return fmt.Errorf("name must be 1 to 32 lower case letters, digits and \"-\", not %q", shortText(e.Name))
 	}
@@ -1255,7 +1352,58 @@ func (c Credentials) validate() error {
 			return fmt.Errorf("credentials.rate_limits[%q] must be N/s, N/m or N/h with N from 1 to %d", b, MaxRateLimitCount)
 		}
 	}
+	if len(c.OwnKeyHosts) > MaxOwnKeyHosts {
+		return fmt.Errorf("credentials.own_key_hosts has %d hosts; the limit is %d", len(c.OwnKeyHosts), MaxOwnKeyHosts)
+	}
+	for i, h := range c.OwnKeyHosts {
+		if !validHostPattern(h) {
+			return fmt.Errorf("credentials.own_key_hosts[%d] must be a host name such as api.example.com, or *. or **. and a domain, not %q", i, shortText(h))
+		}
+	}
 	return nil
+}
+
+// OwnKeys tells if a sandbox can use credentials of its own for host, which
+// has no port: when OnlyInjected is off, or when OwnKeyHosts has the host.
+func (c Credentials) OwnKeys(host string) bool {
+	if !c.OnlyInjected {
+		return true
+	}
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	return slices.ContainsFunc(c.OwnKeyHosts, func(p string) bool {
+		p = strings.ToLower(p)
+		if d, ok := strings.CutPrefix(p, "**."); ok {
+			return strings.HasSuffix(host, "."+d) && len(host) > len(d)+1
+		}
+		if d, ok := strings.CutPrefix(p, "*."); ok {
+			l, rest, _ := strings.Cut(host, ".")
+			return l != "" && rest == d
+		}
+		return host == p
+	})
+}
+
+// validHostPattern tells if s is a host name, or "*." or "**." and a domain
+// of two or more labels. It has no scheme, no port and no path.
+func validHostPattern(s string) bool {
+	name := s
+	for _, p := range []string{"**.", "*."} {
+		if rest, ok := strings.CutPrefix(s, p); ok {
+			if name = rest; !strings.Contains(name, ".") {
+				return false
+			}
+			break
+		}
+	}
+	if name == "" || len(name) > 253 {
+		return false
+	}
+	for _, l := range strings.Split(name, ".") {
+		if l == "" || len(l) > 63 || strings.Trim(strings.ToLower(l), "abcdefghijklmnopqrstuvwxyz0123456789-_") != "" {
+			return false
+		}
+	}
+	return true
 }
 
 // validBinding tells if s is a binding name of credentials.rate_limits:

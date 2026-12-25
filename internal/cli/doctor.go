@@ -137,9 +137,10 @@ func (a *app) doctorCmd() *cobra.Command {
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the free disk space, the
-daemon, the backends, the resource limits, the secret store, the registry
-mirror and the SSH agent of the host. Each check shows ok, warn, fail or
-info, and a hint. Doctor returns exit code 1 when a check fails.
+settings file, the daemon, the backends, the resource limits, the secret
+store, the secrets, the registry mirror and the SSH agent of the host. Each
+check shows ok, warn, fail or info, and a hint. Doctor returns exit code 1
+when a check fails.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
@@ -174,8 +175,9 @@ The "disk space" line shows the free space of the disk with the data
 folder: the templates and the disks of the sandboxes. Below 10 GiB it is a
 warning. When the disk is full, it is a failure: a sandbox cannot start.
 
-The "settings" lines show an error in settings.yaml, and each key in it
-that Sandpit does not know, with its line number. Such a key has no effect.
+The "settings" lines show an error in settings.yaml, each value that is out
+of its limits, and each key that Sandpit does not know, with its line
+number. Such a key has no effect.
 
 The "mirror" line shows if new sandboxes pull container images through
 the registry mirror of the daemon, the size of its cache, and if the
@@ -194,7 +196,7 @@ The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
 fingerprint or a comment of a key to run or create with --ssh-key. The
 daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
-the hint tells you to set ssh_agent.socket in settings.yaml.
+the hint has the command that sets ssh_agent.socket.
 
 On a remote host (--host), the host checks are for the server, so doctor
 runs only the checks of the connection: the daemon, the versions of the
@@ -290,8 +292,9 @@ func (a *app) runChecks(ctx context.Context) []check {
 	return out
 }
 
-// checkSettings checks settings.yaml: an error in the file, and keys that
-// have no effect. With no file, it has no line.
+// checkSettings checks settings.yaml: an error in the file, values that are
+// out of their limits, and keys that have no effect. With no file, it has no
+// line.
 func (a *app) checkSettings() []check {
 	p, err := a.d.Paths()
 	if err != nil {
@@ -303,7 +306,8 @@ func (a *app) checkSettings() []check {
 		return nil
 	}
 	c := check{Name: "settings"}
-	if _, err := config.Load(file); err != nil {
+	s, err := config.Load(file)
+	if err != nil {
 		c.Status, c.Message = checkFail, "the settings file has an error: "+err.Error()
 		c.Hint = "Correct the file. A daemon that runs keeps the old settings, and a new daemon does not start."
 		return []check{c}
@@ -314,14 +318,18 @@ func (a *app) checkSettings() []check {
 		return []check{c}
 	}
 	var out []check
-	for i, k := range keys {
-		c.Status, c.Message = checkWarn, file+": "+k.String()
-		c.Hint = "Correct the key, or remove it. See the list of the keys in docs/configuration.md."
-		if i == maxSettingsLines {
-			c.Message, c.Hint = fmt.Sprintf("%s has %d more unknown keys", file, len(keys)-i), ""
-			return append(out, c)
-		}
+	c.Status = checkWarn
+	for _, err := range s.LimitErrors() {
+		c.Message, c.Hint = file+": "+err.Error(), "Correct the value: sandpit settings edit"
 		out = append(out, c)
+	}
+	for _, k := range keys {
+		c.Message, c.Hint = file+": "+k.String(), "Correct the key, or remove it. To see the keys, run: sandpit settings ls"
+		out = append(out, c)
+	}
+	if n := len(out); n > maxSettingsLines {
+		c.Message, c.Hint = fmt.Sprintf("%s has %d more problems", file, n-maxSettingsLines), ""
+		return append(out[:maxSettingsLines], c)
 	}
 	if out == nil {
 		c.Status, c.Message = checkOK, file
@@ -330,8 +338,8 @@ func (a *app) checkSettings() []check {
 	return out
 }
 
-// maxSettingsLines is the largest number of unknown settings keys that
-// doctor shows one by one.
+// maxSettingsLines is the largest number of problems of the settings file
+// that doctor shows one by one.
 const maxSettingsLines = 10
 
 // checkDiskSpace checks the free disk space of the folders of the daemon.
@@ -404,17 +412,20 @@ func (a *app) checkRunsc() check {
 		var nse *runscpath.NoSidecarError
 		switch {
 		case explicit != "":
-			c.Hint = "Correct runsc.path in settings.yaml, or remove it to use runsc from PATH, " + runscpath.LibDir + " or /usr/local/bin."
+			c.Hint = "Correct the setting: " + setRunscPath + ". To use runsc from PATH, " + runscpath.LibDir + " or /usr/local/bin, remove it: sandpit settings unset runsc.path"
 		case errors.As(err, &nse):
-			c.Hint = "Install the complete gVisor release (runsc and " + runscpath.SidecarDir + ") in one folder, or set runsc.path in settings.yaml."
+			c.Hint = "Install the complete gVisor release (runsc and " + runscpath.SidecarDir + ") in one folder, or select another runsc: " + setRunscPath
 		default:
 			c.Message = "gVisor (runsc) is not in PATH, " + runscpath.LibDir + " or /usr/local/bin"
-			c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml."
+			c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or give the path of runsc: " + setRunscPath
 		}
 		return c
 	}
 	return a.runscVersion(c, path)
 }
+
+// setRunscPath is the command that selects the runsc binary.
+const setRunscPath = "sandpit settings set runsc.path /PATH/TO/runsc"
 
 // settingsRunsc returns runsc.path from settings.yaml, if it is set.
 func (a *app) settingsRunsc() (string, bool) {
@@ -443,7 +454,7 @@ func (a *app) runscVersion(c check, path string) check {
 			msg += ": " + l
 		}
 		c.Status, c.Message = checkFail, "runsc at "+path+" does not run: "+msg
-		c.Hint = "Install the complete gVisor release again, or set runsc.path in settings.yaml."
+		c.Hint = "Install the complete gVisor release again, or select another runsc: " + setRunscPath
 		return c
 	}
 	c.Status, c.Message = checkOK, path+" ("+l+")"
@@ -639,7 +650,7 @@ func checkDefaultBackend(info *api.SystemInfo) (check, bool) {
 		return check{}, false
 	}
 	return check{Name: "default backend", Status: checkFail, Message: "the daemon has no backend " + clean(def) + " on this host",
-		Hint: "Set backend: auto in settings.yaml, or give a backend of the daemon to run and create with --backend."}, true
+		Hint: "Run: sandpit settings set backend auto. Or give a backend of the daemon to run and create with --backend."}, true
 }
 
 // checkMicroVMFiles returns the check of the files of an available libkrun
@@ -726,7 +737,7 @@ func checkOpenVMM(b api.BackendInfo) []check {
 		if ac != "on" {
 			jail.Status = checkInfo
 			jail.Message = "a restricted token and a job object restrict the helper of each sandbox. The AppContainer is off, so the helper has the file access of this user."
-			jail.Hint = "Set microvm.windows_appcontainer: true in settings.yaml when the openvmm backend works with it. Restart the daemon to apply the setting."
+			jail.Hint = "When the openvmm backend works with it, run: sandpit settings set microvm.windows_appcontainer true. The change applies at the next start of a sandbox."
 		}
 		out = append(out, jail)
 	}
@@ -991,7 +1002,7 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			case b.Name == backendOpenVMM:
 				bc.Hint = "Correct the problems. The daemon has no other backend on Windows."
 			case isMicroVM(b):
-				bc.Hint = "Correct the problems, or set backend: auto in settings.yaml to use another backend."
+				bc.Hint = "Correct the problems, or use another backend: sandpit settings set backend auto"
 			}
 		default:
 			bc.Status, bc.Message = checkInfo, "not available: "+str(b.Reason)
@@ -1046,9 +1057,44 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	}
 	// An older daemon does not tell about the SSH agent. Then doctor
 	// probes the agent itself.
-	out = append(out, sc, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
+	out = append(out, sc)
+	out = append(out, secretChecks(ctx, cl)...)
+	out = append(out, checkMirror(info.Mirror), a.checkSSHAgent(ctx, info.SshAgent))
 	out = append(out, checkNetworkLog(info)...)
 	return append(out, checkRepairs(ctx, cl)...)
+}
+
+// maxSecretChecks limits the lines of doctor for the secrets.
+const maxSecretChecks = 10
+
+// secretChecks returns a check for each secret that does not work: a server
+// refused it, its credential helper failed, or its login needs a new
+// sign-in. The daemon knows only what happened since its start. Doctor sends
+// no request to a service and runs no helper.
+func secretChecks(ctx context.Context, cl *client.Client) []check {
+	list, err := cl.ListSecrets(ctx)
+	if err != nil || len(list) == 0 {
+		return nil
+	}
+	var out []check
+	bad := 0
+	for i := range list {
+		msg, hint := secretProblem(&list[i])
+		if msg == "" {
+			continue
+		}
+		if bad++; bad <= maxSecretChecks {
+			out = append(out, check{Name: "secret " + oneLine(list[i].Name), Status: checkWarn,
+				Message: "for " + oneLine(scopeName(list[i].Scope)) + ": " + oneLine(msg), Hint: oneLine(hint)})
+		}
+	}
+	switch {
+	case bad == 0:
+		return []check{{Name: "secrets", Status: checkOK, Message: plural(len(list), "secret") + ", and the daemon knows of no problem with them"}}
+	case bad > maxSecretChecks:
+		out = append(out, check{Name: "secrets", Status: checkWarn, Message: fmt.Sprintf("%d more secrets do not work", bad-maxSecretChecks), Hint: "Run: sandpit secret ls"})
+	}
+	return out
 }
 
 // remoteCertWarn is the time before the end of a certificate from which
@@ -1116,6 +1162,7 @@ func (a *app) checkRemote(ctx context.Context, now time.Time) []check {
 		}
 		out = append(out, sc)
 	}
+	out = append(out, secretChecks(cctx, cl)...)
 	if strings.HasPrefix(cl.Host(), "tcp://") {
 		out = append(out, a.checkRemoteCerts(cctx, cl, now)...)
 	}
@@ -1217,10 +1264,10 @@ func checkMirror(m *api.MirrorInfo) check {
 		c.Hint = "Sandboxes pull images from the registries themselves. Look for the cause in the daemon log (sandpit daemon logs), then restart the daemon."
 	case !m.Enabled:
 		c.Status, c.Message = checkInfo, "off; "+mirrorCache(m)
-		c.Hint = "Set mirror.enabled: true in settings.yaml. New sandboxes then pull images through the mirror."
+		c.Hint = "Turn it on: sandpit settings set mirror.enabled true. A sandbox then pulls images through the mirror after its next start."
 	case m.MaxBytes <= 0:
 		c.Status, c.Message = checkInfo, "on at "+m.Url+"; no cache"
-		c.Hint = "The mirror gets each image from the registry again. Set mirror.max_size in settings.yaml to keep a cache."
+		c.Hint = "The mirror gets each image from the registry again. To keep a cache, run: sandpit settings set mirror.max_size 20GiB"
 	default:
 		c.Status, c.Message = checkOK, "on at "+m.Url+"; "+mirrorCache(m)
 	}

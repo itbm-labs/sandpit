@@ -212,13 +212,18 @@ func (m *manager) pushOAuthFiles(ctx context.Context, scope, service string) err
 	if m.oauth == nil {
 		return nil
 	}
+	account, _ := secrets.ScopeAccount(scope)
 	m.mu.Lock()
 	var targets []*entry
 	for _, e := range m.byID {
 		switch {
 		case e.gone:
 			continue
-		case scope != secrets.ScopeGlobal && e.sb.Name != scope:
+		case account != "" && e.sb.Accounts[service] != account:
+			continue
+		case account == "" && scope != secrets.ScopeGlobal && e.sb.Name != scope:
+			continue
+		case scope == secrets.ScopeGlobal && e.sb.Accounts[service] != "":
 			continue
 		case e.sb.State != StateRunning && e.sb.State != StateStarting:
 			continue
@@ -228,7 +233,7 @@ func (m *manager) pushOAuthFiles(ctx context.Context, scope, service string) err
 		}
 	}
 	m.mu.Unlock()
-	if scope == secrets.ScopeGlobal && m.sec != nil {
+	if (scope == secrets.ScopeGlobal || account != "") && m.sec != nil {
 		targets = slices.DeleteFunc(targets, func(e *entry) bool {
 			name := m.entryName(e)
 			v, err := m.sec.Get(name, service)

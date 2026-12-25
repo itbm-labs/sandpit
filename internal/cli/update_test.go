@@ -181,6 +181,9 @@ func TestOldDaemonCreate(t *testing.T) {
 		}
 	}
 	h.mustRun(0, "create", "claude", "--mode", "mountless")
+	if got := createOption("accounts"); got != "--account" {
+		t.Errorf("option %q", got)
+	}
 	if got := createOption("new\x1b[31m"); !strings.HasPrefix(got, `the setting "new`) || strings.Contains(got, "\x1b") {
 		t.Errorf("option %q", got)
 	}

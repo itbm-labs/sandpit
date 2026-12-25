@@ -151,7 +151,7 @@ func build(opts Options) (*server, error) {
 		opts:      opts,
 		log:       opts.Logger,
 		idem:      newIdemCache(time.Now),
-		injector:  credentials.NewInjectorWith(opts.Secrets, custom),
+		injector:  credentials.NewInjectorOptions(credentials.InjectorOptions{Store: opts.Secrets, Custom: custom, Settings: opts.Settings.Get}),
 		keepAlive: sseKeepAlive,
 		scopes:    scopes,
 		limiter:   newAuthLimiter(time.Now),

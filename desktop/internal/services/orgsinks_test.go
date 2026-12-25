@@ -370,7 +370,7 @@ func TestSetCustomHelper(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	e.srv.SetSecretHelpers(api.SecretHelper{Name: "vault", Path: "/usr/local/bin/sandpit-credential-vault"})
-	spec := api.CustomSecretSpec{Host: "api.stripe.com", Env: &[]string{"STRIPE_API_KEY"}}
+	spec := api.CustomSecretSpec{Hosts: &[]string{"api.stripe.com"}, Env: &[]string{"STRIPE_API_KEY"}}
 	ref := api.SecretHelperRef{Helper: "vault", Key: "secret/data/stripe#key"}
 	sec, err := e.set.Secret.SetCustomHelper(ctx, "global", "stripe", spec, ref)
 	if err != nil || sec.Kind != api.SecretKindCustom || sec.Helper == nil || *sec.Helper != "vault" {
@@ -381,10 +381,10 @@ func TestSetCustomHelper(t *testing.T) {
 	}
 
 	// A secret that exists stays as it is.
-	if _, err := e.set.Secret.SetCustom(ctx, "global", "linear", "lin_value_1234", api.CustomSecretSpec{Host: "api.linear.app"}); err != nil {
+	if _, err := e.set.Secret.SetCustom(ctx, "global", "linear", "lin_value_1234", api.CustomSecretSpec{Hosts: &[]string{"api.linear.app"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.set.Secret.SetCustomHelper(ctx, "global", "linear", api.CustomSecretSpec{Host: "api.linear.app"}, ref); errCode(err) != CodeConflict {
+	if _, err := e.set.Secret.SetCustomHelper(ctx, "global", "linear", api.CustomSecretSpec{Hosts: &[]string{"api.linear.app"}}, ref); errCode(err) != CodeConflict {
 		t.Fatalf("SetCustomHelper(exists) = %v, want conflict", err)
 	}
 	if _, err := e.set.Secret.SetCustomHelper(ctx, "global", "stripe", spec, ref); errCode(err) != CodeConflict {
@@ -392,14 +392,14 @@ func TestSetCustomHelper(t *testing.T) {
 	}
 
 	// An unknown helper adds no secret.
-	if _, err := e.set.Secret.SetCustomHelper(ctx, "global", "mailgun", api.CustomSecretSpec{Host: "api.mailgun.net"}, api.SecretHelperRef{Helper: "pass", Key: "k"}); errCode(err) != CodeNotFound {
+	if _, err := e.set.Secret.SetCustomHelper(ctx, "global", "mailgun", api.CustomSecretSpec{Hosts: &[]string{"api.mailgun.net"}}, api.SecretHelperRef{Helper: "pass", Key: "k"}); errCode(err) != CodeNotFound {
 		t.Fatalf("SetCustomHelper(unknown helper) = %v, want not_found", err)
 	}
 	// A helper that the organisation policy does not allow fails after
 	// the app adds the secret, so the app removes it again.
 	e.srv.SetSecretHelpers(api.SecretHelper{Name: "vault", Path: "/v"}, api.SecretHelper{Name: "aws", Path: "/a"})
 	e.srv.SetOrgPolicy(api.OrgPolicy{State: api.OrgPolicyStateActive, Constraints: &api.OrgConstraints{Helpers: &[]string{"vault"}}})
-	_, err = e.set.Secret.SetCustomHelper(ctx, "global", "mailgun", api.CustomSecretSpec{Host: "api.mailgun.net"}, api.SecretHelperRef{Helper: "aws", Key: "prod/mailgun"})
+	_, err = e.set.Secret.SetCustomHelper(ctx, "global", "mailgun", api.CustomSecretSpec{Hosts: &[]string{"api.mailgun.net"}}, api.SecretHelperRef{Helper: "aws", Key: "prod/mailgun"})
 	if err == nil {
 		t.Fatal("SetCustomHelper(not allowed) did not fail")
 	}
@@ -423,7 +423,7 @@ func TestSetCustomHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := &SecretService{d: &Deps{Client: c}}
-	_, err = svc.SetCustomHelper(ctx, "global", "postmark", api.CustomSecretSpec{Host: "api.postmarkapp.com"}, api.SecretHelperRef{Helper: "vault", Key: "secret/data/postmark#key"})
+	_, err = svc.SetCustomHelper(ctx, "global", "postmark", api.CustomSecretSpec{Hosts: &[]string{"api.postmarkapp.com"}}, api.SecretHelperRef{Helper: "vault", Key: "secret/data/postmark#key"})
 	if errCode(err) != CodeConflict || strings.Contains(err.Error(), "postmark#key") || refuse.placeholder == "" || strings.Contains(err.Error(), refuse.placeholder) ||
 		AsError(err).Message != helperRefused {
 		t.Fatalf("SetCustomHelper(refused) = %v", err)
@@ -438,7 +438,7 @@ func TestSetCustomHelper(t *testing.T) {
 		}
 	}
 	// UseHelper also replaces an error that has the key.
-	if _, err := e.set.Secret.SetCustom(ctx, "global", "postmark", "pm_value_1234", api.CustomSecretSpec{Host: "api.postmarkapp.com"}); err != nil {
+	if _, err := e.set.Secret.SetCustom(ctx, "global", "postmark", "pm_value_1234", api.CustomSecretSpec{Hosts: &[]string{"api.postmarkapp.com"}}); err != nil {
 		t.Fatal(err)
 	}
 	_, err = svc.UseHelper(ctx, "global", "postmark", api.SecretHelperRef{Helper: "vault", Key: "secret/data/postmark#key"})

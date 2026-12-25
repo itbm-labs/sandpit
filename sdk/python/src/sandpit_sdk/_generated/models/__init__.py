@@ -101,6 +101,7 @@ from .memory_kill import MemoryKill
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
 from .mount import Mount
+from .network_connection import NetworkConnection
 from .network_log_info import NetworkLogInfo
 from .network_record import NetworkRecord
 from .network_record_decision import NetworkRecordDecision
@@ -117,6 +118,8 @@ from .policy import Policy
 from .policy_check_request import PolicyCheckRequest
 from .policy_check_result import PolicyCheckResult
 from .policy_check_result_decision import PolicyCheckResultDecision
+from .policy_group import PolicyGroup
+from .policy_group_download import PolicyGroupDownload
 from .policy_rule import PolicyRule
 from .policy_rule_create import PolicyRuleCreate
 from .policy_rule_create_source import PolicyRuleCreateSource
@@ -128,6 +131,8 @@ from .port_protocol import PortProtocol
 from .port_state import PortState
 from .preset import Preset
 from .process_info import ProcessInfo
+from .reload_part import ReloadPart
+from .reload_result import ReloadResult
 from .remote_access import RemoteAccess
 from .remote_ssh_access import RemoteSSHAccess
 from .remote_tls_access import RemoteTLSAccess
@@ -150,9 +155,11 @@ from .review_totals import ReviewTotals
 from .rule_decision import RuleDecision
 from .rule_kind import RuleKind
 from .sandbox import Sandbox
+from .sandbox_accounts import SandboxAccounts
 from .sandbox_bundle_manifest import SandboxBundleManifest
 from .sandbox_bundle_manifest_format import SandboxBundleManifestFormat
 from .sandbox_create import SandboxCreate
+from .sandbox_create_accounts import SandboxCreateAccounts
 from .sandbox_create_env import SandboxCreateEnv
 from .sandbox_create_labels import SandboxCreateLabels
 from .sandbox_display import SandboxDisplay
@@ -187,7 +194,12 @@ from .secret_login_method import SecretLoginMethod
 from .secret_login_request import SecretLoginRequest
 from .secret_o_auth import SecretOAuth
 from .secret_o_auth_origin import SecretOAuthOrigin
+from .secret_place import SecretPlace
+from .secret_status import SecretStatus
+from .secret_status_state import SecretStatusState
 from .secret_value import SecretValue
+from .secret_verification import SecretVerification
+from .secret_verification_result import SecretVerificationResult
 from .service import Service
 from .shutdown_result import ShutdownResult
 from .shutdown_result_status import ShutdownResultStatus
@@ -323,6 +335,7 @@ __all__ = (
     "MirrorClear",
     "MirrorInfo",
     "Mount",
+    "NetworkConnection",
     "NetworkLogInfo",
     "NetworkRecord",
     "NetworkRecordDecision",
@@ -339,6 +352,8 @@ __all__ = (
     "PolicyCheckRequest",
     "PolicyCheckResult",
     "PolicyCheckResultDecision",
+    "PolicyGroup",
+    "PolicyGroupDownload",
     "PolicyRule",
     "PolicyRuleCreate",
     "PolicyRuleCreateSource",
@@ -350,6 +365,8 @@ __all__ = (
     "PortState",
     "Preset",
     "ProcessInfo",
+    "ReloadPart",
+    "ReloadResult",
     "RemoteAccess",
     "RemoteSSHAccess",
     "RemoteTLSAccess",
@@ -372,9 +389,11 @@ __all__ = (
     "RuleDecision",
     "RuleKind",
     "Sandbox",
+    "SandboxAccounts",
     "SandboxBundleManifest",
     "SandboxBundleManifestFormat",
     "SandboxCreate",
+    "SandboxCreateAccounts",
     "SandboxCreateEnv",
     "SandboxCreateLabels",
     "SandboxDisplay",
@@ -409,7 +428,12 @@ __all__ = (
     "SecretLoginRequest",
     "SecretOAuth",
     "SecretOAuthOrigin",
+    "SecretPlace",
+    "SecretStatus",
+    "SecretStatusState",
     "SecretValue",
+    "SecretVerification",
+    "SecretVerificationResult",
     "Service",
     "ShutdownResult",
     "ShutdownResultStatus",

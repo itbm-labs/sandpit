@@ -87,12 +87,14 @@ var builtin = []Service{
 		// An OAuth record (a login with a Google account) binds the Code
 		// Assist API cloudcode-pa.googleapis.com and oauth2.googleapis.com,
 		// which has the token endpoint and the tokeninfo endpoint. Other
-		// Google hosts that take the access token are not bound.
+		// Google hosts that take the access token are not bound. The API
+		// also takes an OAuth token of any account in the Authorization
+		// header, so the service owns that header too.
 		Name:              "google",
 		EnvVars:           []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"},
 		Hosts:             []string{"generativelanguage.googleapis.com"},
 		Inject:            []InjectRule{{Kind: InjectHeader, Header: "x-goog-api-key", QueryParam: "key"}},
-		OwnedHeaders:      []string{"x-goog-api-key"},
+		OwnedHeaders:      []string{"x-goog-api-key", "authorization"},
 		PlaceholderFormat: "AIzaSandpit%s",
 		OAuth:             "google",
 		available:         true,
@@ -295,7 +297,7 @@ func newPlaceholder(format string) string {
 
 // validSandboxScope tells if name can be the secret scope of a sandbox.
 func validSandboxScope(name string) bool {
-	return secrets.ValidName(name) && name != secrets.ScopeGlobal && name != secrets.ScopeSystem
+	return secrets.ValidName(name) && secrets.ScopeSandbox(name) != ""
 }
 
 func newSandbox(name string, svcs []string) (*Sandbox, error) {
@@ -392,7 +394,8 @@ func (b Binding) varPlaceholder(name string) string {
 }
 
 // lookupSecret reads the secret of a service: the sandbox scope first, then
-// the global scope. It trims white space, because a value from a file or
+// the global scope or the account of the sandbox (secrets.LookupScopes). It
+// trims white space, because a value from a file or
 // from "echo" often ends with a new line. A missing or empty value gives
 // secrets.ErrNotFound.
 func lookupSecret(store secrets.Store, sandbox, service string) ([]byte, error) {
@@ -406,11 +409,7 @@ func lookupSecretScope(store secrets.Store, sandbox, service string) ([]byte, st
 	if store == nil {
 		return nil, "", secrets.ErrNotFound
 	}
-	scopes := []string{secrets.ScopeGlobal}
-	if validSandboxScope(sandbox) {
-		scopes = []string{sandbox, secrets.ScopeGlobal}
-	}
-	for _, scope := range scopes {
+	for _, scope := range secrets.LookupScopes(store, sandbox, service) {
 		v, err := store.Get(scope, service)
 		if errors.Is(err, secrets.ErrNotFound) {
 			continue
@@ -428,7 +427,9 @@ func lookupSecretScope(store secrets.Store, sandbox, service string) ([]byte, st
 }
 
 // activeBindings returns the bindings of available services whose secret
-// exists. It never returns a custom secret binding.
+// exists. A secret whose credential helper failed exists: the guest gets its
+// placeholder, and the secret works when the helper works again. It never
+// returns a custom secret binding.
 func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 	if s == nil {
 		return nil
@@ -442,7 +443,7 @@ func (s *Sandbox) activeBindings(store secrets.Store) []Binding {
 		if !ok || !cs.svc.Available() || b.Placeholder == "" {
 			continue
 		}
-		if _, err := lookupSecret(store, s.Name, b.Service); err != nil {
+		if _, err := lookupSecret(store, s.Name, b.Service); err != nil && !helperFailed(err) {
 			continue
 		}
 		out = append(out, b)

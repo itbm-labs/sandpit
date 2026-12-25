@@ -1,6 +1,7 @@
 package atomicfile
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -147,6 +148,33 @@ func TestWriteErrors(t *testing.T) {
 		if fi, err := os.Lstat(filepath.Join(dir, name)); err != nil || fi.Mode()&fs.ModeSymlink == 0 {
 			t.Errorf("the link %s is gone", name)
 		}
+	}
+	noTemp(t, dir)
+}
+
+func TestWriteIf(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "f")
+	if err := Write(p, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stop := errors.New("stop")
+	if err := WriteIf(p, []byte("new"), 0o600, func() error { return stop }); !errors.Is(err, stop) {
+		t.Errorf("WriteIf = %v, want the error of the check", err)
+	}
+	if got := read(t, p); got != "old" {
+		t.Errorf("content %q after a failed check", got)
+	}
+	if err := WriteIf(p, []byte("new"), 0o600, func() error {
+		if got := read(t, p); got != "old" {
+			t.Errorf("content %q in the check", got)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, p); got != "new" {
+		t.Errorf("content %q", got)
 	}
 	noTemp(t, dir)
 }

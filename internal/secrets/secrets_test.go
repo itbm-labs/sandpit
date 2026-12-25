@@ -452,6 +452,36 @@ func TestFileStoreFixesMode(t *testing.T) {
 	checkMode(t, path, 0o600)
 }
 
+// TestOpenKeepsIndex checks that an open with no change does not write the
+// index: the daemon must start with a full disk.
+func TestOpenKeepsIndex(t *testing.T) {
+	dir := t.TempDir()
+	path, idxPath := filepath.Join(dir, "secrets.json"), filepath.Join(dir, "secrets-index.json")
+	open := func() *store {
+		t.Helper()
+		idx, err := loadIndex(idxPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := openFileStore(path, idx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	if err := open().Set(ScopeGlobal, "a", []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(idxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open()
+	if after, err := os.ReadFile(idxPath); err != nil || !bytes.Equal(before, after) {
+		t.Errorf("the open changed the index from %s to %s (%v)", before, after, err)
+	}
+}
+
 func TestFileStoreCorrupt(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "secrets.json")
@@ -933,5 +963,52 @@ func skipNoShell(t *testing.T) {
 	}
 	if _, err := os.Stat("/bin/sh"); err != nil {
 		t.Skip("needs /bin/sh")
+	}
+}
+
+// slowBackend is a memBackend whose writes take some time, as with a
+// keychain that asks the user.
+type slowBackend struct {
+	memBackend
+	during func()
+}
+
+func (b *slowBackend) set(k key, value []byte, at time.Time) error {
+	b.during()
+	return b.memBackend.set(k, value, at)
+}
+
+// TestSetChangeTime checks that the time of a change is not before the end
+// of the write: until then, the gateway can read the old value, and a
+// refusal of it must not count for the new one (credentials.Rejections).
+func TestSetChangeTime(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	be := &slowBackend{memBackend: memBackend{data: make(map[key][]byte)}, during: func() {}}
+	s := newStore(be, newIndex(""), 0)
+	s.now = func() time.Time { return now }
+	if err := s.Set(ScopeGlobal, "a", []byte("old")); err != nil {
+		t.Fatal(err)
+	}
+	var read time.Time
+	be.during = func() {
+		now = now.Add(20 * time.Second)
+		read = now
+		if v, err := s.Get(ScopeGlobal, "a"); err != nil || string(v) != "old" {
+			t.Errorf("the value during the write is %q, %v", v, err)
+		}
+		now = now.Add(time.Second)
+	}
+	if err := s.Set(ScopeGlobal, "a", []byte("new")); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.List()
+	if err != nil || len(list) != 1 {
+		t.Fatalf("List = %v, %v", list, err)
+	}
+	if !read.Before(list[0].UpdatedAt) {
+		t.Fatalf("the change is at %s, but the old value was read at %s", list[0].UpdatedAt, read)
+	}
+	if v, err := s.Get(ScopeGlobal, "a"); err != nil || string(v) != "new" {
+		t.Fatalf("the value after the write is %q, %v", v, err)
 	}
 }

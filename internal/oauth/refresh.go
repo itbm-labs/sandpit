@@ -480,16 +480,10 @@ func (r *Refresher) needsLogin(scope, service string, rs *recordState, old Token
 		"scope", scope, "service", service)
 	r.publish(scope, service, err)
 	if r.bus != nil {
-		cmd := "sandpit secret login " + service
-		sandbox := ""
-		if scope != secrets.ScopeGlobal {
-			cmd += " --sandbox " + scope
-			sandbox = scope
-		}
-		r.bus.Alert(sandbox, events.Alert{
+		r.bus.Alert(secrets.ScopeSandbox(scope), events.Alert{
 			Kind: events.AlertOAuthNeedsLogin,
-			Message: fmt.Sprintf("The OAuth login of service %s (scope %s) has expired, and Sandpit cannot refresh it. Log in again with: %s",
-				service, scope, cmd),
+			Message: fmt.Sprintf("The OAuth login of service %s (%s) has expired, and Sandpit cannot refresh it. Log in again with: sandpit secret login %s",
+				service, secrets.ScopeText(scope), service+secrets.ScopeFlag(scope)),
 			Details: map[string]string{"scope": scope, "service": service, "provider": old.Provider},
 		})
 	}
@@ -509,9 +503,5 @@ func (r *Refresher) publish(scope, service string, err error) {
 	if err != nil {
 		data.Error = cleanText(err.Error(), 512)
 	}
-	sandbox := ""
-	if scope != secrets.ScopeGlobal {
-		sandbox = scope
-	}
-	r.bus.Publish(events.Event{Type: events.TypeOAuthRefresh, Sandbox: sandbox, Data: data})
+	r.bus.Publish(events.Event{Type: events.TypeOAuthRefresh, Sandbox: secrets.ScopeSandbox(scope), Data: data})
 }

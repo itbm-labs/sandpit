@@ -674,9 +674,11 @@ type envDriftJSON struct {
 
 // envSecretPlanJSON is a custom secret that up defines. It has no value.
 type envSecretPlanJSON struct {
-	Name   string `json:"name"`
-	Host   string `json:"host"`
-	Reason string `json:"reason"`
+	Name string `json:"name"`
+	// Host is the first of Hosts.
+	Host   string   `json:"host"`
+	Hosts  []string `json:"hosts"`
+	Reason string   `json:"reason"`
 }
 
 // envPlanJSONOf returns the JSON form of a plan.
@@ -703,7 +705,11 @@ func envPlanJSONOf(p *envfile.Plan, trust string, recreate bool) envPlanJSON {
 			j.Drift = append(j.Drift, envDriftJSON{Field: d.Field, File: d.File, Sandbox: d.Sandbox})
 		}
 		for _, sc := range it.Secrets {
-			j.Secrets = append(j.Secrets, envSecretPlanJSON{Name: sc.Name, Host: sc.Spec.Host, Reason: sc.Reason})
+			sj := envSecretPlanJSON{Name: sc.Name, Hosts: sc.Hosts(), Reason: sc.Reason}
+			if len(sj.Hosts) > 0 {
+				sj.Host = sj.Hosts[0]
+			}
+			j.Secrets = append(j.Secrets, sj)
 		}
 		for _, name := range it.RemoveMCP {
 			j.MCP = append(j.MCP, envMCPPlanJSON{Name: name, Action: "remove"})

@@ -185,6 +185,9 @@ type SecretChange struct {
 	Reason string
 }
 
+// Hosts returns the hosts that get the value.
+func (c SecretChange) Hosts() []string { return specHosts(c.Spec) }
+
 // Change is one line of the plan of an item, for the user.
 type Change struct {
 	Text string
@@ -260,10 +263,10 @@ func (it *Item) Changes() []Change {
 		add(false, "drift: %s", d)
 	}
 	for _, r := range it.RemoveRules {
-		add(false, "remove the env rule %s: %s", cleanText(r.Id, 64), ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
+		add(false, "remove the env rule %s: %s", cleanText(r.Id, 64), ruleText(string(r.Decision), string(r.Kind), ruleNames(r.Hosts, r.Groups), strs(r.Methods), strs(r.Paths)))
 	}
 	for _, r := range it.AddRules {
-		add(true, "add the env rule: %s", ruleText(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths)))
+		add(true, "add the env rule: %s", createRuleText(r))
 	}
 	for _, p := range it.RemovePorts {
 		add(false, "remove the published port %s", portText(p))
@@ -272,7 +275,7 @@ func (it *Item) Changes() []Change {
 		add(!portLoopback(p), "publish the port %s", portText(p))
 	}
 	for _, sc := range it.Secrets {
-		add(true, "define the custom secret %s for the host %s (%s; asks for the value)", sc.Name, quote(sc.Spec.Host, 128), sc.Reason)
+		add(true, "define the custom secret %s for %s (%s; asks for the value)", sc.Name, customText(specHosts(sc.Spec), specPlaces(sc.Spec)), sc.Reason)
 	}
 	for _, name := range it.MissingSecrets {
 		add(true, "the required secret %s does not exist; set it first", name)
@@ -720,6 +723,9 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 	for _, h := range s.Network.Allow {
 		out = append(out, "network rule: allow "+quote(h, 256))
 	}
+	for _, name := range s.Network.Groups {
+		out = append(out, "network rule: allow group "+groupText(name))
+	}
 	for _, h := range s.Network.Deny {
 		out = append(out, "network rule: deny "+quote(h, 256))
 	}
@@ -730,7 +736,8 @@ func (f *File) sensitive(s *Spec, req api.SandboxCreate, real []string) []string
 		out = append(out, "uses the secret "+name)
 	}
 	for _, name := range sortedKeys(s.Secrets.Custom) {
-		out = append(out, fmt.Sprintf("defines the custom secret %s for the host %s", name, quote(s.Secrets.Custom[name].Host, 256)))
+		c := s.Secrets.Custom[name]
+		out = append(out, fmt.Sprintf("defines the custom secret %s for %s", name, customText(c.AllHosts(), c.In)))
 	}
 	if s.sshEnabled() {
 		keys := make([]string, 0, len(s.SSHAgent.Keys))
@@ -1076,8 +1083,8 @@ func sizeText(n int64) string {
 }
 
 // desiredRules returns the env rules of an entry for the sandbox name:
-// one network rule for each allow and deny host, and one HTTP rule for
-// each http item.
+// one network rule for each allow and deny host, one group rule for each
+// group, and one HTTP rule for each http item.
 func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 	src := api.PolicyRuleCreateSourceEnv
 	rule := func(decision api.RuleDecision, kind api.RuleKind, hosts, methods, paths []string) api.PolicyRuleCreate {
@@ -1099,7 +1106,7 @@ func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 		// The daemon keeps one rule for two rules with the same
 		// canonical form, so a second one would be added again at each
 		// Apply.
-		k := ruleKey(string(r.Decision), string(r.Kind), r.Hosts, strs(r.Methods), strs(r.Paths))
+		k := ruleKey(string(r.Decision), string(r.Kind), ruleNames(r.Hosts, r.Groups), strs(r.Methods), strs(r.Paths))
 		if !seen[k] {
 			seen[k] = true
 			out = append(out, r)
@@ -1107,6 +1114,11 @@ func desiredRules(s *Spec, sandbox string) []api.PolicyRuleCreate {
 	}
 	for _, h := range s.Network.Allow {
 		add(rule(api.RuleDecisionAllow, api.Network, []string{h}, nil, nil))
+	}
+	for _, name := range s.Network.Groups {
+		r := rule(api.RuleDecisionAllow, api.Group, []string{}, nil, nil)
+		r.Groups = &[]string{name}
+		add(r)
 	}
 	for _, h := range s.Network.Deny {
 		add(rule(api.RuleDecisionDeny, api.Network, []string{h}, nil, nil))
@@ -1164,10 +1176,10 @@ func diffRules(want []api.PolicyRuleCreate, have []api.PolicyRule) (add []api.Po
 	used := make([]bool, len(have))
 	keys := make([]string, len(have))
 	for i, h := range have {
-		keys[i] = ruleKey(string(h.Decision), string(h.Kind), h.Hosts, strs(h.Methods), strs(h.Paths))
+		keys[i] = ruleKey(string(h.Decision), string(h.Kind), ruleNames(h.Hosts, h.Groups), strs(h.Methods), strs(h.Paths))
 	}
 	for _, w := range want {
-		k := ruleKey(string(w.Decision), string(w.Kind), w.Hosts, strs(w.Methods), strs(w.Paths))
+		k := ruleKey(string(w.Decision), string(w.Kind), ruleNames(w.Hosts, w.Groups), strs(w.Methods), strs(w.Paths))
 		found := false
 		for i := range have {
 			if !used[i] && keys[i] == k {
@@ -1185,6 +1197,35 @@ func diffRules(want []api.PolicyRuleCreate, have []api.PolicyRule) (add []api.Po
 		}
 	}
 	return add, remove
+}
+
+// ruleNames returns the names of the groups of a group rule, and the hosts of
+// another rule. The hosts of a group are in the daemon: they can change with
+// a new version, and the rule stays the same.
+func ruleNames(hosts []string, groups *[]string) []string {
+	if g := strs(groups); len(g) > 0 {
+		return g
+	}
+	return hosts
+}
+
+// createRuleText returns a rule that Apply adds as text for the user.
+func createRuleText(r api.PolicyRuleCreate) string {
+	return ruleText(string(r.Decision), string(r.Kind), ruleNames(r.Hosts, r.Groups), strs(r.Methods), strs(r.Paths))
+}
+
+// groupText returns the name of a group of hosts and its hosts, for a user
+// who decides about the rule.
+func groupText(name string) string {
+	g, ok := policy.GroupByName(name)
+	if !ok {
+		return quote(name, 64)
+	}
+	hosts := slices.Clone(g.Hosts)
+	for _, d := range g.Downloads {
+		hosts = append(hosts, "some downloads of "+d.Host)
+	}
+	return quote(name, 64) + " (" + strings.Join(hosts, ", ") + ")"
 }
 
 // ruleText returns a rule as text for the user, for example
@@ -1277,7 +1318,7 @@ func diffSecrets(s *Spec, scope string, secrets []api.Secret) []SecretChange {
 	var out []SecretChange
 	for _, name := range sortedKeys(s.Secrets.Custom) {
 		c := s.Secrets.Custom[name]
-		spec := api.CustomSecretSpec{Host: c.Host, Prefix: c.Prefix}
+		spec := customSpec(c)
 		if len(c.Env) > 0 {
 			spec.Env = ptr(slices.Clone(c.Env))
 		}
@@ -1292,7 +1333,7 @@ func diffSecrets(s *Spec, scope string, secrets []api.Secret) []SecretChange {
 			wantEnv := slices.Sorted(slices.Values(customEnv(name, c)))
 			haveEnv := slices.Sorted(slices.Values(strs(e.Env)))
 			switch {
-			case e.Kind != api.SecretKindCustom || len(hosts) != 1 || normHost(hosts[0]) != normHost(c.Host) || !slices.Equal(wantEnv, haveEnv):
+			case e.Kind != api.SecretKindCustom || !sameHosts(hosts, c.AllHosts()) || !samePlaces(e.Places, c.In) || !slices.Equal(wantEnv, haveEnv):
 				ch.Reason = SecretChanged
 			case e.Store == nil:
 				ch.Reason = SecretNoValue
@@ -1303,6 +1344,90 @@ func diffSecrets(s *Spec, scope string, secrets []api.Secret) []SecretChange {
 		out = append(out, ch)
 	}
 	return out
+}
+
+// customSpec returns the definition of a custom secret for the API. One host
+// with no wildcard goes in Host, which each daemon knows.
+func customSpec(c CustomSecret) api.CustomSecretSpec {
+	spec := api.CustomSecretSpec{Prefix: c.Prefix}
+	if hosts := c.AllHosts(); len(hosts) == 1 && !strings.Contains(hosts[0], "*") {
+		spec.Host = &hosts[0]
+	} else {
+		spec.Hosts = &hosts
+	}
+	if len(c.In) > 0 {
+		places := make([]api.SecretPlace, len(c.In))
+		for i, p := range c.In {
+			places[i] = api.SecretPlace(p)
+		}
+		spec.Places = &places
+	}
+	return spec
+}
+
+// specHosts and specPlaces return the hosts and the places of a definition.
+func specHosts(s api.CustomSecretSpec) []string {
+	if s.Host != nil {
+		return append([]string{*s.Host}, strs(s.Hosts)...)
+	}
+	return strs(s.Hosts)
+}
+
+func specPlaces(s api.CustomSecretSpec) []string {
+	if s.Places == nil {
+		return nil
+	}
+	out := make([]string, len(*s.Places))
+	for i, p := range *s.Places {
+		out[i] = string(p)
+	}
+	return out
+}
+
+// customText names the hosts of a custom secret, and the places when they
+// are not the header only.
+func customText(hosts, places []string) string {
+	text := "the host "
+	if len(hosts) > 1 {
+		text = "the hosts "
+	}
+	for i, h := range hosts {
+		if i > 0 {
+			text += ", "
+		}
+		text += quote(h, 128)
+	}
+	if len(places) > 0 && !slices.Equal(places, []string{"header"}) {
+		text += " in the " + strings.Join(places, " and the ")
+	}
+	return text
+}
+
+// sameHosts tells if two lists have the same hosts.
+func sameHosts(a, b []string) bool {
+	norm := func(l []string) []string {
+		out := make([]string, len(l))
+		for i, h := range l {
+			out[i] = normHost(h)
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+	return slices.Equal(norm(a), norm(b))
+}
+
+// samePlaces tells if a secret has the places of the file. With no places in
+// the file, it does not compare them: a secret of an older version has all
+// places, and env up must not ask for its value again.
+func samePlaces(have *[]api.SecretPlace, want []string) bool {
+	if have == nil || len(want) == 0 {
+		return true
+	}
+	h := specPlaces(api.CustomSecretSpec{Places: have})
+	w := slices.Clone(want)
+	slices.Sort(h)
+	slices.Sort(w)
+	return slices.Equal(slices.Compact(h), slices.Compact(w))
 }
 
 // normHost returns a host of a custom secret in its normal form: lower

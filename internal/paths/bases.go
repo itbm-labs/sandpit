@@ -29,7 +29,7 @@ type Base struct {
 func (p Paths) Bases() []Base {
 	return []Base{
 		{Name: "config", Dir: p.ConfigDir, Env: "SANDPIT_CONFIG_DIR", own: []string{
-			"settings.yaml", "policy.yaml", "ca.pem", "secrets.json", "secrets.json.lock", "secrets-index.json",
+			"settings.yaml", ".settings.yaml.lock", "policy.yaml", "ca.pem", "secrets.json", "secrets.json.lock", "secrets-index.json",
 			"custom-secrets.json", "secret-helpers.json", "env-trust.json", "desktop.yaml", "hooks", "tokens.json",
 			"hosts.yaml", "host-secrets.json", "host-secrets.json.lock", "host-secrets-index.json",
 			"mcp.yaml", "kit-grants.json", "helpers", "ssh",

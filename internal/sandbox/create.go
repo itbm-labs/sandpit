@@ -154,6 +154,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr := checkHelperLabels(req.helper, labels); xerr != nil {
 		return nil, xerr
 	}
+	// A moved sandbox keeps its accounts, also when this host does not have
+	// their secrets yet.
+	accounts, xerr := m.checkAccounts(req.Accounts, mv == nil)
+	if xerr != nil {
+		return nil, xerr
+	}
 	// The kits: the references, the arguments and kits_allowed of the
 	// organisation policy, before a worktree or a disk exists.
 	var kitReq *kitRequest
@@ -335,6 +341,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		if xerr := checkReuseAccounts(reuse.sb, accounts); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		// The labels are also fixed at create.
 		if xerr := checkReuseLabels(reuse.sb, labels); xerr != nil {
 			m.mu.Unlock()
@@ -397,6 +407,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		SSHAgent:  sshCfg,
 		Display:   disp,
 		Labels:    labels,
+		Accounts:  accounts,
 		NoMCP:     req.NoMCP,
 
 		BaseMounts:    len(mounts) - len(extra),
@@ -438,6 +449,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	e.lock <- struct{}{}
 	m.byID[id] = e
 	m.byName[name] = e
+	m.accounts.Set(name, accounts)
 	m.mu.Unlock()
 	if mv != nil {
 		// The import operation runs the create.
@@ -453,6 +465,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		e.gone = true
 		delete(m.byID, id)
 		delete(m.byName, name)
+		m.accounts.Set(name, nil)
 		m.mu.Unlock()
 		unlockEntry(e)
 		return nil, err
@@ -758,6 +771,7 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 	}
 	if m.byName[name] == e {
 		delete(m.byName, name)
+		m.accounts.Set(name, nil)
 	}
 	m.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(m.ctx), time.Minute)
@@ -1288,14 +1302,29 @@ func resolveResources(r backend.Resources, s config.Settings) (backend.Resources
 		if r.MemoryBytes <= 0 {
 			r.MemoryBytes = int64(def.Memory)
 		}
+		if r.MemoryBytes < minMemory {
+			return r, badDefault("resources.memory", "4GiB", "this sandbox", "--memory", r.MemoryBytes)
+		}
 	}
 	if r.DiskBytes == 0 {
 		r.DiskBytes = int64(s.Resources.Disk)
 		if r.DiskBytes <= 0 {
 			r.DiskBytes = int64(def.Disk)
 		}
+		if r.DiskBytes < minDisk {
+			return r, badDefault("resources.disk", "64GiB", "this sandbox", "--disk", r.DiskBytes)
+		}
 	}
 	return r, nil
+}
+
+// badDefault is the error for a default limit in the settings with which no
+// sandbox can start, for example 8 in place of 8GiB. "sandpit settings set"
+// refuses such a value, but a person can write it into the file. good is a
+// good value, and flag sets the limit of what.
+func badDefault(key, good, what, flag string, v int64) *Error {
+	return errInvalid(fmt.Sprintf("Correct the setting, for example: sandpit settings set %s %s. Or give a limit to %s with %s.", key, good, what, flag),
+		"the setting %s is %d bytes, which is too small for a sandbox", key, v)
 }
 
 // validEnvName tells if s is a portable environment variable name.

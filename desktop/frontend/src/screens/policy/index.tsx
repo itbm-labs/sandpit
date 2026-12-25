@@ -35,6 +35,7 @@ import {
   removeBlock,
   ruleFromForm,
   ruleHosts,
+  ruleKind,
   ruleRequests,
   type RuleForm,
   sourceLabel,
@@ -260,7 +261,7 @@ function RulesSection({ sandboxes, presetChanges }: { sandboxes: api.Sandbox[]; 
                   <td>
                     <span className={`badge ${r.decision === "allow" ? "ok" : "bad"}`}>{r.decision === "allow" ? "Allow" : "Deny"}</span>
                   </td>
-                  <td>{r.kind === "http" ? "HTTP" : "Network"}</td>
+                  <td>{ruleKind(r)}</td>
                   <td>
                     <span className="cell-clip wide mono">
                       <Untrusted value={ruleHosts(r)} max={Limits.message} />

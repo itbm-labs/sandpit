@@ -29,7 +29,7 @@ func versionNote(daemon string) string {
 		". " + versionHint
 }
 
-const versionHint = "Restart the daemon: sandpit daemon restart. The sandboxes keep running."
+const versionHint = "Restart the daemon: " + restartCommand + ". The sandboxes keep running."
 
 // noteVersion warns when the local daemon has another version than the CLI.
 func (a *app) noteVersion(daemon string) {

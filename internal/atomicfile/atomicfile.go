@@ -27,7 +27,15 @@ const maxLinks = 40
 // symbolic link, Write replaces the target of the link and keeps the link:
 // some users keep their settings in another folder. The target does not
 // have to exist, but its folder does.
-func Write(path string, data []byte, perm fs.FileMode) (err error) {
+func Write(path string, data []byte, perm fs.FileMode) error {
+	return WriteIf(path, data, perm, nil)
+}
+
+// WriteIf is Write with a check. It calls check immediately before the
+// rename, when the new content is on the disk. When check returns an error,
+// WriteIf returns that error, and the old file stays. A nil check is no
+// check.
+func WriteIf(path string, data []byte, perm fs.FileMode, check func() error) (err error) {
 	target, err := resolve(path)
 	if err != nil {
 		return err
@@ -57,6 +65,11 @@ func Write(path string, data []byte, perm fs.FileMode) (err error) {
 	}
 	if err := f.Close(); err != nil {
 		return err
+	}
+	if check != nil {
+		if err := check(); err != nil {
+			return err
+		}
 	}
 	if err := os.Rename(tmp, target); err != nil {
 		return err
