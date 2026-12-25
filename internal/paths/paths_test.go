@@ -318,6 +318,7 @@ func TestRemoteKitOrgPaths(t *testing.T) {
 		{"MCPFile", p.MCPFile(), "/c/mcp.yaml"},
 		{"KitGrantsFile", p.KitGrantsFile(), "/c/kit-grants.json"},
 		{"KitBuildsFile", p.KitBuildsFile(), "/d/kit-builds.json"},
+		{"AgentVersionsFile", p.AgentVersionsFile(), "/d/agent-versions.json"},
 		{"BuildsDir", p.BuildsDir(), "/d/builds"},
 		{"VolumesDir", p.VolumesDir(), "/d/volumes"},
 		{"HostMountsDir", p.HostMountsDir(), "/d/host-mounts"},

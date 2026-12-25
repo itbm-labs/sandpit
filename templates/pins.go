@@ -26,6 +26,9 @@ type Pin struct {
 	// name Dependency. It is empty for the package of the agent.
 	Parent     string
 	Dependency string
+	// Without are the dependencies of the package that the template leaves
+	// out, because the package does not use them at run time.
+	Without []string
 
 	// err tells why Value is not valid.
 	err error

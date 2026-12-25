@@ -251,6 +251,10 @@ func (p Paths) KitGrantsFile() string { return filepath.Join(p.ConfigDir, "kit-g
 // KitBuildsFile is the index of the local cache of "sandpit kit build".
 func (p Paths) KitBuildsFile() string { return filepath.Join(p.DataDir, "kit-builds.json") }
 
+// AgentVersionsFile is the record of the agent versions: the newest version
+// of each agent, and the checksums of the versions that this computer used.
+func (p Paths) AgentVersionsFile() string { return filepath.Join(p.DataDir, "agent-versions.json") }
+
 // BuildsDir holds the image archives of the builds that run: "sandpit
 // template build" and "sandpit kit build" copy the image of the builder
 // sandbox there. An archive can be larger than a /tmp in memory.

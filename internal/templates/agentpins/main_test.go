@@ -17,6 +17,23 @@ import (
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
+const registry = "https://registry.npmjs.org"
+
+// manifest is the part of the metadata of a package version that the
+// command reads.
+type manifest struct {
+	Name                 string            `json:"name"`
+	Version              string            `json:"version"`
+	Dist                 dist              `json:"dist"`
+	Dependencies         map[string]string `json:"dependencies"`
+	OptionalDependencies map[string]string `json:"optionalDependencies"`
+}
+
+type dist struct {
+	Integrity string `json:"integrity"`
+	Tarball   string `json:"tarball"`
+}
+
 // fakeVendors answers the requests to the npm registry and to the hosts of
 // the other files.
 type fakeVendors struct {
@@ -78,8 +95,7 @@ func setup(t *testing.T) (u *updater, out *bytes.Buffer, want map[string]string)
 				continue
 			}
 			want[p.Arg] = integrity(p.Arg)
-			m := manifest{}
-			m.Dist.Integrity, m.Dist.Tarball = want[p.Arg], p.URL
+			m := manifest{Name: p.Package, Version: p.Version, Dist: dist{want[p.Arg], p.URL}}
 			if p.Parent == "" {
 				m.OptionalDependencies = deps
 			}
@@ -87,7 +103,7 @@ func setup(t *testing.T) (u *updater, out *bytes.Buffer, want map[string]string)
 		}
 	}
 	out = &bytes.Buffer{}
-	return &updater{client: &http.Client{Transport: f}, registry: registry, root: root, out: out}, out, want
+	return newUpdater(f, root, false, out), out, want
 }
 
 func (f *fakeVendors) set(p officialtemplates.Pin, m manifest) {
@@ -188,19 +204,19 @@ func TestUpdateErrors(t *testing.T) {
 		change func(f *fakeVendors, m, d manifest)
 		want   string
 	}{
-		"no version": {func(f *fakeVendors, _, _ manifest) { delete(f.answers, registry+"/"+dep.Package+"/"+dep.Version) }, "HTTP status 404"},
-		"no JSON":    {func(f *fakeVendors, _, _ manifest) { f.answers[registry+"/"+dep.Package+"/"+dep.Version] = []byte("x") }, "read the metadata of detect-libc"},
+		"no version": {func(f *fakeVendors, _, _ manifest) { delete(f.answers, registry+"/"+dep.Package+"/"+dep.Version) }, "sent the HTTP status 404"},
+		"no JSON":    {func(f *fakeVendors, _, _ manifest) { f.answers[registry+"/"+dep.Package+"/"+dep.Version] = []byte("x") }, "detect-libc " + dep.Version + ": read the metadata"},
 		"no SHA-512": {func(f *fakeVendors, _, d manifest) { d.Dist.Integrity = "sha1-x"; f.set(dep, d) }, "no sha512 value"},
 		"two values": {func(f *fakeVendors, _, d manifest) { d.Dist.Integrity += "\nRUN x"; f.set(dep, d) }, "no sha512 value"},
 		"other host": {func(f *fakeVendors, _, d manifest) { d.Dist.Tarball = "https://x.example.com/a.tgz"; f.set(dep, d) }, "has the archive of detect-libc"},
 		"other version": {func(f *fakeVendors, m, _ manifest) { m.OptionalDependencies["detect-libc"] = "^99.0.0"; f.set(main, m) },
-			"needs detect-libc ^99.0.0: the Dockerfile has the version " + dep.Version},
-		"other range": {func(f *fakeVendors, m, _ manifest) { m.OptionalDependencies["detect-libc"] = ">=1 <3"; f.set(main, m) }, "does not know this version range"},
+			"needs detect-libc ^99.0.0: the template has the version " + dep.Version + ": change the version in the Dockerfile"},
+		"other range": {func(f *fakeVendors, m, _ manifest) { m.OptionalDependencies["detect-libc"] = ">=1 <3"; f.set(main, m) }, "this version range is not known"},
 		"other package": {func(f *fakeVendors, m, _ manifest) {
 			m.OptionalDependencies["detect-libc"] = "npm:other@" + dep.Version
 			f.set(main, m)
 		}, "change the recipe"},
-		"not needed": {func(f *fakeVendors, m, _ manifest) { delete(m.OptionalDependencies, "detect-libc"); f.set(main, m) }, "no package needs detect-libc any more"},
+		"not needed": {func(f *fakeVendors, m, _ manifest) { delete(m.OptionalDependencies, "detect-libc"); f.set(main, m) }, "no package needs detect-libc any more: change"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			u, _, want := setup(t)
@@ -220,38 +236,6 @@ func TestUpdateErrors(t *testing.T) {
 				t.Error("the Dockerfile changed")
 			}
 		})
-	}
-}
-
-func TestSatisfies(t *testing.T) {
-	for _, tc := range []struct {
-		version, need string
-		want, bad     bool
-	}{
-		{"1.2.3", "1.2.3", true, false},
-		{"1.2.4", "1.2.3", false, false},
-		{"0.172.0-linux-x64", "0.172.0-linux-x64", true, false},
-		{"0.172.0-linux-x64", "0.172.0-linux-arm64", false, true},
-		{"1.2.3", "^1.2.3", true, false},
-		{"1.9.0", "^1.2.3", true, false},
-		{"1.2.2", "^1.2.3", false, false},
-		{"1.1.9", "^1.2.3", false, false},
-		{"2.0.0", "^1.2.3", false, false},
-		{"0.2.9", "^0.2.3", true, false},
-		{"0.3.0", "^0.2.3", false, false},
-		{"0.0.4", "^0.0.3", false, false},
-		{"0.0.3", "^0.0.3", true, false},
-		{"1.2.9", "~1.2.3", true, false},
-		{"1.3.0", "~1.2.3", false, false},
-		{"1.2.4-rc.1", "^1.2.3", false, false},
-		{"1.2.3", "*", false, true},
-		{"1.2.3", "^1.2", false, true},
-		{"1.2.3", ">=1.0.0", false, true},
-	} {
-		got, err := satisfies(tc.version, tc.need)
-		if got != tc.want || (err != nil) != tc.bad {
-			t.Errorf("satisfies(%q, %q) = %v, %v", tc.version, tc.need, got, err)
-		}
 	}
 }
 

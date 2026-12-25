@@ -65,12 +65,14 @@ on:
       - "templates/**"
       - "internal/templates/agentlayer/**"
       - "internal/templates/agentpins/**"
+      - "internal/templates/agentversions/**"
       - ".github/workflows/templates.yml"
   pull_request:
     paths:
       - "templates/**"
       - "internal/templates/agentlayer/**"
       - "internal/templates/agentpins/**"
+      - "internal/templates/agentversions/**"
       - ".github/workflows/templates.yml"
   workflow_dispatch:
 

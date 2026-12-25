@@ -190,7 +190,8 @@ var recipes = map[string]func(b *layerBuilder){
 		// The native modules are optional dependencies. Gemini CLI also
 		// lists node-pty, which it uses only when @lydell/node-pty is not
 		// there and which needs a compiler, so the layer does not have it.
-		b.npm(npmPackage{name: "@github/keytar", versionArg: "GEMINI_KEYTAR", pin: "GEMINI_KEYTAR_INTEGRITY", parent: pkg})
+		// @github/keytar needs node-addon-api only to compile the module.
+		b.npm(npmPackage{name: "@github/keytar", versionArg: "GEMINI_KEYTAR", pin: "GEMINI_KEYTAR_INTEGRITY", parent: pkg, without: []string{"node-addon-api"}})
 		b.npm(npmPackage{name: pty, versionArg: "GEMINI_NODE_PTY", pin: "GEMINI_NODE_PTY_INTEGRITY", parent: pkg})
 		b.npm(npmPackage{name: pty + "-linux-" + b.npmArch(), versionArg: "GEMINI_NODE_PTY", pin: "GEMINI_NODE_PTY_INTEGRITY_" + b.argArch(), parent: pkg,
 			need: []string{"pty.node"}})
@@ -341,6 +342,9 @@ type npmPackage struct {
 	parent string
 	// folder is the name of the package folder when it is not name.
 	folder string
+	// without are the dependencies of the package that the layer does not
+	// have, because the package does not use them at run time.
+	without []string
 
 	skip, exec, need []string
 	pick             []Pick
@@ -350,7 +354,7 @@ func (b *layerBuilder) npm(n npmPackage) {
 	if n.versionArg != "" {
 		n.version = b.arg(n.versionArg)
 	}
-	pin := Pin{Arg: n.pin, Value: b.arg(n.pin), URL: NPMTarball(n.name, n.version), Package: n.name, Version: n.version, VersionArg: n.versionArg}
+	pin := Pin{Arg: n.pin, Value: b.arg(n.pin), URL: NPMTarball(n.name, n.version), Package: n.name, Version: n.version, VersionArg: n.versionArg, Without: n.without}
 	digest, err := decodeIntegrity(pin.Value)
 	pin.err = err
 	folder := n.folder
