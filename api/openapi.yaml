@@ -1787,6 +1787,42 @@ paths:
         "101":
           description: The connection is now a WebSocket.
         default: {$ref: "#/components/responses/Error"}
+  /v1/sandboxes/{id}/guest-ports/{port}/connect:
+    parameters:
+      - $ref: "#/components/parameters/SandboxID"
+      - name: port
+        in: path
+        required: true
+        description: The TCP port in the sandbox. The port needs no published port.
+        schema: {type: integer, minimum: 1, maximum: 65535}
+    get:
+      tags: [ports]
+      operationId: connectSandboxPort
+      x-sandpit-scope: run
+      summary: Open a connection to a TCP port of a sandbox with a WebSocket.
+      description: |
+        Upgrades the connection to a WebSocket and connects to the port on
+        the loopback address of the sandbox. The daemon opens no port on its
+        host. Each binary message carries bytes of one TCP connection, in
+        each direction. An empty binary message tells that the sender sends
+        no more bytes (a half close). When both sides sent it, the WebSocket
+        closes with the status 1000. Another end is an abort of the
+        connection. A text message closes the WebSocket with the status 1003.
+        A message is at most 1 MiB.
+
+        A port with no server gives `conflict` with the reason
+        `port_closed`. A sandbox that does not run gives `conflict`. A
+        sandbox with 128 open connections of this operation gives
+        `too_many_requests`. An old guest agent gives `unavailable`: stop and
+        start the sandbox to update it.
+
+        A request with no WebSocket upgrade gives `invalid_argument` when the
+        sandbox runs and can forward ports. So a client can find a problem of
+        the sandbox before the first connection.
+      responses:
+        "101":
+          description: The connection is now a WebSocket.
+        default: {$ref: "#/components/responses/Error"}
   /v1/sandboxes/{id}/display:
     parameters:
       - $ref: "#/components/parameters/SandboxID"
@@ -2741,6 +2777,7 @@ components:
               the operation needs.
             - `display_off`: the sandbox has no display. The display is
               fixed at create.
+            - `port_closed`: no server listens on the port in the sandbox.
             - `host_only`: only a client on the computer of the daemon can
               change the setting.
     SandboxState:

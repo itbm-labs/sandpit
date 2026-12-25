@@ -43,6 +43,8 @@ const (
 	// ReasonDisplayOff: the sandbox has no display. A display is set at
 	// create only.
 	ReasonDisplayOff = "display_off"
+	// ReasonPortClosed: no server listens on the port in the sandbox.
+	ReasonPortClosed = "port_closed"
 )
 
 func newError(code, hint, format string, args ...any) *Error {

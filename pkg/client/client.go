@@ -145,6 +145,9 @@ const (
 	// ReasonDisplayOff comes with the code conflict: the sandbox has no
 	// display. The display is fixed at create.
 	ReasonDisplayOff = "display_off"
+	// ReasonPortClosed comes with the code conflict: no server listens on
+	// the port in the sandbox.
+	ReasonPortClosed = "port_closed"
 	// ReasonHostOnly comes with the code forbidden: only a client on the
 	// computer of the daemon can change the setting.
 	ReasonHostOnly = "host_only"
@@ -331,6 +334,7 @@ type Client struct {
 	tlsBundle  string
 	tlsConfig  *tls.Config
 	sshCommand string
+	sshConns   int
 }
 
 // Option changes a Client.
@@ -420,7 +424,7 @@ func New(host string, opts ...Option) (*Client, error) {
 			return nil, err
 		}
 		if c.hc == nil {
-			c.hc = &http.Client{Transport: sshTransport(h, cmd)}
+			c.hc = &http.Client{Transport: sshTransport(h, cmd, c.sshConns)}
 		}
 	case hostTCP:
 		cfg, bundleToken, err := c.tlsClientConfig()

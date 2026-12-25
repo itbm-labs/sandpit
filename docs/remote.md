@@ -302,12 +302,19 @@ The daemon is on a remote host and you gave no PATH, so the sandbox is mountless
 ### Ports
 
 A published port opens on the server, not on your computer. The default
-host address `127.0.0.1` is the loopback address of the server. To reach
-the port from your computer, use an SSH tunnel:
+host address `127.0.0.1` is the loopback address of the server.
+
+To open a port of a sandbox on your computer, forward it. The port needs no
+published port, and the command works with an `ssh://` and a `tcp://` host:
 
 ```console
-$ ssh -L 8080:127.0.0.1:8080 me@build.example.com
+$ sandpit port forward claude-my-app 8080:3000
+127.0.0.1:8080 -> 3000/tcp
+Forwarding to sandbox claude-my-app. Press Ctrl-C to stop.
 ```
+
+Then open `http://127.0.0.1:8080` on your computer. See
+[Forward a port to your computer](ports.md#forward-a-port-to-your-computer).
 
 ### Secrets and logins
 

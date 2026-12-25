@@ -270,7 +270,7 @@ func (a *app) completeFirstSandbox(cmd *cobra.Command, args []string, toComplete
 }
 
 func (a *app) portCmd() *cobra.Command {
-	cmd := groupCmd("port", "Publish sandbox ports on the host")
+	cmd := groupCmd("port", "Publish and forward the ports of a sandbox")
 	cmd.Long = `Port publishes TCP ports of a sandbox on the host. A program on the host
 connects to the host port. The daemon forwards the connection to the guest
 port on the loopback address of the guest.
@@ -278,8 +278,11 @@ port on the loopback address of the guest.
 A published port listens on 127.0.0.1, unless you give another host address.
 The daemon keeps the published ports of a sandbox. When the sandbox stops,
 the daemon closes the host ports. When the sandbox starts, the daemon opens
-them again.`
-	cmd.AddCommand(a.portPublishCmd(), a.portLsCmd(), a.portRmCmd())
+them again.
+
+"port forward" opens a port on this computer in place of the host of the
+daemon, and only while the command runs.`
+	cmd.AddCommand(a.portPublishCmd(), a.portForwardCmd(), a.portLsCmd(), a.portRmCmd())
 	return cmd
 }
 
@@ -304,7 +307,7 @@ show only the host addresses.
 
 On a remote host (--host), the port opens on the server, not on this
 computer. The default HOST_IP 127.0.0.1 is then the loopback address of the
-server.`,
+server. To open a port on this computer, use "sandpit port forward".`,
 		Example: `  sandpit port publish claude-my-app 8080:3000
   sandpit port publish claude-my-app 5173:5173 [::1]:5173:5173
   sandpit port publish claude-my-app 0.0.0.0:8080:3000`,
@@ -355,7 +358,7 @@ server.`,
 				a.infof("Sandbox %s does not run. The daemon opens the host ports when the sandbox starts.", clean(name))
 			}
 			if len(out) > 0 && c.Remote() {
-				a.infof("The daemon is on a remote host, so the port opens on the server, not on this computer. To reach a loopback port from here, forward it, for example with ssh -L.")
+				a.infof("The daemon is on a remote host, so the port opens on the server, not on this computer. To open a port on this computer, run: %s", a.sandpitCmd(fmt.Sprintf("port forward %s %d", clean(name), specs[0].guestPort)))
 			}
 			return err
 		},

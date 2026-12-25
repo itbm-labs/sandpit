@@ -97,6 +97,9 @@ type app struct {
 	probes *probes
 	// hosts is the store of the saved remote hosts (hostStore).
 	hosts *hostcreds.Store
+	// sshConns, when it is not 0, is the largest number of ssh processes of c.
+	// A command sets it before the first call of client.
+	sshConns int
 	// tgt is the daemon of c.
 	tgt target
 	// sysInfo is the answer of the daemon to the checks of doctor, or nil.
@@ -284,6 +287,9 @@ func (a *app) client() (*client.Client, error) {
 	t, err := a.target()
 	if err != nil {
 		return nil, err
+	}
+	if a.sshConns > 0 && strings.HasPrefix(t.host, "ssh://") {
+		t.opts = append(t.opts, client.WithSSHConnections(a.sshConns))
 	}
 	var c *client.Client
 	if len(t.opts) == 0 {

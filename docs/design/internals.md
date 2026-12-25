@@ -836,6 +836,17 @@ never joins another mapping, and it does not show in the published ports.
 `Registry.Lookup` finds it, so the gateway refuses a guest connection to
 it.
 
+A client can also connect to a guest port with no mapping (`GET
+/v1/sandboxes/{id}/guest-ports/{port}/connect`, a WebSocket, scope `run`).
+`Manager.DialPort` opens one `port.forward` stream for each connection, at
+most `MaxPortConns` (128) for each running sandbox. Package `wsstream`
+carries the bytes on both sides. An empty binary message is the half-close,
+because a WebSocket has none. Only a normal closure after the end of both
+directions is a full end. Each other end gives an error to the reader, so a
+cut transfer never looks complete. `sandpit port forward` runs a
+`portfwd.Forwarder` in the CLI, with `client.DialPort` as its `Dialer`. The
+daemon does not know the local port of the client.
+
 ## Credential services
 
 ### Availability

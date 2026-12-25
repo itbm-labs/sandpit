@@ -287,6 +287,15 @@ data to a server in the sandbox. See [Security of published ports](ports.md#secu
   gateway refuses a connection from a sandbox to the host address of a
   published port, so no sandbox can reach another sandbox.
 - The daemon does not read or keep the data of a connection.
+- An API client with the scope `run` can connect to each TCP port on the
+  loopback address of the guest, with no published port. Such a client can
+  also run commands in the sandbox. The daemon opens no port for it.
+- `sandpit port forward` listens on a loopback address of the computer of the
+  client. The gateway does not know this port, because the daemon does not
+  open it. On the computer of the daemon, an allow rule for
+  `host.sandpit.internal` with that port thus opens the forwarded port to a
+  sandbox. No default rule permits it. See
+  [Security of published ports](ports.md#security).
 
 ## File events
 
