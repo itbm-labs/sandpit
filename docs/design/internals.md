@@ -3419,7 +3419,9 @@ a loss cheap:
 - The shortest retransmission timeout is 50 ms, not 200 ms. The guest is on
   the same host.
 
-`TestTCPBusyGuest` simulates a guest that reads its frames too slowly.
+`TestTCPBurstLoss` loses the same bursts of frames of a download each time,
+and counts the retransmission timeouts. The count does not depend on the speed
+of the test machine.
 
 The MTU of the guest link depends on the backend:
 
