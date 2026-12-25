@@ -263,17 +263,34 @@ func TestIdleTimeoutGuestCPU(t *testing.T) {
 // restart of the daemon starts the idle time again.
 func TestLastUsed(t *testing.T) {
 	te := newTestEnv(t, withUseInterval)
-	fakeStats(te)
+	var samples atomic.Int64
+	te.drv.mu.Lock()
+	te.drv.control = func(_ string, req helperproto.ControlRequest) helperproto.ControlResponse {
+		if req.Op == helperproto.OpStats {
+			samples.Add(1)
+		}
+		return helperproto.ControlResponse{OK: req.Op == helperproto.OpStats, CPUNanos: 1, CPUSource: helperproto.CPUSourceCgroup}
+	}
+	te.drv.mu.Unlock()
+	measure := func(n int64) {
+		t.Helper()
+		want := samples.Load() + n
+		eventually(t, "the measurements", func() bool { return samples.Load() >= want })
+	}
 	sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app")})
 	if !sb.LastUsedAt.IsZero() {
 		t.Fatalf("a sandbox that never ran has the last use %v", sb.LastUsedAt)
 	}
 	te.mustOp(te.m.Start(bg, sb.ID))
+	// Before the session of the helper, nobody can tell the CPU time, so the
+	// sandbox counts as used until the second measurement with a CPU time.
+	measure(3)
 	used := te.get(sb.ID).LastUsedAt
-	time.Sleep(100 * time.Millisecond)
+	measure(5)
 	if got := te.get(sb.ID).LastUsedAt; !got.Equal(used) {
 		t.Errorf("the last use changed from %v to %v with no use", used, got)
 	}
+	te.useInterval = time.Hour // no measurement by the new daemon
 	te.reopen()
 	if got := te.get(sb.ID).LastUsedAt; !got.Equal(used) {
 		t.Errorf("the last use is %v after a restart of the daemon, want %v", got, used)
