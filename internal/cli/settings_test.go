@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
@@ -252,9 +252,10 @@ func TestSettingsSetStdin(t *testing.T) {
 	h.stdin = strings.NewReader(proxy + "\r\n")
 	h.mustRun(0, "settings", "set", "network.upstream_proxy", "--value-stdin")
 	has(t, h.settingsText(), "upstream_proxy: "+proxy+"\n")
-	h.stdin = strings.NewReader("[/bin/a, /bin/b]\n")
+	progA, progB := filepath.ToSlash(hosttest.Path("/bin/a")), filepath.ToSlash(hosttest.Path("/bin/b"))
+	h.stdin = strings.NewReader("[" + progA + ", " + progB + "]\n")
 	h.mustRun(0, "settings", "set", "hooks.start", "--value-stdin")
-	has(t, h.out(), "hooks.start: /bin/a, /bin/b")
+	has(t, h.out(), "hooks.start: "+progA+", "+progB)
 	h.mustRun(125, "settings", "set", "docker", "true", "--value-stdin")
 	has(t, h.errs(), "with --value-stdin, give only the KEY")
 	h.mustRun(125, "settings", "set", "--value-stdin", "dokcer")
@@ -410,7 +411,7 @@ func TestSettingsRemote(t *testing.T) {
 func TestSettingsRemoteOldDaemon(t *testing.T) {
 	h := newHarness(t)
 	sock := noSocket(t, h)
-	l, err := net.Listen("unix", sock)
+	l, err := clienttest.Listen(sock)
 	if err != nil {
 		t.Fatal(err)
 	}

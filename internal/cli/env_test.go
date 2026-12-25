@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -371,7 +372,7 @@ func TestEnvUpLocalFile(t *testing.T) {
 		t.Fatalf("exit %d, %q", code, h.errs())
 	}
 	h.mustRun(0, "--format", "json", "env", "up", "--dry-run")
-	if !strings.Contains(h.out(), `"local_file": "`+local+`"`) {
+	if name, err := json.Marshal(local); err != nil || !strings.Contains(h.out(), `"local_file": `+string(name)) {
 		t.Errorf("JSON plan: %s", h.out())
 	}
 	h.mustRun(0, "env", "up", "--yes")
@@ -682,13 +683,17 @@ func TestEnvUpSetupOutput(t *testing.T) {
 
 func TestEnvCommandHint(t *testing.T) {
 	f := &envfile.File{Path: "/home/me/my app/sandpit.yaml"}
-	if got := envCommand("up", f, true, []string{"web"}, "--yes", true); got != `sandpit env up --yes --recreate -f '/home/me/my app/sandpit.yaml' web` {
+	if got := envCommand("up", f, true, []string{"web"}, "--yes", true); got != "sandpit env up --yes --recreate -f "+shellQuoted("/home/me/my app/sandpit.yaml")+" web" {
 		t.Errorf("got %s", got)
 	}
 	if got := envCommand("down", f, false, nil, "--rm --yes", false); got != "sandpit env down --rm --yes" {
 		t.Errorf("got %s", got)
 	}
-	if got := shellquote.Word("it's"); got != `'it'\''s'` {
+	want := `'it'\''s'`
+	if runtime.GOOS == "windows" {
+		want = `"it's"`
+	}
+	if got := shellquote.Word("it's"); got != want {
 		t.Errorf("got %s", got)
 	}
 }

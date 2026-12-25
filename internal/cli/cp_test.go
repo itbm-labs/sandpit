@@ -7,9 +7,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/itbm-labs/sandpit/internal/hosttest"
+	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -235,9 +238,13 @@ func TestCpOutUnsafeArchives(t *testing.T) {
 		// bits.
 		"setuid": tarOf(t, ent{name: "evil/", typ: tar.TypeDir}, ent{name: "evil/suid", body: "#!/bin/sh", mode: 0o6755}),
 	}
+	hardlink := "absolute path"
+	if runtime.GOOS == "windows" {
+		hardlink = "name has a backslash"
+	}
 	skipped := map[string]string{
-		"link":     "Warning: cp skipped the link evil/l -> " + outside + ": link target is an absolute path",
-		"hardlink": "Warning: cp skipped the link evil/h -> " + filepath.Join(outside, "keep") + ": hard link target: absolute path",
+		"link":     "Warning: cp skipped the link evil/l -> " + review.QuotePath(outside) + ": link target is an absolute path",
+		"hardlink": "Warning: cp skipped the link evil/h -> " + review.QuotePath(filepath.Join(outside, "keep")) + ": hard link target: " + hardlink,
 		"device":   "Warning: cp skipped evil/dev: device files are not allowed",
 	}
 	if err := os.WriteFile(filepath.Join(outside, "keep"), []byte("keep"), 0o644); err != nil {
@@ -285,11 +292,23 @@ func TestCpOutUnsafeArchives(t *testing.T) {
 func TestCpOutSkipsUnsafeLinks(t *testing.T) {
 	h := newHarness(t)
 	cpBox(h)
+	bad := "venv/bad\x1b[2J"
+	if runtime.GOOS == "windows" {
+		// Windows allows no control character in a name, so a name with one
+		// stops the copy there.
+		h.srv.Lock()
+		h.srv.Files["box:/bad"] = tarOf(t, ent{name: "bad/", typ: tar.TypeDir}, ent{name: "bad/b\x1b[2J", typ: tar.TypeSymlink, link: "/x"})
+		h.srv.Unlock()
+		if code := h.run("cp", "box:/bad", "bad"); code != exitSandpit || !strings.Contains(h.errs(), "has a control character") || strings.Contains(h.errs(), "\x1b") {
+			t.Errorf("a bad name: exit %d, %q", code, h.errs())
+		}
+		bad = "venv/bad"
+	}
 	ents := []ent{
 		{name: "venv/", typ: tar.TypeDir},
 		{name: "venv/a.txt", body: "A"},
 		{name: "venv/python", typ: tar.TypeSymlink, link: "/usr/bin/python3"},
-		{name: "venv/bad\x1b[2J", typ: tar.TypeSymlink, link: "/x\x1b[2J"},
+		{name: bad, typ: tar.TypeSymlink, link: "/x\x1b[2J"},
 		{name: "venv/pipe", typ: tar.TypeFifo},
 		{name: "venv/python3", typ: tar.TypeSymlink, link: "a.txt"},
 	}
@@ -307,9 +326,7 @@ func TestCpOutSkipsUnsafeLinks(t *testing.T) {
 	if readFile(t, filepath.Join(out, "a.txt")) != "A" || readFile(t, filepath.Join(out, "z.txt")) != "Z" || readFile(t, filepath.Join(out, "python3")) != "A" {
 		t.Error("cp did not copy the files after a skipped link")
 	}
-	if fi, err := os.Stat(out); err != nil || fi.Mode().Perm() != 0o755 {
-		t.Errorf("the copied folder: %v %v", fi, err)
-	}
+	hosttest.CheckMode(t, out, 0o755)
 	for _, n := range []string{"python", "pipe", "up"} {
 		if _, err := os.Lstat(filepath.Join(out, n)); err == nil {
 			t.Errorf("cp made %s", n)

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
+	"github.com/itbm-labs/sandpit/internal/hosttest"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
@@ -279,7 +280,7 @@ func TestAgentAddHostImage(t *testing.T) {
 	for _, base := range []string{
 		"image: \"docker-archive:/home/me/private.tar\"\ncommand: [x]",
 		"build: {base: \"oci-layout:/home/me/layout:1\", install: [x]}\ncommand: [x]",
-		"kits: [\"oci-layout:/home/me/kit\"]",
+		"kits: [\"oci-layout:" + filepath.ToSlash(hosttest.Path("/home/me/kit")) + "\"]",
 	} {
 		text := "version: 1\nname: mine\n" + base + "\n"
 		h.stdin = strings.NewReader(text)
