@@ -615,6 +615,11 @@ export interface DiskUsage {
      * MirrorBytes The size of the cache of the registry mirror. `total_bytes` includes it.
      */
     "mirror_bytes"?: number | null;
+
+    /**
+     * PackageCacheBytes The size of the package caches. `total_bytes` includes it.
+     */
+    "package_cache_bytes"?: number | null;
     "sandboxes": SandboxUsage[] | null;
     "templates_bytes": number;
     "total_bytes": number;
@@ -1610,6 +1615,46 @@ export enum OrgSwitch {
 };
 
 /**
+ * PackageCacheName A package manager. Only one running sandbox can use a cache of
+ * `cargo`, `maven` or `gradle` at the same time.
+ */
+export enum PackageCacheName {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for PackageCacheName.
+     */
+    PackageCacheCargo = "cargo",
+    PackageCacheGo = "go",
+    PackageCacheGradle = "gradle",
+    PackageCacheMaven = "maven",
+    PackageCacheNpm = "npm",
+    PackageCachePip = "pip",
+    PackageCacheUv = "uv",
+};
+
+/**
+ * PackageCacheScope The sandboxes that share a package cache. `project` (the default):
+ * the sandboxes of the same workspace folder or of the same Git
+ * repository with its worktrees. `all`: each sandbox with this scope.
+ */
+export enum PackageCacheScope {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for PackageCacheScope.
+     */
+    PackageCacheScopeAll = "all",
+    PackageCacheScopeProject = "project",
+};
+
+/**
  * PathType How the connection reached the gateway. `mirror` is a request of the
  * guest to the registry mirror (`registry.sandpit.internal:5000`).
  * `mcp` is a record of the MCP gateway: a connection of the daemon to
@@ -2477,6 +2522,11 @@ export interface Sandbox {
     "backend": string;
 
     /**
+     * Caches The package caches of a sandbox. Not set for none.
+     */
+    "caches"?: SandboxCaches | null;
+
+    /**
      * Checkpoints The number of checkpoints of the sandbox. Not set for none.
      */
     "checkpoints"?: number | null;
@@ -2615,6 +2665,30 @@ export interface Sandbox {
 }
 
 /**
+ * SandboxCaches The package caches of a sandbox. Not set for none.
+ */
+export interface SandboxCaches {
+    "names": PackageCacheName[] | null;
+
+    /**
+     * Project The host folder of the project. Only in the scope `project`.
+     */
+    "project"?: string | null;
+
+    /**
+     * Scope The sandboxes that share a package cache. `project` (the default):
+     * the sandboxes of the same workspace folder or of the same Git
+     * repository with its worktrees. `all`: each sandbox with this scope.
+     */
+    "scope": PackageCacheScope;
+
+    /**
+     * Skipped The caches that the last start did not give to the sandbox. `warnings` has the same information as text.
+     */
+    "skipped"?: {"name": PackageCacheName, "reason": string}[] | null;
+}
+
+/**
  * SandboxCreate defines model for SandboxCreate.
  */
 export interface SandboxCreate {
@@ -2632,6 +2706,20 @@ export interface SandboxCreate {
      * host: `libkrun` on Linux, `vz` on macOS and `openvmm` on Windows.
      */
     "backend"?: string | null;
+
+    /**
+     * CacheScope The sandboxes that share the caches. `all` needs a token with the admin scope.
+     */
+    "cache_scope"?: PackageCacheScope | null;
+
+    /**
+     * Caches The package managers that keep their downloads in a cache on the
+     * host. The caches are fixed at create. A sandbox with kits cannot
+     * have package caches. Each sandbox that shares a cache can change
+     * its files, so code in one sandbox can change a package that
+     * another sandbox uses.
+     */
+    "caches"?: PackageCacheName[] | null;
 
     /**
      * Display Turns on the virtual display with this screen size. The display is fixed at create.
