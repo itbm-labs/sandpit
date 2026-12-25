@@ -8,14 +8,13 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
 
 func testTask() api.Task {
@@ -182,16 +181,13 @@ func TestTaskResults(t *testing.T) {
 // that restarts.
 func flakyDaemon(t *testing.T, h *harness) (down *atomic.Bool) {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "flaky")
+	// On Windows, this is a named pipe: a client on a Unix socket can wait with
+	// no limit there after an early close.
+	ln, err := clienttest.Listen(noSocket(t, h))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-	sock := filepath.Join(dir, "p.sock")
-	ln, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
+	h.paths.RuntimeDir = t.TempDir() // The daemon is not the local one.
 	rp := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: "sandpit"})
 	rp.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
@@ -209,7 +205,6 @@ func flakyDaemon(t *testing.T, h *harness) (down *atomic.Bool) {
 	}
 	go func() { _ = hs.Serve(ln) }()
 	t.Cleanup(func() { _ = hs.Close() })
-	h.env["SANDPIT_HOST"] = "unix://" + sock
 	return down
 }
 
