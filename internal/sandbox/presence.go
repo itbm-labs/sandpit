@@ -23,6 +23,9 @@ const (
 	// the focus. A focus alone is not sufficient: the user can be away from
 	// the computer.
 	focusTime = 2 * time.Minute
+	// leftTime is the longest time between the end of a program and the end
+	// of its terminals.
+	leftTime = 2 * time.Second
 )
 
 // agentConn is the attach stream of a client to the agent session. The
@@ -55,9 +58,13 @@ func (c *agentConn) Typed(b []byte) {
 	}
 }
 
-// Close closes the stream and forgets the terminal.
+// Close closes the stream and forgets the terminal. When the user typed a
+// moment ago, it keeps the time (see presence.ended).
 func (c *agentConn) Close() error {
 	c.p.mu.Lock()
+	if _, open := c.p.conns[c.id][c]; open {
+		c.p.leave(c.id, leftTerminal{typed: c.last, closed: time.Now()})
+	}
 	delete(c.p.conns[c.id], c)
 	if len(c.p.conns[c.id]) == 0 {
 		delete(c.p.conns, c.id)
@@ -79,6 +86,47 @@ func (c *agentConn) inUse(now time.Time) bool {
 type presence struct {
 	mu    sync.Mutex
 	conns map[string]map[*agentConn]struct{}
+	// left has the last terminal of each sandbox ID that closed a moment
+	// after a key press.
+	left map[string]leftTerminal
+}
+
+// leftTerminal is a terminal that closed.
+type leftTerminal struct {
+	typed  time.Time // the last key press
+	closed time.Time
+}
+
+// leave records a terminal that closed, and drops the old ones. p.mu must
+// be held.
+func (p *presence) leave(id string, l leftTerminal) {
+	for old, o := range p.left {
+		if l.closed.Sub(o.typed) >= typingTime {
+			delete(p.left, old)
+		}
+	}
+	if l.closed.Sub(l.typed) >= typingTime {
+		return
+	}
+	if p.left == nil {
+		p.left = map[string]leftTerminal{}
+	}
+	p.left[id] = l
+}
+
+// ended tells if a user probably ended the agent program, for example with
+// "/exit". The end of the program closes its terminals, so inUse does not
+// know this user. st is the state of the agent. The end of a task after a
+// detach is news for the user.
+func (p *presence) ended(id string, st agentstate.Status, now time.Time) bool {
+	if st.State != agentstate.Finished && st.State != agentstate.Failed {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	l, ok := p.left[id]
+	return ok && now.Sub(l.typed) < typingTime &&
+		(st.Source == agentstate.SourceProcess || st.Since.Sub(l.closed).Abs() < leftTime)
 }
 
 // attach adds the terminal of a client. Its Close removes it.
@@ -116,5 +164,10 @@ func (m *manager) agentInUse(key string) bool {
 	m.mu.Lock()
 	id := e.sb.ID
 	m.mu.Unlock()
-	return m.present.inUse(id, time.Now())
+	now := time.Now()
+	if m.present.inUse(id, now) {
+		return true
+	}
+	st := m.runningAgentStatus(e)
+	return st != nil && m.present.ended(id, *st, now)
 }

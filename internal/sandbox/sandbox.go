@@ -872,7 +872,8 @@ func (m *Manager) AgentStatus(key string) (st agentstate.Status, ok bool) {
 }
 
 // AgentInUse tells if a user is at a terminal of the agent of a sandbox:
-// the user typed there a moment ago.
+// the user typed there a moment ago. It is also true for a user who ended
+// the agent program a moment ago.
 func (m *Manager) AgentInUse(key string) bool { return m.impl.agentInUse(key) }
 
 // NotifyHooks runs the programs of the settings key hooks.notify for a

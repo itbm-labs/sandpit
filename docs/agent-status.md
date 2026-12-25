@@ -114,6 +114,8 @@ You get one notification for each event:
   it finished. You are at the terminal when you pressed a key in the last
   10 seconds. In a terminal that reports its focus, this time is 2 minutes.
   When the agent waits, you get the notification after this time.
+- When you end the program of the agent at its terminal, for example with
+  `/exit`, you get no notification that it finished.
 - A desktop notification of a wait goes away when the agent goes on.
 - Sandpit sends at most 6 notifications in one minute for one sandbox, and
   at most 30 for all sandboxes.
