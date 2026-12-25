@@ -386,7 +386,15 @@ func (a *app) checkSubIDs(file string, root bool) check {
 	}
 	name := a.probes.username()
 	uid := a.probes.uid()
-	hint := fmt.Sprintf("Run: sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 %s", name)
+	// The hint gives a range that no other user has in one of the files. A
+	// file that the CLI cannot read counts as empty.
+	uids, _ := a.probes.readFile("/etc/subuid")
+	gids, _ := a.probes.readFile("/etc/subgid")
+	own := []int{uid}
+	if a.probes.gid != nil {
+		own = append(own, a.probes.gid())
+	}
+	hint := "Run: sudo " + userns.AddCommand(name, userns.FreeRange(uids, gids, own...))
 	data, err := a.probes.readFile(file)
 	if err != nil {
 		c.Status, c.Message, c.Hint = checkFail, "cannot read "+file+": "+err.Error(), hint

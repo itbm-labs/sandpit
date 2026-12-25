@@ -140,13 +140,16 @@ your user, in `/etc/subuid` and in `/etc/subgid`. Smaller ranges do not add
 up, and a range that holds your own user or group ID does not count. The
 error message and `sandpit doctor` tell you what is wrong.
 
-1. Add a range:
+1. Run `sandpit doctor`. The hint has a command with a range that no other
+   user has.
+
+2. Run the command of the hint, for example:
 
    ```console
    $ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
    ```
 
-2. Restart the daemon:
+3. Restart the daemon:
 
    ```console
    $ systemctl --user restart sandpitd

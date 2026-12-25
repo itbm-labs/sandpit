@@ -689,17 +689,23 @@ this.
    $ grep "^$(id -un):" /etc/subuid /etc/subgid
    ```
 
-2. If a file has no line for your user, add a range. Use a range that no
-   other user has:
+2. If a file has no line for your user, run `sandpit doctor`. The hint of
+   the check `subuid` or `subgid` has the command that adds a range. Doctor
+   reads the two files and selects a range that no other user has.
+
+3. Run the command of the hint, for example:
 
    ```console
    $ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$(id -un)"
    ```
 
-3. Restart the daemon if it runs:
+   Do not use a range that another user has. The two users could then use
+   the files of the sandboxes of each other.
+
+4. Restart the daemon if it runs:
 
    ```console
-   $ systemctl --user restart sandpitd
+   $ sandpit daemon restart
    ```
 
 ## AppArmor on Ubuntu
