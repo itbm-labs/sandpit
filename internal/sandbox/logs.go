@@ -57,7 +57,8 @@ const (
 	// logTail is the number of the last bytes in logState.
 	logTail = 4 << 10
 	// logReplayWait and logReplayMax limit the wait for the output that the
-	// guest agent kept: the time with no output, and the time in all.
+	// guest agent kept: the time with no output, and the time in all. The
+	// first one starts when the output has all that the log has already.
 	logReplayWait = 300 * time.Millisecond
 	logReplayMax  = 3 * time.Second
 
@@ -315,6 +316,18 @@ func (b *logBook) session(run time.Time, pid int, replay []byte) {
 		b.mute = false
 	}
 	b.writeLocked(replay[have:])
+}
+
+// kept returns the number of bytes that the guest agent still has of the output
+// in the log of the session pid of run. The replay has these bytes at least.
+func (b *logBook) kept(run time.Time, pid int) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.loadLocked()
+	if !b.st.Run.Equal(run) || b.st.PID != pid {
+		return 0
+	}
+	return int(min(b.st.Total, agentRing))
 }
 
 // have returns the number of bytes at the start of replay that the log has.
@@ -812,9 +825,12 @@ func readFrames(ctx context.Context, st net.Conn, out chan<- []byte) error {
 
 // recordFrames writes the output of one session to the log.
 func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readErr <-chan error) error {
-	// First the output that the guest agent kept.
+	// First the output that the guest agent kept. A guest or a host with much
+	// work can send it late or in parts, so a quiet time ends the wait only
+	// when all the output that the log has is there. The log would get these
+	// lines two times.
 	var replay []byte
-	open := true
+	open, kept := true, b.kept(rt.run, pid)
 	quiet, latest := time.NewTimer(logReplayWait), time.After(logReplayMax)
 	defer quiet.Stop()
 	for wait := true; wait && open; {
@@ -826,9 +842,17 @@ func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readE
 				quiet.Reset(logReplayWait)
 			}
 		case <-quiet.C:
-			wait = false
+			wait = len(replay) < kept
 		case <-latest:
 			wait = false
+		}
+	}
+	var err error
+	if !open {
+		if err = <-readErr; len(replay) < kept && !errors.Is(err, errAgentEnded) {
+			// The connection closed before the end of this output. The next
+			// connection gives all of it.
+			return err
 		}
 	}
 	rt.output.Add(int64(len(replay)))
@@ -859,7 +883,9 @@ func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readE
 			b.tick(save)
 		}
 	}
-	err := <-readErr
+	if err == nil {
+		err = <-readErr
+	}
 	if errors.Is(err, errAgentEnded) {
 		b.closeSession()
 		return nil
