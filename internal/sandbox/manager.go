@@ -134,6 +134,12 @@ type entry struct {
 	// guarded by manager.mu.
 	helper *helperUse
 
+	// leaseUntil is the end of the lease of a builder sandbox, and
+	// leaseTimer fires at that time (builder.go). Both are guarded by
+	// manager.mu.
+	leaseUntil time.Time
+	leaseTimer *time.Timer
+
 	// kit is the kit state of a sandbox with kits (kits.go), or nil. It is
 	// nil also when kit.json is missing or not valid; the sandbox then
 	// cannot start until a recreate. kitRun is the kit plan of the running
@@ -222,6 +228,9 @@ type manager struct {
 	helperJobs  map[string]bool
 	helperKick  chan struct{}
 
+	// trimMu serialises the trims of the build cache (builder.go).
+	trimMu sync.Mutex
+
 	// Values that tests change.
 	startTimeout   time.Duration
 	pullTimeout    time.Duration
@@ -249,6 +258,8 @@ type manager struct {
 	diskFree func(dir string) (int64, error)
 	// helperInterval is the interval of the helper check (mcphelper.go).
 	helperInterval time.Duration
+	// leaseSecond is the length of a second of a lease (builder.go).
+	leaseSecond time.Duration
 }
 
 func newManager(ctx context.Context, opts Options) (*Manager, error) {
@@ -300,6 +311,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		helperJobs:     map[string]bool{},
 		helperKick:     make(chan struct{}, 1),
 		helperInterval: defaultHelperInterval,
+		leaseSecond:    time.Second,
 	}
 	m.uid, m.gid = hostIDs(hostOS)
 	m.kitGrants, m.askKit = opts.KitGrants, opts.AskKit
@@ -362,6 +374,8 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 	}
 	// The helper sandboxes follow their sandboxes (mcphelper.go).
 	m.goBackground(m.helperLoop)
+	// The limit of the build cache can be smaller than at the last run.
+	m.goBackground(m.trimBuildCache)
 	return &Manager{impl: m}, nil
 }
 
@@ -452,6 +466,9 @@ func (m *manager) load(ctx context.Context) error {
 	}
 	for _, e := range entries {
 		m.recover(ctx, e)
+		if e.sb.Builder != nil {
+			m.recoverBuilder(e)
+		}
 	}
 	if len(orphans) > 0 {
 		m.goBackground(func() { m.removeOrphans(orphans) })
@@ -618,6 +635,9 @@ func (m *manager) close() error {
 		return nil
 	}
 	m.closed = true
+	for _, e := range m.byID {
+		m.stopLeaseLocked(e)
+	}
 	m.mu.Unlock()
 	m.cancel()
 
@@ -1147,7 +1167,7 @@ func (m *manager) diskUsage(ctx context.Context) (int64, []Usage) {
 	m.mu.Lock()
 	var es []*entry
 	for _, e := range m.byID {
-		if !e.gone {
+		if !e.gone && e.sb.Builder == nil {
 			es = append(es, e)
 		}
 	}

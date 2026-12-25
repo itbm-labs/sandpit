@@ -61,6 +61,10 @@ func (m *manager) removeTemplate(key string) error {
 	if key == "" {
 		return errInvalid("Give a template ID, digest or reference.", "no template")
 	}
+	if t, err := m.tpl.Get(key); err == nil && len(t.Refs) <= 1 {
+		// A build cache is no reason to keep a template.
+		m.dropBuildersOf(m.ctx, t.Digest)
+	}
 	err := m.tpl.Remove(key, m.digestInUse)
 	switch {
 	case err == nil:

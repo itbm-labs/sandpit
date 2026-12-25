@@ -216,7 +216,8 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	// this start: not for a helper, a sandbox made with mcp false, a
 	// sandbox with no valid token, or with mcp.gateway off.
 	rt.gsb = &gateway.Sandbox{ID: sb.ID, Name: sb.Name, Creds: creds, ProcessLookup: rt.processLookup, NoMirror: !sb.Mirror,
-		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb)}
+		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb),
+		LocalImages: sb.Builder != nil && sb.Builder.LocalImages}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
 	n := 4
@@ -240,8 +241,9 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 	if watchDisk {
 		n++
 	}
-	// Nobody uses the ports of a helper sandbox of an MCP server.
-	watchPorts := sb.Helper == nil
+	// Nobody uses the ports of a helper sandbox of an MCP server, or of a
+	// builder sandbox.
+	watchPorts := sb.Helper == nil && sb.Builder == nil
 	if watchPorts {
 		n++
 	}

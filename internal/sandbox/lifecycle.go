@@ -38,6 +38,10 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 	if sb.State == StateRemoving {
 		return nil, newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
 	}
+	if sb.Builder != nil && !sb.Builder.InUse {
+		// Nothing would stop it again.
+		return nil, newError(CodeConflict, "Start a build: sandpit template build", "sandbox %s keeps the build cache; only a build starts it", sb.Name)
+	}
 	return m.runOp(OpStart, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
 		if err := lockEntry(ctx, e); err != nil {
 			return nil, nil, err
@@ -444,11 +448,11 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	}
 	cmd := append(slices.Clone(ag.Command), sb.AgentArgs...)
 	user, home, uid, gid := m.agentIdentity(sb)
-	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil
+	browser := m.browserShim() && oc.BrowserShimAllowed() && sb.Helper == nil && sb.Builder == nil
 	// In clone mode, the agent starts after the clone (finishClone). A
-	// helper sandbox has no agent session. In a kit sandbox, the agent
-	// starts after the kits (runKitPhases).
-	autostart := !needsClone(sb) && sb.Helper == nil && sb.Kit == nil
+	// helper sandbox and a builder sandbox have no agent session. In a kit
+	// sandbox, the agent starts after the kits (runKitPhases).
+	autostart := !needsClone(sb) && sb.Helper == nil && sb.Builder == nil && sb.Kit == nil
 	registryMirror := m.registryMirror()
 	if sb.Helper != nil {
 		// A helper sandbox has no Docker Engine, so it needs no mirror.
@@ -899,6 +903,7 @@ func (m *manager) doRemove(ctx context.Context, e *entry, force bool) ([]string,
 	m.gw.Forget(sb.ID)
 	m.mu.Lock()
 	e.gone = true
+	m.stopLeaseLocked(e)
 	delete(m.byID, sb.ID)
 	if m.byName[sb.Name] == e {
 		delete(m.byName, sb.Name)

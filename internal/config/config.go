@@ -35,6 +35,7 @@
 //	  auto_publish: "off"     # off | ask | on
 //	templates:
 //	  base_image: ghcr.io/itbm-labs/sandpit/base:1
+//	  build_cache_size: 20GiB # 0 or at least 1GiB; 0 keeps no builder
 //	oauth:
 //	  browser_shim: true
 //	  open_command: []        # empty: $BROWSER, xdg-open, open or rundll32
@@ -641,7 +642,21 @@ type Templates struct {
 	// official agent template, so a new value gives new names, and the
 	// next use of an agent builds its template again.
 	BaseImage string `yaml:"base_image,omitempty" json:"base_image,omitempty"`
+	// BuildCacheSize is the maximum size of the build cache: the disks of
+	// the builder sandboxes that the daemon keeps for the next build. It is
+	// at least MinBuildCacheSize. Zero turns the build cache off: each
+	// build then starts with an empty builder. Use BuildCacheMaxBytes to
+	// read it.
+	BuildCacheSize ByteSize `yaml:"build_cache_size" json:"build_cache_size"`
 }
+
+const (
+	// DefaultBuildCacheSize is the default of templates.build_cache_size.
+	DefaultBuildCacheSize = 20 << 30
+	// MinBuildCacheSize is the lowest value of templates.build_cache_size
+	// that is not 0.
+	MinBuildCacheSize = 1 << 30
+)
 
 // Resources are sandbox limits.
 type Resources struct {
@@ -822,6 +837,11 @@ func (s Settings) MirrorEnabled() bool {
 // file does not set the key.
 func (s Settings) MirrorMaxBytes() int64 { return int64(s.Mirror.MaxSize) }
 
+// BuildCacheMaxBytes returns templates.build_cache_size in bytes. Zero means
+// that the daemon keeps no builder sandbox. Load and Defaults give
+// DefaultBuildCacheSize when the file does not set the key.
+func (s Settings) BuildCacheMaxBytes() int64 { return int64(s.Templates.BuildCacheSize) }
+
 // MirrorHostCredentials tells if the registry mirror can use the registry
 // credentials of the host user.
 func (s Settings) MirrorHostCredentials() bool {
@@ -923,6 +943,7 @@ func Defaults() Settings {
 		Runsc:      Runsc{Platform: "systrap"},
 		FileEvents: FileEvents{MaxWatches: DefaultMaxWatches},
 		Mirror:     Mirror{MaxSize: DefaultMirrorSize},
+		Templates:  Templates{BuildCacheSize: DefaultBuildCacheSize},
 		MCP: MCP{
 			CallTimeout: Duration(DefaultMCPCallTimeout),
 			MaxResult:   DefaultMCPMaxResult,
@@ -1000,6 +1021,9 @@ func (s Settings) Validate() error {
 	}
 	if m := s.Mirror.MaxSize; m < 0 || (m > 0 && m < MinMirrorSize) {
 		return fmt.Errorf("mirror.max_size must be 0 or at least 1GiB, not %s", formatSize(int64(m)))
+	}
+	if b := s.Templates.BuildCacheSize; b < 0 || (b > 0 && b < MinBuildCacheSize) {
+		return fmt.Errorf("templates.build_cache_size must be 0 or at least 1GiB, not %s", formatSize(int64(b)))
 	}
 	if w := s.FileEvents.MaxWatches; w < 1 || w > MaxWatchesLimit {
 		return fmt.Errorf("file_events.max_watches must be from 1 to %d, not %d", MaxWatchesLimit, w)

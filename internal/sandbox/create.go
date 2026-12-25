@@ -80,6 +80,9 @@ type createPlan struct {
 }
 
 func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, error) {
+	if req.Builder != nil {
+		return m.createBuilder(ctx, req)
+	}
 	return m.createWith(ctx, req, nil)
 }
 
@@ -312,9 +315,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		m.mu.Unlock()
 		return nil, errClosed()
 	}
-	if req.helper != nil && m.byName[req.Name] != nil {
+	if (req.helper != nil || req.Builder != nil) && m.byName[req.Name] != nil {
 		// A helper never uses a sandbox that exists: EnsureHelper looks
-		// for the helper first.
+		// for the helper first. createBuilder does the same.
 		m.mu.Unlock()
 		return nil, newError(CodeConflict, "Try again.", "the name %s is taken", req.Name)
 	}
@@ -413,6 +416,13 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		NoCredentials: req.NoCredentials,
 	}
 	setHelperFields(sb, req.helper)
+	if req.Builder != nil {
+		sb.Builder = m.newBuilderInfoLocked(req.Builder, tplRef, beName)
+		if sb.Builder.Cache != "" && req.Resources.DiskBytes == 0 {
+			// The cache does not take the space of the builds.
+			sb.Resources.DiskBytes += s.BuildCacheMaxBytes()
+		}
+	}
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
 	}
@@ -426,6 +436,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		sb.Review = &review.State{}
 	}
 	e := newEntry(sb, agentState{})
+	if sb.Builder != nil {
+		m.armLeaseLocked(e)
+	}
 	if mode == ModeReview {
 		e.review = &review.State{}
 	}
@@ -446,6 +459,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	drop := func() {
 		m.mu.Lock()
 		e.gone = true
+		m.stopLeaseLocked(e)
 		delete(m.byID, id)
 		delete(m.byName, name)
 		m.mu.Unlock()
@@ -492,6 +506,8 @@ func (m *manager) checkNameLocked(name, agent string, mode Mode, ws workspace.In
 			"the name %s is taken by a sandbox for another workspace or agent", name)
 	case e.sb.Helper != nil:
 		return nil, newError(CodeConflict, "Use another name.", "the name %s is taken by an MCP helper sandbox", name)
+	case e.sb.Builder != nil:
+		return nil, newError(CodeConflict, "Use another name.", "the name %s is taken by a builder sandbox", name)
 	}
 	return e, nil
 }
@@ -1907,7 +1923,7 @@ func sameKey(sb *Sandbox, mode Mode, ws workspace.Info) bool {
 func (m *manager) findReuseLocked(agent string, mode Mode, ws workspace.Info, kr *kitRequest) *entry {
 	var found []*entry
 	for _, e := range m.byID {
-		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil {
+		if e.gone || e.sb.State == StateRemoving || e.sb.Agent != agent || !sameKey(e.sb, mode, ws) || e.sb.Helper != nil || e.sb.Builder != nil {
 			continue
 		}
 		if (kr == nil) != (e.sb.Kit == nil) || kr != nil && (e.kit == nil || !sameRefArgs(e.kit.Refs, kr.refs)) {

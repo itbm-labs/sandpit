@@ -22,8 +22,9 @@ import (
 //   - At once. The daemon reads backend each time it makes a sandbox, and
 //     ssh_agent.socket each time it connects to the host SSH agent. It
 //     reads templates.base_image each time it makes a sandbox with the
-//     default template of an agent. It reads ports.auto_publish each time
-//     the listening ports of a sandbox change. It reads oauth.open_command
+//     default template of an agent. It reads templates.build_cache_size
+//     each time a build ends. It reads ports.auto_publish each time the
+//     listening ports of a sandbox change. It reads oauth.open_command
 //     each time it opens a login URL on the host. The registry mirror reads
 //     mirror.max_size and mirror.host_credentials each time it uses them.
 //     The MCP gateway reads mcp.call_timeout and mcp.max_result for each

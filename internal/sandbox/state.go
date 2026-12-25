@@ -126,6 +126,9 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 	if err := checkHelperState(sb); err != nil {
 		return nil, agentState{}, err
 	}
+	if err := checkBuilderState(sb); err != nil {
+		return nil, agentState{}, err
+	}
 	if err := sb.Kit.check(); err != nil {
 		return nil, agentState{}, err
 	}
@@ -242,6 +245,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.SSHAgent = cloneSSHAgent(sb.SSHAgent)
 	c.Labels = maps.Clone(sb.Labels)
 	c.Helper = sb.Helper.clone()
+	c.Builder = sb.Builder.clone()
 	c.Kit = sb.Kit.clone()
 	if sb.Clone != nil {
 		cl := *sb.Clone
@@ -260,9 +264,9 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 }
 
 // publicSandbox returns a copy of sb for operations and events: it has no
-// user environment, no agent arguments, no placeholders and no MCP gateway
-// token, because these can hold values that the user wants to keep
-// private.
+// user environment, no agent arguments, no placeholders, no MCP gateway
+// token and no lease ID of a builder, because these can hold values that
+// the user wants to keep private.
 func publicSandbox(sb *Sandbox) *Sandbox {
 	if sb == nil {
 		return nil
@@ -272,6 +276,9 @@ func publicSandbox(sb *Sandbox) *Sandbox {
 	c.AgentArgs = nil
 	c.Creds = nil
 	c.MCPToken = ""
+	if c.Builder != nil {
+		c.Builder.Lease = ""
+	}
 	if c.Kit != nil {
 		// The kit options hold host paths.
 		c.Kit.Options = nil

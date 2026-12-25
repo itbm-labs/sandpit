@@ -300,6 +300,30 @@
 // process whose stream closed, so a process whose stream ends with no exit
 // code gets SIGKILL with a guest call.
 //
+// # Builder sandboxes
+//
+// A client that builds an image does that in a builder sandbox, because the
+// Docker Engine of the host is not part of Sandpit (CreateRequest.Builder,
+// builder.go). A builder is mountless and uses the shell agent, with no
+// agent session, no credentials, no MCP gateway and no BROWSER shim. The
+// manager gives it the name BuilderNamePrefix and 6 hex digits.
+//
+// The client has a lease on its builder, and renews it with RenewLease. A
+// client that ends in any way, for example because its terminal closes,
+// stops the renewals: the manager then ends the build. The lease goes on
+// after a restart of the daemon. The client ends the lease itself with
+// ReleaseBuilder.
+//
+// A builder with a cache key (BuilderRequest.Cache) does not go at the end
+// of the build. It stops, and its disk keeps the data of the Docker Engine
+// with the build cache. The next build with the same key, template and
+// backend gets it. While a build uses it, a second build gets a temporary
+// builder. The kept builders go when their template changes, when they do
+// not start, and the one with the oldest use goes first when all together
+// are larger than templates.build_cache_size (0 keeps no builder).
+// PruneBuildCache removes them all. DiskUsage does not count the builders,
+// BuildCacheUsage does.
+//
 // Each sandbox that is not a helper has an MCP gateway token
 // (Sandbox.MCPToken). The create makes it, and a start makes it for a
 // sandbox of an earlier version. Operations and events do not show it.
@@ -494,6 +518,10 @@ type Sandbox struct {
 	// it serves (see the package documentation). Nil means that the
 	// sandbox is not a helper. It does not change after the create.
 	Helper *HelperInfo `json:"helper,omitempty"`
+	// Builder tells that the sandbox is a builder sandbox (see the package
+	// documentation), or is nil. ReleaseBuilder with keep makes a builder an
+	// ordinary sandbox.
+	Builder *BuilderInfo `json:"builder,omitempty"`
 	// MCPToken is the MCP gateway token of a sandbox that is not a helper:
 	// "sandpit-mcp-" and 32 hex digits. The guest sends it to the MCP
 	// gateway. Operations and events never show it, and the API must not
@@ -612,6 +640,11 @@ type CreateRequest struct {
 	// NoCredentials gives the new sandbox no credential services and no
 	// custom secrets (Sandbox.NoCredentials).
 	NoCredentials bool
+	// Builder makes the request the request for a builder sandbox (see the
+	// package documentation). Only Template, Backend, Resources and Pull
+	// can have a value then, and the agent must be shell or empty. The
+	// operation can fail with ReasonBuilderLost: then try again one time.
+	Builder *BuilderRequest
 
 	// helper makes the request the create of a helper sandbox. Only
 	// EnsureHelper sets it (mcphelper.go).
@@ -703,6 +736,8 @@ const (
 	OpRecreate = "sandbox.recreate"
 	// OpMCPLogin is an OAuth login on the host for an MCP server.
 	OpMCPLogin = "mcp.login"
+	// OpBuilderRelease ends the use of a builder sandbox by a build.
+	OpBuilderRelease = "builder.release"
 )
 
 // Operation is a long operation.
@@ -1087,7 +1122,28 @@ func (m *Manager) Templates() []TemplateInfo { return m.impl.templates() }
 // RemoveTemplate removes a template that no sandbox uses.
 func (m *Manager) RemoveTemplate(key string) error { return m.impl.removeTemplate(key) }
 
-// DiskUsage returns the bytes of the template store and of each sandbox.
+// RenewLease starts the lease time of a builder sandbox again. It gives
+// CodeConflict when the builder does not have this lease (any more).
+func (m *Manager) RenewLease(key, lease string) error { return m.impl.renewLease(key, lease) }
+
+// ReleaseBuilder ends the lease of a builder sandbox at the end of a build
+// (operation OpBuilderRelease or OpRemove). A builder with a cache stops
+// and stays for the next build. Another builder goes. With keep, the
+// builder becomes an ordinary sandbox and runs on.
+func (m *Manager) ReleaseBuilder(key, lease string, keep bool) (*Operation, error) {
+	return m.impl.releaseBuilder(key, lease, keep)
+}
+
+// PruneBuildCache removes the kept builder sandboxes that no build uses.
+func (m *Manager) PruneBuildCache(ctx context.Context) (*BuildCachePruned, error) {
+	return m.impl.pruneBuildCache(ctx)
+}
+
+// BuildCacheUsage returns the bytes of the builder sandboxes.
+func (m *Manager) BuildCacheUsage(ctx context.Context) int64 { return m.impl.buildCacheUsage(ctx) }
+
+// DiskUsage returns the bytes of the template store and of each sandbox
+// that is not a builder.
 func (m *Manager) DiskUsage(ctx context.Context) (int64, []Usage) { return m.impl.diskUsage(ctx) }
 
 // Counts returns the number of sandboxes and of running sandboxes.

@@ -338,6 +338,35 @@ func TestTemplatesBaseImage(t *testing.T) {
 	}
 }
 
+// templates.build_cache_size: 0, or at least 1GiB. A file with no value has
+// the default.
+func TestTemplatesBuildCacheSize(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int64
+		err  string
+	}{
+		{"", 20 << 30, ""},
+		{"templates:\n  build_cache_size: ~\n", 20 << 30, ""},
+		{"templates:\n  base_image: registry.example.com/base:1\n", 20 << 30, ""},
+		{"templates:\n  build_cache_size: 0\n", 0, ""},
+		{"templates:\n  build_cache_size: 1GiB\n", 1 << 30, ""},
+		{"templates:\n  build_cache_size: 512MiB\n", 0, "templates.build_cache_size must be 0 or at least 1GiB, not 512MiB"},
+	} {
+		p := filepath.Join(t.TempDir(), "settings.yaml")
+		if err := os.WriteFile(p, []byte(tc.in), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s, err := Load(p)
+		switch {
+		case tc.err == "" && (err != nil || s.BuildCacheMaxBytes() != tc.want):
+			t.Errorf("%q: %d, %v, want %d", tc.in, s.BuildCacheMaxBytes(), err, tc.want)
+		case tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)):
+			t.Errorf("%q: error %v, want %q", tc.in, err, tc.err)
+		}
+	}
+}
+
 // The defaults of the oauth, mirror and new microvm keys, when the file
 // does not set them.
 func TestOAuthMirrorDefaults(t *testing.T) {

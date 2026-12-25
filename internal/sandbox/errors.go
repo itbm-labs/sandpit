@@ -43,6 +43,9 @@ const (
 	// ReasonDisplayOff: the sandbox has no display. A display is set at
 	// create only.
 	ReasonDisplayOff = "display_off"
+	// ReasonBuilderLost: the kept builder of the build cache did not start,
+	// and the manager removed it. The next request makes a new builder.
+	ReasonBuilderLost = "builder_lost"
 )
 
 func newError(code, hint, format string, args ...any) *Error {
