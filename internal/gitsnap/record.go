@@ -244,6 +244,30 @@ func (x *modeIndex) file(p string, program bool) fs.FileMode {
 	return m & 0o666
 }
 
+// bits returns all permission bits of the file p. ok is false when the copy
+// does not know them.
+func (x *modeIndex) bits(p string, program bool) (m fs.FileMode, ok bool) {
+	if m, ok = x.other[p]; ok {
+		return m, true
+	}
+	if program {
+		return x.m.Program, !x.m.More
+	}
+	return x.m.File, !x.m.More
+}
+
+// folderBits returns the permission bits of the folder p. ok is false when the
+// copy does not know them.
+func (x *modeIndex) folderBits(p string) (m fs.FileMode, ok bool) {
+	if x == nil {
+		return 0, false
+	}
+	if m, ok = x.other[p+"/"]; ok {
+		return m, true
+	}
+	return x.m.Folder, !x.m.More
+}
+
 // folder returns the bits of the folder p. The owner can always write to a
 // folder, because the restore does.
 func (x *modeIndex) folder(p string) fs.FileMode {
