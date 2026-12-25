@@ -409,8 +409,9 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 // resolved each source to a real path at create time. A guest with a
 // writable mount that holds a source can change the source into a symbolic
 // link, and the bind mount of the next start follows it. The start is
-// refused when a source is not the same real path, or when it is now in a
-// Sandpit folder.
+// refused when a source is not the same real path, when it is now in a
+// Sandpit folder, or when it is now another type of file, for example a
+// named pipe.
 func (m *manager) checkSources(sb *Sandbox) *Error {
 	hint := "Remove the sandbox (sandpit rm " + sb.Name + ") and make it again with the folders that you want to share."
 	for _, mt := range sb.Mounts {
@@ -425,6 +426,10 @@ func (m *manager) checkSources(sb *Sandbox) *Error {
 		if xerr := m.checkProtected(real); xerr != nil {
 			xerr.Hint = hint
 			return xerr
+		}
+		// As checkMounts does at a create.
+		if fi, err := os.Lstat(real); err != nil || !fi.IsDir() && !fi.Mode().IsRegular() {
+			return newError(CodeForbidden, hint, "the mount source %s of sandbox %s is not a folder or a regular file any more", mt.Source, sb.Name)
 		}
 		if xerr := checkPrivacy(real); xerr != nil {
 			return xerr

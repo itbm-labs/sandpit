@@ -285,12 +285,22 @@ asks you for permission. When you refuse, or when nobody can see the
 question, the start of the sandbox stops with "macOS does not let Sandpit
 read".
 
+macOS gives the permission to the app that starts the daemon. The name in the
+list depends on how the daemon starts:
+
+| How the daemon starts | Name in the list |
+| --- | --- |
+| `sandpit daemon start` in a terminal | The terminal app, for example Terminal or iTerm, or the editor with the terminal |
+| [At login](desktop.md#start-the-daemon-at-login), as a launchd agent | `sandpitd` |
+| From the desktop app | Sandpit |
+
 To give the permission:
 
 1. Open **System Settings > Privacy & Security > Files and Folders**.
-2. Find `sandpitd` or Sandpit in the list, and turn on the folder.
-3. If it is not in the list, open **Full Disk Access** and add `sandpitd`.
-4. Stop the daemon and start it again.
+2. Find the name of the table in the list, and turn on the folder.
+3. If the name is not in the list, open **Full Disk Access** and add the app,
+   or add `sandpitd`.
+4. Stop the daemon with `sandpit daemon stop`, and start it again.
 
 You can also move the project to a folder that macOS does not protect, for
 example `~/Projects`.

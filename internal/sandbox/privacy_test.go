@@ -15,6 +15,7 @@ func TestStartPrivacy(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "private")
 	sb := te.create(CreateRequest{Agent: "claude", Workspace: ws})
+	withPrivacyProtection(t)
 	old := openSource
 	t.Cleanup(func() { openSource = old })
 	refuse := func(errno syscall.Errno) {
@@ -32,7 +33,8 @@ func TestStartPrivacy(t *testing.T) {
 		}
 		err = op.Err
 	}
-	if xerr := asError(err, CodeInternal); xerr.Code != CodeForbidden || !strings.Contains(xerr.Message, "does not let Sandpit read") || !strings.Contains(xerr.Hint, "Privacy & Security") {
+	if xerr := asError(err, CodeInternal); xerr.Code != CodeForbidden || !strings.Contains(xerr.Message, "does not let Sandpit read") ||
+		!strings.Contains(xerr.Hint, "Privacy & Security") || !strings.Contains(xerr.Hint, "Terminal") {
 		t.Errorf("error = %+v", xerr)
 	}
 	// The mode of a folder does not stop the start.
@@ -40,7 +42,15 @@ func TestStartPrivacy(t *testing.T) {
 	te.mustOp(te.m.Start(context.Background(), sb.ID))
 }
 
+// withPrivacyProtection turns the check of macOS on.
+func withPrivacyProtection(t *testing.T) {
+	old := privacyProtection
+	t.Cleanup(func() { privacyProtection = old })
+	privacyProtection = true
+}
+
 func TestCheckPrivacy(t *testing.T) {
+	withPrivacyProtection(t)
 	dir := t.TempDir()
 	file := dir + "/f"
 	if err := os.WriteFile(file, nil, 0o600); err != nil {
