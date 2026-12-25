@@ -420,10 +420,12 @@ name to `kit-tck validate --layout OUT NAME` (see
 
 You can give a kit folder or a Git URL to `--kit` of `run`, `create` and
 `recreate`, and to `kit inspect` and `kit grant`. A value that starts with
-`.`, `/` or `~/` is a kit folder. The command builds the folder first. The build
-arguments go to the build. The other arguments go to the daemon with the
-reference of the build. Two commands never build the same folder at the
-same time: the second command waits, and then uses the first build.
+`.`, `/` or `~/` is a kit folder. The command builds the folder first. The
+question for a [sensitive folder](workspaces.md#sensitive-folders) comes
+before the build. The build arguments go to the build. The other arguments
+go to the daemon with the reference of the build. Two commands never build
+the same folder at the same time: the second command waits, and then uses
+the first build.
 
 ### Kits in a Git repository
 

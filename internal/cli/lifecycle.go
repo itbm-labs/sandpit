@@ -608,6 +608,18 @@ func checkSandboxName(cmd *cobra.Command, name string) error {
 	return nil
 }
 
+// checkNewName checks the name of a new sandbox in a command that never takes
+// the ID of a sandbox that exists in its place: fork and move.
+func checkNewName(cmd *cobra.Command, name string) error {
+	if err := checkSandboxName(cmd, name); err != nil {
+		return err
+	}
+	if sandboxID.MatchString(name) {
+		return usagef(cmd, "the sandbox name %s looks like a sandbox ID; use another name", name)
+	}
+	return nil
+}
+
 // sandboxID matches the ID of a sandbox.
 var sandboxID = regexp.MustCompile(`^[0-9a-f]{12}$`)
 
@@ -817,14 +829,8 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // When its kits need a kit approval, the CLI shows the new permissions and
 // asks (see runKitOp). Ctrl-C cancels the create (see runCreateOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
-	if sandboxID.MatchString(str(req.Name)) {
-		return nil, &cmdError{msg: "the sandbox name " + *req.Name + " looks like a sandbox ID; use another name"}
-	}
-	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
-		return nil, err
-	}
 	// The question for a sensitive folder comes before a login.
-	if err := a.allowSensitive(ctx, c, &req); err != nil {
+	if err := a.checkNewSandbox(ctx, c, &req); err != nil {
 		return nil, err
 	}
 	if err := a.checkAgentConfig(ctx, c, &req); err != nil {
@@ -866,6 +872,44 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	}
 	a.createTips(ctx, c, sb)
 	return sb, nil
+}
+
+// checkNewSandbox makes the first checks of createSandbox: the name, the base
+// template and the folders. When the user accepts a sensitive folder, req
+// tells it, so a second call does not ask again.
+func (a *app) checkNewSandbox(ctx context.Context, c *client.Client, req *api.SandboxCreate) error {
+	if sandboxID.MatchString(str(req.Name)) {
+		return &cmdError{msg: "the sandbox name " + *req.Name + " looks like a sandbox ID; use another name"}
+	}
+	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
+		return err
+	}
+	return a.allowSensitive(ctx, c, req)
+}
+
+// checkBeforeKitBuild makes the checks of a new sandbox before the build of
+// the kit folders of req, because a build takes long. Only the build gives the
+// references of the kits. So when a sandbox exists that perhaps has these
+// kits, the checks come after the build. checks are more checks of the caller.
+func (a *app) checkBeforeKitBuild(ctx context.Context, c *client.Client, req *api.SandboxCreate, checks ...func() error) error {
+	if !slices.ContainsFunc(deref(req.Kits), func(k api.KitRefArgs) bool { return needsKitBuild(k.Ref) }) {
+		return nil
+	}
+	other := *req
+	other.Kits = nil
+	sb, err := a.findSandbox(ctx, c, other)
+	switch {
+	case err != nil && req.Name != nil:
+		return err // The name is for another agent or mode.
+	case err != nil || sb != nil:
+		return nil
+	}
+	for _, check := range checks {
+		if err := check(); err != nil {
+			return err
+		}
+	}
+	return a.checkNewSandbox(ctx, c, req)
 }
 
 // requestKits returns the kits of the sandbox of a create request: the kits
@@ -1282,6 +1326,9 @@ A sandbox that existed before stays.`,
 				return err
 			}
 			if err := a.checkCopiedEnv(cmd.Context(), c, f.envSet, f.name); err != nil {
+				return err
+			}
+			if err := a.checkBeforeKitBuild(cmd.Context(), c, &req); err != nil {
 				return err
 			}
 			if err := a.buildKitFolders(cmd, deref(req.Kits)); err != nil {

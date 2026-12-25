@@ -586,8 +586,9 @@ func TestKitFolderInCreate(t *testing.T) {
 
 // Run and create tell what stops them before they build a kit folder.
 func TestCheapChecksBeforeKitBuild(t *testing.T) {
-	h := newHarness(t)
+	h, home, _ := sensitiveHarness(t)
 	h.srv.Info.Version = version.Version
+	h.srv.AddSandbox(api.Sandbox{Name: "other", Agent: "claude", Mode: api.Mountless, State: api.SandboxStateStopped})
 	_, dir := kitBuildSetup(t, h)
 	h.srv.AddKit(api.Kit{Ref: defaultKitRef(t, dir, "hello.yaml", "hello", nil)})
 	for _, tc := range []struct {
@@ -599,6 +600,11 @@ func TestCheapChecksBeforeKitBuild(t *testing.T) {
 		{[]string{"run", "no-such-agent", "--kit", "./hello"}, "unknown agent"},
 		{[]string{"create", "no-such-agent", "--kit", "./hello"}, "unknown agent"},
 		{[]string{"create", "shell", "--kit", "./hello", "--display=big"}, "bad --display"},
+		{[]string{"create", "shell", home, "--kit", "./hello"}, "is your home folder"},
+		{[]string{"run", "shell", home, "--kit", "./hello"}, "is your home folder"},
+		{[]string{"run", "shell", "--kit", "./hello", "--name", "0123456789ab"}, "looks like a sandbox ID"},
+		{[]string{"run", "shell", "--kit", "./hello", "--name", "other"}, "exists for the agent claude"},
+		{[]string{"recreate", "no-such-box", "--kit", "./hello"}, "no-such-box"},
 	} {
 		if code := h.run(tc.args...); code != exitSandpit || !strings.Contains(h.errs(), tc.want) {
 			t.Errorf("%q: exit %d, stderr %q, want %q", tc.args, code, h.errs(), tc.want)
@@ -606,6 +612,26 @@ func TestCheapChecksBeforeKitBuild(t *testing.T) {
 		if n := builderSandboxes(h); n != 0 {
 			t.Errorf("%q made %d builder sandboxes before the checks", tc.args, n)
 		}
+	}
+}
+
+// The question for a sensitive folder comes one time, before the build of a kit
+// folder.
+func TestSensitiveFolderBeforeKitBuild(t *testing.T) {
+	h, home, _ := sensitiveHarness(t)
+	_, dir := kitBuildSetup(t, h)
+	h.srv.AddKit(api.Kit{Ref: defaultKitRef(t, dir, "hello.yaml", "hello", nil)})
+	h.term.isTerm = true
+	h.stdin = strings.NewReader("y\n")
+	h.mustRun(0, "create", "shell", home, "--no-start", "--kit", "./hello")
+	ask, build := strings.Index(h.errs(), "[y/N]"), strings.Index(h.errs(), "Building the kit ")
+	if ask < 0 || build < ask || strings.Count(h.errs(), "[y/N]") != 1 {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	var req api.SandboxCreate
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.AllowSensitiveFolders == nil || !*req.AllowSensitiveFolders {
+		t.Errorf("request = %+v", req)
 	}
 }
 
