@@ -9,9 +9,11 @@ import (
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -750,6 +752,31 @@ func TestSharedBaseDiskRace(t *testing.T) {
 	noHolds(t, s, dir)
 }
 
+// lockDisk makes the removal of the disk p impossible until the call of unlock,
+// and returns the error of the removal. A folder with no write access has this
+// effect. On Windows, a file that a program has open has it.
+func lockDisk(t *testing.T, p string) (unlock func(), want error) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { f.Close() })
+		return func() { f.Close() }, syscall.Errno(32) // ERROR_SHARING_VIOLATION
+	}
+	dir := filepath.Dir(p)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	return func() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}, fs.ErrPermission
+}
+
 // TestRemoveDiskError checks that a removal reports a disk that it cannot
 // remove, and that the next clean-up removes it.
 func TestRemoveDiskError(t *testing.T) {
@@ -758,17 +785,11 @@ func TestRemoveDiskError(t *testing.T) {
 	}
 	s, dir, _, pull := diskStore(t)
 	base := pull("base", &splitBuilder{})
-	disks := filepath.Join(dir, "disks")
-	if err := os.Chmod(disks, 0o500); err != nil {
-		t.Fatal(err)
+	unlock, want := lockDisk(t, base.BaseDisk)
+	if err := s.Remove(base.ID, nil); !errors.Is(err, want) {
+		t.Errorf("Remove = %v, want %v", err, want)
 	}
-	t.Cleanup(func() { _ = os.Chmod(disks, 0o700) })
-	if err := s.Remove(base.ID, nil); !errors.Is(err, fs.ErrPermission) {
-		t.Errorf("Remove = %v", err)
-	}
-	if err := os.Chmod(disks, 0o700); err != nil {
-		t.Fatal(err)
-	}
+	unlock()
 	reopen(t, dir, &stackUnpacker{})
 	if got := diskFiles(t, dir); len(got) != 0 {
 		t.Errorf("disks %q", got)
