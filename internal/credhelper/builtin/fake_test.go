@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -29,16 +30,18 @@ const fakeExitUnexpected = 99
 func TestMain(m *testing.M) {
 	base := strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe")
 	if os.Getenv(envFakeScenario) != "" && isFakeTool(base) {
-		os.Exit(fakeTool(base))
+		// syscall.Exit, because os.Exit of a test program with coverage
+		// writes a warning to the standard error output of the tool.
+		syscall.Exit(fakeTool(base))
 	}
 	if strings.HasPrefix(base, programPrefix) {
 		for _, h := range All() {
 			if h.Program() == base {
-				os.Exit(Main(h))
+				syscall.Exit(Main(h))
 			}
 		}
 		fmt.Fprintln(os.Stderr, "no such built-in helper:", base)
-		os.Exit(fakeExitUnexpected)
+		syscall.Exit(fakeExitUnexpected)
 	}
 	os.Exit(m.Run())
 }
