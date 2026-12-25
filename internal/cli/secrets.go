@@ -33,9 +33,10 @@ const maxSecret = 64 << 10
 func (a *app) secretCmd() *cobra.Command {
 	cmd := groupCmd("secret", "Manage credentials")
 	cmd.Long = `Secret manages the credentials of the sandboxes. The daemon keeps each
-secret in the OS keychain (or in an encrypted file on a headless host). The
-proxy writes the secret into the requests to the bound hosts. A sandbox sees
-only a placeholder. No command shows a secret value.
+secret in the OS keychain. On a host with no keychain, for example a server,
+it uses a file: sandpit doctor tells if this file is encrypted. The proxy
+writes the secret into the requests to the bound hosts. A sandbox sees only a
+placeholder. No command shows a secret value.
 
 For a service with an OAuth login, for example a Claude or ChatGPT
 subscription or a Google account, "sandpit secret login" runs the login on
