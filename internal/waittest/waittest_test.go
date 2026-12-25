@@ -3,6 +3,7 @@ package waittest
 import (
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -24,13 +25,8 @@ func (h *holder) lock() {
 }
 
 //go:noinline
-func spin(stop chan struct{}) {
-	for {
-		select {
-		case <-stop:
-			return
-		default:
-		}
+func spin(stop *atomic.Bool) {
+	for !stop.Load() {
 	}
 }
 
@@ -44,8 +40,8 @@ func TestBlocked(t *testing.T) {
 	for range 2 {
 		wg.Go(h.lock)
 	}
-	stop := make(chan struct{})
-	wg.Go(func() { spin(stop) })
+	var stop atomic.Bool
+	wg.Go(func() { spin(&stop) })
 	Blocked(t, 3, "waittest.(*holder).receive")
 	Blocked(t, 2, "waittest.(*holder).lock")
 	Until(t, "spin runs", func() bool { return running(stacks(), "waittest.spin") })
@@ -64,7 +60,7 @@ func TestBlocked(t *testing.T) {
 	if !running(s, "waittest.spin") || running(s, "waittest.(*holder).rec") {
 		t.Error("running does not find the functions on the stacks")
 	}
-	close(stop)
+	stop.Store(true)
 	Gone(t, "waittest.spin")
 	close(h.ch)
 	h.mu.Unlock()
