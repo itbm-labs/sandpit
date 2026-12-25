@@ -1161,6 +1161,13 @@ The gateway checks each request:
 - The policy log gets a record with the kind `credential-misuse`.
 - The event stream gets an `alert` event with the kind `credential-misuse`.
 
+The gateway blocks each such request. It reports the first 20 requests of
+a sandbox in each minute in full. It counts the others, and writes one
+summary record and one alert at the end of the minute, or when the sandbox
+stops. The summary has the number of requests, and the names of up to 3
+services and 3 hosts. Thus a program in a sandbox cannot fill the logs of
+your computer.
+
 The record and the alert never contain the value. When a placeholder or a
 real value of the sandbox is in the host name or the path of a request, the
 record, the alert and the daemon log show `[redacted]` in its place. This is

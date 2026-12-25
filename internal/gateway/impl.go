@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/audit"
+	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
@@ -128,6 +129,8 @@ type sbState struct {
 	upstreams atomic.Int64
 	// limiter limits the rate of the audit records of the sandbox.
 	limiter auditLimiter
+	// misuse limits the reports of credential misuse.
+	misuse credentials.MisuseLimiter
 	// records limits the lookups of DNS records other than addresses.
 	records tokenBucket
 	// open holds the open connections.
@@ -183,8 +186,12 @@ func (g *gw) state(id string) *sbState {
 
 func (g *gw) forget(id string) {
 	g.mu.Lock()
+	st := g.sandbox[id]
 	delete(g.sandbox, id)
 	g.mu.Unlock()
+	if st != nil {
+		st.misuse.Flush()
+	}
 }
 
 // streamSet holds the open streams of one session.

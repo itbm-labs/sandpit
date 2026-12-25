@@ -1221,6 +1221,28 @@ func TestAuditRateLimit(t *testing.T) {
 	h.waitRecord("allowed after flood", func(r audit.Record) bool { return r.Path == "/after" && r.Decision == "allow" })
 }
 
+// TestUpstreamLimitRecords checks that the connections over the upstream
+// connection limit do not flood the audit log.
+func TestUpstreamLimitRecords(t *testing.T) {
+	oldRate, oldBurst, oldLimit := auditRate, auditBurst, upstreamLimit
+	auditRate, auditBurst, upstreamLimit = 5, 5, 0
+	defer func() { auditRate, auditBurst, upstreamLimit = oldRate, oldBurst, oldLimit }()
+	h := newHarness(t, testPolicy)
+	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
+	c := h.proxyClient()
+	for i := range 40 {
+		if resp, _ := get(t, c, "GET", fmt.Sprintf("http://plain.example/%d", i), nil, nil); resp.StatusCode == 200 {
+			t.Fatalf("status %d", resp.StatusCode)
+		}
+	}
+	h.waitRecord("summary", func(r audit.Record) bool {
+		return r.RuleID == ruleStreamLimit && strings.Contains(r.Reason, "did not write")
+	})
+	if n := len(h.records(func(r audit.Record) bool { return r.RuleID == ruleStreamLimit })); n > 15 {
+		t.Fatalf("%d records", n)
+	}
+}
+
 // TestScrubInformational checks that 1xx answers of a bound host do not
 // give the real secret to the guest (review finding).
 func TestScrubInformational(t *testing.T) {

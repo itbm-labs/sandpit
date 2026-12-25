@@ -337,7 +337,8 @@ func (f *flow) oauthSandbox() *oauth.Sandbox {
 // credential-misuse, a log line and an alert. None has a secret value:
 // the value can be in the host or the path, so they use the redacted
 // record. r is the record of the request, with its method, path, status,
-// bytes and duration.
+// bytes and duration. Over the limit of the sandbox, one summary at the end
+// of the time window stands for the request (see credentials.MisuseLimiter).
 func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	r.Decision = string(policy.Deny)
 	r.RuleID = ruleCredentialMisuse
@@ -346,18 +347,45 @@ func (f *flow) misuse(r audit.Record, m *credentials.Misuse) {
 	if r.Status == 0 {
 		r.Status = http.StatusForbidden
 	}
-	r = f.audit(r)
-	f.log.Warn("gateway: credential misuse blocked", "host", r.Host, "service", m.Service, "where", m.Where)
-	if f.g.opts.Bus != nil {
-		f.g.opts.Bus.Alert(f.sb.Name, events.Alert{
-			Kind:    events.AlertCredentialMisuse,
-			Message: "Sandpit blocked a request that sent a credential to a host outside its binding: " + r.Reason,
-			Details: map[string]string{
-				"sandbox": f.sb.Name,
-				"host":    r.Host,
-				"service": m.Service,
-				"where":   m.Where,
-			},
-		})
+	r = f.redact(r)
+	if !f.st.misuse.Allow(time.Now(), m.Service, r.Host, func(s credentials.MisuseSummary) { f.misuseSummary(r, m, s) }) {
+		return
 	}
+	f.g.audit(r)
+	f.log.Warn("gateway: credential misuse blocked", "host", r.Host, "service", m.Service, "where", m.Where)
+	f.misuseAlert(r, m, "Sandpit blocked a request that sent a credential to a host outside its binding: "+r.Reason)
+}
+
+// misuseSummary reports the blocked requests that misuse only counted. r
+// and m are the last of them.
+func (f *flow) misuseSummary(r audit.Record, m *credentials.Misuse, s credentials.MisuseSummary) {
+	f.g.audit(audit.Record{
+		Sandbox:  r.Sandbox,
+		Host:     r.Host,
+		Port:     r.Port,
+		PathType: r.PathType,
+		Decision: r.Decision,
+		RuleID:   r.RuleID,
+		Reason:   cleanText(s.Text(), 1000),
+		Kind:     r.Kind,
+	})
+	f.log.Warn("gateway: more credential misuse blocked", "count", s.Count, "last_host", r.Host, "last_service", m.Service)
+	f.misuseAlert(r, m, cleanText(s.Text(), 1000))
+}
+
+// misuseAlert sends the alert of a blocked credential.
+func (f *flow) misuseAlert(r audit.Record, m *credentials.Misuse, message string) {
+	if f.g.opts.Bus == nil {
+		return
+	}
+	f.g.opts.Bus.Alert(f.sb.Name, events.Alert{
+		Kind:    events.AlertCredentialMisuse,
+		Message: message,
+		Details: map[string]string{
+			"sandbox": f.sb.Name,
+			"host":    r.Host,
+			"service": m.Service,
+			"where":   m.Where,
+		},
+	})
 }

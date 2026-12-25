@@ -3,6 +3,7 @@ package mcpgw
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
@@ -294,6 +295,47 @@ func TestAuditorMisuse(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "credential misuse blocked") {
 		t.Errorf("log = %s", logs.String())
+	}
+}
+
+// TestAuditorMisuseFlood checks that a flood of blocked credentials gives
+// the first reports and one summary.
+func TestAuditorMisuseFlood(t *testing.T) {
+	log := &recordLog{}
+	alerts := &alertLog{}
+	logs := &syncBuffer{}
+	a := NewAuditor(AuditOptions{Log: log, Alerts: alerts, Logger: debugLogger(logs)})
+	sb := Sandbox{ID: "id1", Name: "box"}
+	m := &credentials.Misuse{Service: "github", Host: "remote.example.test", Where: "body"}
+	const total = 200
+	for range total {
+		a.Misuse(sb, def("remote"), "tools/call", "echo", m)
+	}
+	full := len(log.all())
+	if full == 0 || full > 25 {
+		t.Fatalf("%d records", full)
+	}
+	a.Forget("box")
+	recs := log.all()
+	if len(recs) != full+1 {
+		t.Fatalf("%d records after the end of the sandbox, want %d", len(recs), full+1)
+	}
+	r := recs[full]
+	if want := fmt.Sprintf("blocked %d more requests", total-full); !strings.Contains(r.Reason, want) ||
+		r.Kind != audit.KindCredentialMisuse || r.PathType != audit.PathMCP || r.RuleID != ruleCredentialMisuse ||
+		r.MCPServer != "global/remote" || r.MCPTool != "" {
+		t.Fatalf("summary %+v, want %q", r, want)
+	}
+	if got := alerts.all(); len(got) != full+1 || got[full].Alert.Message != r.Reason || got[full].Alert.Details["mcp_server"] != "global/remote" {
+		t.Fatalf("%d alerts, want %d", len(got), full+1)
+	}
+	if n := strings.Count(logs.String(), "credential misuse blocked"); n != full+1 {
+		t.Fatalf("%d log lines, want %d", n, full+1)
+	}
+	// Another sandbox has its own limit.
+	a.Misuse(Sandbox{ID: "id2", Name: "other"}, def("remote"), "tools/call", "echo", m)
+	if recs = log.all(); recs[len(recs)-1].Sandbox != "other" {
+		t.Fatalf("record %+v", recs[len(recs)-1])
 	}
 }
 

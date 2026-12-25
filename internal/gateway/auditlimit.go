@@ -19,8 +19,8 @@ import (
 //
 // Records of allowed connections and requests are not limited: each one
 // has a real upstream connection, which the stream and upstream limits
-// bound. Records of credential misuse and of the stream limit are not
-// limited either.
+// bound. Records of credential misuse and of closed streams do not use this
+// limit: they have their own limits (see flow.misuse and dropStream).
 var (
 	auditRate  = 50.0
 	auditBurst = 500.0
@@ -53,9 +53,6 @@ type auditLimiter struct {
 
 // limited tells if the rate limit applies to the record.
 func limited(r audit.Record) bool {
-	if r.Kind == audit.KindCredentialMisuse || r.RuleID == ruleStreamLimit {
-		return false
-	}
 	return r.PathType == audit.PathDNS || r.Decision != string(policy.Allow)
 }
 

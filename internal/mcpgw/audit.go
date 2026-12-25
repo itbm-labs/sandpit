@@ -42,8 +42,9 @@ const ruleCredentialMisuse = "builtin:credential-misuse"
 // them at once, and auditRate each second after that. It counts the other
 // records, and writes one summary record for each rule each second. The
 // records of requests that the broker sends to a server are not limited:
-// MaxConcurrentCalls bounds them. The records of credential misuse are not
-// limited either. These are variables so that tests can change them.
+// MaxConcurrentCalls bounds them. The records of credential misuse have their
+// own limit (credentials.MisuseLimiter). These are variables so that tests
+// can change them.
 var (
 	auditRate  = 50.0
 	auditBurst = 500.0
@@ -130,8 +131,9 @@ func (a *Auditor) Record(c Call) {
 
 // Misuse writes a credential-misuse record for a request to a server that
 // the HTTP upstream blocked, logs a warning and sends an alert. method and
-// tool are the MCP method and the tool name of the request, or "". The
-// record is not rate limited.
+// tool are the MCP method and the tool name of the request, or "". Over the
+// limit of the sandbox, one summary at the end of the time window stands for
+// the request (see credentials.MisuseLimiter).
 func (a *Auditor) Misuse(sb Sandbox, srv mcpdef.Server, method, tool string, m *credentials.Misuse) {
 	if a == nil || m == nil {
 		return
@@ -154,24 +156,46 @@ func (a *Auditor) Misuse(sb Sandbox, srv mcpdef.Server, method, tool string, m *
 		r.MCPTool = recordName(tool)
 	}
 	r = a.redact(r)
+	if !a.limiter(sb.Name).misuse.Allow(time.Now(), m.Service, r.Host, func(s credentials.MisuseSummary) { a.misuseSummary(r, m, s) }) {
+		return
+	}
 	if a.opts.Log != nil {
 		a.opts.Log.Write(r)
 	}
 	a.log.Warn("mcp gateway: credential misuse blocked", "sandbox", sb.Name, "server", srv.Key(),
 		"service", m.Service, "where", m.Where)
-	if a.opts.Alerts != nil {
-		a.opts.Alerts.Alert(sb.Name, events.Alert{
-			Kind:    events.AlertCredentialMisuse,
-			Message: "Sandpit blocked an MCP request that sent a credential to a host outside its binding: " + r.Reason,
-			Details: map[string]string{
-				"sandbox":    sb.Name,
-				"host":       r.Host,
-				"service":    m.Service,
-				"where":      m.Where,
-				"mcp_server": srv.Key(),
-			},
-		})
+	a.misuseAlert(r, m, "Sandpit blocked an MCP request that sent a credential to a host outside its binding: "+r.Reason)
+}
+
+// misuseSummary reports the blocked requests that Misuse only counted. r
+// and m are the last of them.
+func (a *Auditor) misuseSummary(r audit.Record, m *credentials.Misuse, s credentials.MisuseSummary) {
+	r.Reason = cleanText(s.Text(), 1000)
+	r.MCPMethod, r.MCPTool = "", ""
+	if a.opts.Log != nil {
+		a.opts.Log.Write(r)
 	}
+	a.log.Warn("mcp gateway: more credential misuse blocked", "sandbox", r.Sandbox, "count", s.Count,
+		"last_server", r.MCPServer, "last_service", m.Service)
+	a.misuseAlert(r, m, r.Reason)
+}
+
+// misuseAlert sends the alert of a blocked credential.
+func (a *Auditor) misuseAlert(r audit.Record, m *credentials.Misuse, message string) {
+	if a.opts.Alerts == nil {
+		return
+	}
+	a.opts.Alerts.Alert(r.Sandbox, events.Alert{
+		Kind:    events.AlertCredentialMisuse,
+		Message: message,
+		Details: map[string]string{
+			"sandbox":    r.Sandbox,
+			"host":       r.Host,
+			"service":    m.Service,
+			"where":      m.Where,
+			"mcp_server": r.MCPServer,
+		},
+	})
 }
 
 // Scrubbed tells that the answer of a server had a secret value, which the
@@ -233,6 +257,7 @@ func (a *Auditor) Forget(sandbox string) {
 	a.mu.Unlock()
 	if l != nil {
 		l.stop()
+		l.misuse.Flush()
 	}
 }
 
@@ -411,6 +436,9 @@ type auditDrop struct {
 
 // auditLimiter is a token bucket for the limited records of one sandbox.
 type auditLimiter struct {
+	// misuse limits the reports of credential misuse.
+	misuse credentials.MisuseLimiter
+
 	mu      sync.Mutex
 	tokens  float64
 	last    time.Time
@@ -482,9 +510,12 @@ func (l *auditLimiter) takeDropped() (map[auditKey]*auditDrop, time.Time) {
 	return dropped, since
 }
 
-// idle tells if the limiter has a full bucket and no dropped records, so
-// that the Auditor can drop it.
+// idle tells if the limiter has a full bucket and no dropped records, and
+// no misuse in its time window, so that the Auditor can drop it.
 func (l *auditLimiter) idle(now time.Time) bool {
+	if !l.misuse.Idle(now) {
+		return false
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.dropped != nil || l.timer != nil {

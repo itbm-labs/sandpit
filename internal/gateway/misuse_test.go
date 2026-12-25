@@ -147,6 +147,52 @@ func TestMisuseRecordsHaveNoValue(t *testing.T) {
 	}
 }
 
+// TestMisuseFlood checks that a guest cannot fill the audit log, the daemon
+// log and the event stream with blocked credentials: after the first ones,
+// one summary counts them. The end of the sandbox writes the summary.
+func TestMisuseFlood(t *testing.T) {
+	var logBuf safeBuffer
+	h := newHarness(t, "default: allow-all\n", func(h *harness, o *Options) { o.Logger = newTestLogger(&logBuf) })
+	h.upstreamHTTP(ipPlain, http.HandlerFunc(echo), "plain.example")
+	evs, stop := h.bus.Subscribe(events.Filter{})
+	c := h.proxyClient()
+	const total = 100
+	for i := range total {
+		resp, _ := get(t, c, "GET", fmt.Sprintf("http://plain.example/%d", i), nil, map[string]string{"X-Api-Key": placeholder(h.sb, "github")})
+		if resp.StatusCode != 403 {
+			t.Fatalf("request %d: status %d", i, resp.StatusCode)
+		}
+	}
+	misuse := func(r audit.Record) bool { return r.Kind == audit.KindCredentialMisuse }
+	h.waitRecord("misuse", misuse)
+	full := len(h.records(misuse))
+	if full == 0 || full > 25 {
+		t.Fatalf("%d records", full)
+	}
+	h.gw.Forget(h.sb.ID)
+	r := h.waitRecord("summary", func(r audit.Record) bool { return misuse(r) && strings.Contains(r.Reason, "more requests") })
+	if want := fmt.Sprintf("blocked %d more requests", total-full); !strings.Contains(r.Reason, want) ||
+		!strings.Contains(r.Reason, "Services: github. Hosts: plain.example.") ||
+		r.Sandbox != sandboxName || r.Host != "plain.example" || r.Port != 80 || r.Decision != "deny" || r.RuleID != ruleCredentialMisuse {
+		t.Fatalf("summary %+v, want %q", r, want)
+	}
+	stop()
+	alerts := 0
+	var last events.Alert
+	for e := range evs {
+		if a, ok := e.Data.(events.Alert); ok {
+			alerts++
+			last = a
+		}
+	}
+	if alerts != full+1 || last.Kind != events.AlertCredentialMisuse || !strings.Contains(last.Message, "more requests") || last.Details["service"] != "github" {
+		t.Fatalf("%d alerts, want %d; the last one is %+v", alerts, full+1, last)
+	}
+	if n := strings.Count(logBuf.String(), "credential misuse blocked"); n != full+1 {
+		t.Fatalf("%d log lines, want %d", n, full+1)
+	}
+}
+
 // switchStore fails each read after fail is set, like a keychain that stops
 // answering.
 type switchStore struct {

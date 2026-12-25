@@ -307,6 +307,10 @@ the call:
   `builtin:credential-misuse`.
 - The daemon sends an alert.
 
+After the first 20 such calls of a sandbox in a minute, one summary record
+and one alert count the others. See
+[Misuse blocks](credentials.md#misuse-blocks).
+
 The server never gets the placeholder or the value.
 
 ### OAuth logins
