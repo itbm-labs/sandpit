@@ -117,6 +117,7 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	}
 	m.seq++
 	s := newSession(req.ExecID, spec.tty, m.seq, m.a.log, m.a.reaper)
+	s.activity = &m.a.activity
 	if err := s.spawn(spec); err != nil {
 		return errResp("start %s: %v", spec.argv[0], err)
 	}
@@ -412,6 +413,8 @@ type session struct {
 	seq    uint64
 	log    *logger
 	reaper *reaper
+	// activity counts the output, or is nil.
+	activity *atomic.Uint64
 
 	mu       sync.Mutex
 	pid      int
@@ -601,6 +604,9 @@ func (s *session) pump(f *os.File, typ byte) {
 	for {
 		n, err := f.Read(buf)
 		if n > 0 {
+			if s.activity != nil {
+				s.activity.Add(1)
+			}
 			s.emit(typ, buf[:n])
 		}
 		if err != nil {

@@ -59,6 +59,9 @@
 //     bytes of one SSH connection, with the guest agent as the SSH server
 //     (see ssh.go). Request.SSH holds a private key: it never goes in a
 //     log.
+//   - OpPortWatch: after an OK Response frame, the guest writes a PortList
+//     frame, and a new one each time the listening ports of the guest
+//     change (see portwatch.go).
 //   - OpDisplayStatus: the guest answers with one Response frame with
 //     Response.Display (see display.go).
 //   - OpDisplayConnect: after an OK Response frame, the stream carries the
@@ -67,8 +70,8 @@
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
 // OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
-// and OpDisplayConnect are optional.
+// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpPortWatch,
+// OpDisplayStatus and OpDisplayConnect are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest

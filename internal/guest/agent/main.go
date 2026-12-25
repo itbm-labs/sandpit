@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -135,6 +136,9 @@ type agent struct {
 	// guards it.
 	displayMu sync.Mutex
 	display   *displaySup
+	// activity counts the requests of the daemon and the output of the
+	// execs. The port watch reads it (portwatch.go).
+	activity atomic.Uint64
 
 	ready    chan struct{}
 	quit     chan struct{}
@@ -505,6 +509,7 @@ func (a *agent) requestQuit() {
 func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 	defer st.Close()
 	defer recoverLog(a.log, "request "+req.Op)
+	a.activity.Add(1)
 	switch req.Op {
 	case guestproto.OpHello, guestproto.OpHealth:
 		_ = guestproto.WriteJSON(st, guestproto.Response{
@@ -560,6 +565,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		_ = guestproto.WriteJSON(st, a.processLookup(req.SrcPort))
 	case guestproto.OpPortForward:
 		a.portForward(req, st)
+	case guestproto.OpPortWatch:
+		a.portWatch(st)
 	case guestproto.OpSSHAgentAccept:
 		a.sshAgentAccept(req, st)
 	case guestproto.OpFSEvents:

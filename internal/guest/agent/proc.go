@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -29,9 +28,25 @@ const maxCommandLen = 256
 // tcpSocket is one line of /proc/net/tcp or /proc/net/tcp6.
 type tcpSocket struct {
 	localPort uint16
-	state     uint8
-	uid       int
-	inode     uint64
+	// loopback tells that a connection to 127.0.0.1 or ::1 can get to the
+	// local address.
+	loopback bool
+	state    uint8
+	uid      int
+	inode    uint64
+}
+
+// loopbackAddrs are the local addresses of a socket table that a connection
+// to the loopback address of the guest can get to. The kernel writes an
+// address as 32-bit numbers in the byte order of the CPU, which is
+// little-endian on all CPUs that Sandpit supports.
+var loopbackAddrs = map[string]bool{
+	"00000000":                         true, // 0.0.0.0
+	"0100007F":                         true, // 127.0.0.1
+	"00000000000000000000000000000000": true, // ::
+	"00000000000000000000000001000000": true, // ::1
+	"0000000000000000FFFF000000000000": true, // ::ffff:0.0.0.0
+	"0000000000000000FFFF00000100007F": true, // ::ffff:127.0.0.1
 }
 
 // parseProcNetTCP reads the lines of /proc/net/tcp or /proc/net/tcp6. It
@@ -66,7 +81,7 @@ func parseProcNetTCP(data []byte) []tcpSocket {
 		if err != nil {
 			continue
 		}
-		out = append(out, tcpSocket{localPort: uint16(port), state: uint8(st), uid: uid, inode: inode})
+		out = append(out, tcpSocket{localPort: uint16(port), loopback: loopbackAddrs[strings.ToUpper(f[1][:i])], state: uint8(st), uid: uid, inode: inode})
 	}
 	return out
 }
@@ -153,19 +168,8 @@ func readLimited(p string, n int64) ([]byte, error) {
 // findSocketPID returns the lowest PID that has a file descriptor for the
 // socket inode.
 func findSocketPID(procRoot string, inode uint64) (int, error) {
-	entries, err := os.ReadDir(procRoot)
-	if err != nil {
-		return 0, err
-	}
-	var pids []int
-	for _, e := range entries {
-		if pid, err := strconv.Atoi(e.Name()); err == nil && pid > 0 {
-			pids = append(pids, pid)
-		}
-	}
-	slices.Sort(pids)
 	want := "socket:[" + strconv.FormatUint(inode, 10) + "]"
-	for _, pid := range pids {
+	for _, pid := range procPIDs(procRoot) {
 		fdDir := filepath.Join(procRoot, strconv.Itoa(pid), "fd")
 		fds, err := os.ReadDir(fdDir)
 		if err != nil {
