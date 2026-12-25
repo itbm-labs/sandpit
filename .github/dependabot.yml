@@ -70,6 +70,18 @@ updates:
     commit-message:
       prefix: "sdk/python"
 
+  # The generator of the documentation site. requirements.txt is the output of
+  # "uv pip compile" for requirements.in.
+  - package-ecosystem: uv
+    directory: /website
+    schedule:
+      interval: weekly
+    groups:
+      website:
+        patterns: ["*"]
+    commit-message:
+      prefix: "website"
+
   # "/" is the folder .github/workflows. The CI example is a workflow that
   # people copy.
   - package-ecosystem: github-actions

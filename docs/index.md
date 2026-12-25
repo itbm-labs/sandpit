@@ -13,7 +13,7 @@ part in their order.
 3. [Concepts](concepts.md): the parts of Sandpit, and how they work
    together.
 
-When you use another product now, or no sandbox, these pages help you:
+Move to Sandpit:
 
 - [Comparison with other products](comparison.md): Sandpit, Docker
   Sandboxes, microsandbox, Lima, dev containers and the sandbox of an agent.
