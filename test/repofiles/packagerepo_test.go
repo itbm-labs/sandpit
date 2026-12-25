@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -20,9 +21,17 @@ import (
 // another address with a query. All other paths give an error.
 type fakeReleases struct {
 	*httptest.Server
+	mu     sync.Mutex
 	latest string
 	// folders has the folder with the files of each tag.
 	folders map[string]string
+}
+
+// publish serves the folder dir for tag. latest is the newest release.
+func (f *fakeReleases) publish(tag, dir, latest string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.folders[tag], f.latest = dir, latest
 }
 
 func newFakeReleases(t *testing.T, latest string, folders map[string]string) *fakeReleases {
@@ -31,17 +40,22 @@ func newFakeReleases(t *testing.T, latest string, folders map[string]string) *fa
 	const base = "/itbm-labs/sandpit/releases/"
 	mux := http.NewServeMux()
 	mux.HandleFunc(base+"latest/download/{name}", func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, f.URL+base+"download/"+f.latest+"/"+r.PathValue("name"), http.StatusFound)
+		f.mu.Lock()
+		latest := f.latest
+		f.mu.Unlock()
+		http.Redirect(w, r, "http://"+r.Host+base+"download/"+latest+"/"+r.PathValue("name"), http.StatusFound)
 	})
 	// A tag can have a "/" in its name, and a file cannot.
 	mux.HandleFunc(base+"download/{path...}", func(w http.ResponseWriter, r *http.Request) {
 		tag, name := filepath.Split(r.PathValue("path"))
+		f.mu.Lock()
 		dir, ok := f.folders[strings.TrimSuffix(tag, "/")]
+		f.mu.Unlock()
 		if _, err := os.Stat(filepath.Join(dir, name)); !ok || name == "" || err != nil {
 			http.NotFound(w, r)
 			return
 		}
-		http.Redirect(w, r, f.URL+"/asset?file="+filepath.Join(dir, name)+"&sig=a%2Fb%3D", http.StatusFound)
+		http.Redirect(w, r, "http://"+r.Host+"/asset?file="+filepath.Join(dir, name)+"&sig=a%2Fb%3D", http.StatusFound)
 	})
 	mux.HandleFunc("/asset", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/octet-stream")
@@ -260,7 +274,7 @@ func TestAptRepository(t *testing.T) {
 		t.Errorf("apt selects:\n%s", out)
 	}
 	// apt sees a new release with no change on the computer.
-	srv.latest = "v0.10.0"
+	srv.publish("v0.10.0", second, "v0.10.0")
 	if out := candidate(); !strings.Contains(out, "/latest/download/sandpit_0.10.0_"+arch+".deb'") {
 		t.Errorf("after the new release, apt selects:\n%s", out)
 	}
@@ -275,12 +289,12 @@ func TestAptRepository(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.folders["v0.11.0"] = t.TempDir()
-	srv.latest = "v0.11.0"
+	broken := t.TempDir()
+	srv.publish("v0.11.0", broken, "v0.11.0")
 	bad := func(files map[string]string) {
 		t.Helper()
 		for name, text := range files {
-			if err := os.WriteFile(filepath.Join(srv.folders["v0.11.0"], name), []byte(text), 0o644); err != nil {
+			if err := os.WriteFile(filepath.Join(broken, name), []byte(text), 0o644); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -298,7 +312,7 @@ func TestAptRepository(t *testing.T) {
 	// The repository of another key.
 	packageKey(t)
 	third := release("0.12.0")
-	srv.folders["v0.11.0"] = third
+	srv.publish("v0.11.0", third, "v0.11.0")
 	if out, err := apt("update"); err == nil {
 		t.Errorf("apt-get update takes a repository of another key:\n%s", out)
 	}
@@ -352,7 +366,7 @@ func TestDNFRepository(t *testing.T) {
 	if code, _, errOut := script(t, files, "package-repository.sh", args...); code != 0 {
 		t.Fatalf("exit %d\n%s", code, errOut)
 	}
-	srv.folders["dnf/repodata"] = out
+	srv.publish("dnf/repodata", out, "v1.2.3")
 
 	// The apt command writes the file for /etc/yum.repos.d.
 	deb := buildDeb(t, files, "1.2.3", "amd64")
