@@ -7,6 +7,8 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach } from "vitest";
 import { stopDaemonWatch } from "../lib/daemon.ts";
 import { stopEvents } from "../lib/events.ts";
+import { stopJobs } from "../lib/jobs.ts";
+import { clearToasts } from "../lib/toasts.ts";
 import { resetMock } from "./index.ts";
 import { Events } from "./runtime.ts";
 
@@ -47,5 +49,7 @@ afterEach(() => {
   cleanup();
   stopEvents();
   stopDaemonWatch();
+  stopJobs();
+  clearToasts();
   Events.OffAll();
 });

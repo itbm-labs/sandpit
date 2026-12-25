@@ -13,6 +13,7 @@
   --border: #d9dde5;
   --accent: #2f6fde;
   --accent-text: #ffffff;
+  --link: #2560c8;
   --hover: #e6eaf1;
   --danger: #c4372f;
   --danger-bg: #fdecea;
@@ -35,6 +36,7 @@
     --border: #2f3542;
     --accent: #5a8ff0;
     --accent-text: #0b1220;
+    --link: #7aa5f5;
     --hover: #262c37;
     --danger: #f0756c;
     --danger-bg: #3a1f1d;
@@ -67,11 +69,12 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--link);
   text-decoration: none;
 }
 
-a:hover {
+a:hover,
+p a:not(.btn) {
   text-decoration: underline;
 }
 
@@ -134,7 +137,7 @@ code,
   text-decoration: none;
 }
 
-.nav-link[aria-current="page"] {
+.nav-link[aria-current] {
   background: var(--accent);
   color: var(--accent-text);
 }
@@ -343,6 +346,11 @@ select.input {
   background: var(--info-bg);
 }
 
+.note h2 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
 .banner {
   margin: 0;
   border-radius: 0;
@@ -432,6 +440,10 @@ table.table {
   color: var(--muted);
 }
 
+.empty p {
+  margin: 0 0 12px;
+}
+
 /* Badges */
 
 .badge {
@@ -466,7 +478,7 @@ table.table {
 
 .badge.info {
   background: var(--info-bg);
-  color: var(--accent);
+  color: var(--link);
 }
 
 .badge.mode {
@@ -562,4 +574,146 @@ table.table {
 
 .nowrap .untrusted {
   overflow-wrap: normal;
+}
+
+/* Progress */
+
+.progress {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--hover);
+  overflow: hidden;
+}
+
+.progress.small {
+  height: 4px;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--accent);
+  transition: width 0.3s linear;
+}
+
+.progress.busy .progress-fill {
+  width: 35%;
+  animation: progress-busy 1.6s ease-in-out infinite;
+}
+
+@keyframes progress-busy {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(290%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-fill {
+    transition: none;
+  }
+
+  .progress.busy .progress-fill {
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
+  }
+}
+
+/* Messages on top of each screen (toasts) */
+
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 60;
+  width: min(420px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.toast-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--accent);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+
+.toast.ok {
+  border-left-color: var(--ok);
+}
+
+.toast.error {
+  border-left-color: var(--danger);
+}
+
+.toast p {
+  margin: 0;
+}
+
+.toast-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.toast-title {
+  font-weight: 600;
+}
+
+.toast .hint {
+  color: var(--muted);
+}
+
+.toast-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* The page that takes the place of a screen while the daemon is down */
+
+.no-daemon {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.no-daemon-box {
+  width: min(560px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.no-daemon-box h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 650;
+}
+
+.no-daemon-box p {
+  margin: 0;
 }
