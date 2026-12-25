@@ -363,6 +363,51 @@ func TestOwnKeyHint(t *testing.T) {
 	}
 }
 
+// TestOwnKeyUnbound checks the block of a host whose service the agent does
+// not use: a secret for the service would have no effect in the sandbox.
+func TestOwnKeyUnbound(t *testing.T) {
+	sb, err := NewSandbox("my-sandbox", []string{"github"}) // the shell agent
+	if err != nil {
+		t.Fatal(err)
+	}
+	inj := NewInjectorOptions(InjectorOptions{Store: newTestStore(t, map[string]string{"openai": realOpenAI}), Settings: onlyInjected()})
+	block := func(host string) *OwnKeyError {
+		t.Helper()
+		v, err := inj.Load(sb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := newRequest(t, "POST", "https://"+host+"/", "")
+		r.Header.Set("Authorization", "Bearer "+attackerKey)
+		var e *OwnKeyError
+		if _, err = v.PrepareGuest(r, host+":443", true); !errors.As(err, &e) {
+			t.Fatalf("%s: %v", host, err)
+		}
+		return e
+	}
+	e := block("api.openai.com")
+	if !e.Unbound || !strings.Contains(e.Error(), "the agent of the sandbox does not use the service openai") {
+		t.Errorf("api.openai.com: %+v: %s", e, e)
+	}
+	if h := e.Hint(); strings.Contains(h, "sandpit secret set openai") || !strings.Contains(h, "\n  sandpit secret set-custom NAME --host api.openai.com\n") ||
+		!strings.Contains(h, "credentials.own_key_hosts") {
+		t.Errorf("hint of api.openai.com: %s", h)
+	}
+	if h := block("chatgpt.com").Hint(); strings.Contains(h, "sandpit secret ") || !strings.Contains(h, "Use a sandbox with an\nagent that uses it.") {
+		t.Errorf("hint of chatgpt.com: %s", h)
+	}
+	// The agent uses github.
+	r := newRequest(t, "GET", "https://api.github.com/user", "")
+	r.Header.Set("Authorization", "Bearer "+attackerKey)
+	v, err := inj.Load(sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = v.PrepareGuest(r, "api.github.com:443", true); !errors.As(err, &e) || e.Unbound || !strings.Contains(e.Hint(), "sandpit secret set github\n") {
+		t.Errorf("api.github.com: %v", err)
+	}
+}
+
 // FuzzPrepareGuest makes sure that no credential of the guest goes to a
 // model API, and that the parts of a request with no credential stay.
 func FuzzPrepareGuest(f *testing.F) {

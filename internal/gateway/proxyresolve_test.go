@@ -84,7 +84,7 @@ func connectStatus(t *testing.T, h *harness, target string) (int, string) {
 func TestProxyResolvesOff(t *testing.T) {
 	h, p := proxyResolveHarness(t, proxyResolvePolicy, false)
 	status, body := connectStatus(t, h, "named.example:443")
-	if status == 200 || !strings.Contains(body, "network.upstream_proxy_resolves") {
+	if status == 200 || !strings.Contains(body, "sandpit settings set network.upstream_proxy_resolves true") {
 		t.Fatalf("CONNECT: %d %q", status, body)
 	}
 	if ip, ok := h.guestLookup("named.example"); ok {

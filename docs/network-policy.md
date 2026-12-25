@@ -500,7 +500,10 @@ hosts and checks each request:
   for the account of an attacker. Log in on the host with
   `sandpit secret login SERVICE`.
 - For a host with no built-in service, use a
-  [custom secret](credentials.md#custom-secrets).
+  [custom secret](credentials.md#custom-secrets). Do the same for a host of a
+  service that the agent of the sandbox does not use. For example, the
+  `shell` agent uses only the `github` service, so a secret for `openai` has
+  no effect in its sandbox. The page of the block tells you this.
 
 To let the sandboxes use their own keys with one of these hosts, add the
 host to `credentials.own_key_hosts`:

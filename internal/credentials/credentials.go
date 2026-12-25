@@ -49,16 +49,17 @@
 // with no secret, so that the gateway decrypts the first login of an
 // agent.
 //
-// A custom secret is a secret of the user for one host. Its definition
-// (Custom) gives the host, the guest variables and the start of the
-// placeholder. A CustomStore keeps the definitions in a file with no
-// values; the values stay in the secret store. EnsureCustom gives a
-// sandbox a binding for each custom secret of the global scope and of the
-// sandbox scope. For a TLS request to the host, the proxy replaces the
-// placeholder with the value in the header values, in the query and in the
-// body (injection kind InjectReplace). It does not change the path, the
-// trailers or a compressed body. The placeholder or the value in a request
-// to another host is a misuse, and the proxy blocks the request.
+// A custom secret is a secret of the user for one or more hosts. Its
+// definition (Custom) gives the hosts, the places in a request, the guest
+// variables and the start of the placeholder. A CustomStore keeps the
+// definitions in a file with no values; the values stay in the secret store.
+// EnsureCustom gives a sandbox a binding for each custom secret of the
+// global scope and of the sandbox scope. For a TLS request to one of the
+// hosts, the proxy replaces the placeholder with the value in the places of
+// the definition: the header values, the query and the body (injection kind
+// InjectReplace). It does not change the path, the trailers or a compressed
+// body. The placeholder or the value in a request to another host is a
+// misuse, and the proxy blocks the request.
 package credentials
 
 import (

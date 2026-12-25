@@ -136,10 +136,10 @@ func (b block) hint() string {
 			"change it. Ask your administrator. To see the policy, run on the host:\n\n" +
 			"  sandpit policy org show\n"
 	case ruleID == ruleCredentialMisuse && customMisuse(reason):
-		return "The request sent a custom secret to a host other than the host of the secret,\n" +
-			"or in a plain HTTP request. The gateway writes the value only into HTTPS requests\n" +
-			"to that one host. \"sandpit secret ls\" shows the host. See the credential-misuse\n" +
-			"records in \"sandpit policy log\".\n"
+		return "The request sent a custom secret to a host that is not a host of the secret, or in\n" +
+			"a plain HTTP request. The gateway writes the value only into HTTPS requests to the\n" +
+			"hosts of the secret. \"sandpit secret ls\" shows the hosts. See the\n" +
+			"credential-misuse records in \"sandpit policy log\".\n"
 	case ruleID == ruleCredentialMisuse:
 		return "The request sent a credential to a host outside the binding of its service.\n" +
 			"Use the default API host of the service. See the credential-misuse records in\n" +

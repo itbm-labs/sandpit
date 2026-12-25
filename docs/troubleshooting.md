@@ -607,6 +607,11 @@ Sandpit writes.
 
 - To use your own key, put it in the secret store. For example, run
   `sandpit secret set openai`. Then remove the key from the sandbox.
+- If the page says that the agent of the sandbox does not use the service, a
+  secret for the service has no effect. Make a custom secret for the host,
+  for example with
+  `sandpit secret set-custom my-openai --host api.openai.com`. Then start the
+  sandbox again.
 - To let the sandboxes use other keys with one host, add the host to
   `credentials.own_key_hosts`:
 

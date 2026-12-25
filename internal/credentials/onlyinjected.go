@@ -141,6 +141,10 @@ type OwnKeyError struct {
 	Keys HostKeys
 	// Service is the built-in service of the host, or "".
 	Service string
+	// Unbound is true when the sandbox has no binding for Service, because
+	// its agent does not use the service. Then a secret for the service has
+	// no effect in the sandbox.
+	Unbound bool
 	// Login is true when the host takes only an OAuth login of the service.
 	Login bool
 	// OtherHosts is true when the sandbox has a secret for the service that
@@ -173,6 +177,8 @@ func (e *OwnKeyError) Error() string {
 		s += "the request does not have the placeholder of the custom secret " + e.Custom
 	case e.OtherHosts:
 		s += "the secret of the service " + e.Service + " is not for this host"
+	case e.Unbound:
+		s += "the agent of the sandbox does not use the service " + e.Service
 	case e.Service != "":
 		s += "the sandbox has no secret for the service " + e.Service
 	default:
@@ -191,20 +197,33 @@ func (e *OwnKeyError) Hint() string {
 	case e.Custom != "":
 		s = "Send the placeholder of the custom secret " + e.Custom + " in the request. A variable of the\n" +
 			"sandbox has it. \"sandpit secret ls\" on the host shows the name of the variable.\n"
+	case e.Unbound && e.Login:
+		s = "The agent of this sandbox does not use the service " + e.Service + ". Use a sandbox with an\n" +
+			"agent that uses it.\n"
+	case e.Unbound:
+		s = "The agent of this sandbox does not use the service " + e.Service + ", so a secret for the\n" +
+			"service has no effect here. Use a sandbox with an agent that uses the service, or\n" +
+			"make a custom secret for this host. Run on the host:\n\n" +
+			"  sandpit secret set-custom NAME --host " + e.hostArg() + "\n\n" +
+			"Then start the sandbox again, and use the variable of the custom secret.\n"
 	case e.Login:
 		s = run + "login " + e.Service + secrets.ScopeFlag(e.Scope) + "\n"
 	case e.Service != "":
 		s = run + "set " + e.Service + secrets.ScopeFlag(e.Scope) + "\n"
 	default:
-		// The guest chooses the first labels of a wildcard host.
-		host := "HOST"
-		if !slices.ContainsFunc(strings.Split(e.Host, "."), func(l string) bool { return !validLabel(l) || l[0] == '-' }) {
-			host = e.Host
-		}
-		s = run + "set-custom NAME --host " + host + "\n"
+		s = run + "set-custom NAME --host " + e.hostArg() + "\n"
 	}
 	return s + "\nTo let the sandboxes use other credentials for this host, add it to the setting\n" +
 		"credentials.own_key_hosts. Data can then go to the account of any credential.\n"
+}
+
+// hostArg returns the host as an argument of a command. The guest chooses the
+// first labels of a wildcard host.
+func (e *OwnKeyError) hostArg() string {
+	if slices.ContainsFunc(strings.Split(e.Host, "."), func(l string) bool { return !validLabel(l) || l[0] == '-' }) {
+		return "HOST"
+	}
+	return e.Host
 }
 
 // credentialHeaders are the headers that carry a credential to a host of
@@ -413,6 +432,7 @@ func (v *Values) onlyInjected(r *http.Request, host string, tls bool, owners []v
 		if cs, ok := compiled[e.Service]; ok {
 			e.Login = !cs.matchHost(h, port)
 		}
+		e.Unbound = !slices.ContainsFunc(v.vals, func(x value) bool { return !x.b.Custom && x.b.Service == e.Service })
 		e.OtherHosts = slices.ContainsFunc(v.vals, func(x value) bool {
 			return !x.b.Custom && x.b.Service == e.Service && x.real != nil
 		})

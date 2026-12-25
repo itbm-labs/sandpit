@@ -73,3 +73,46 @@ func TestCustomSecretPlace(t *testing.T) {
 		})
 	}
 }
+
+// TestCustomSecretHosts checks a custom secret with two hosts: each host gets
+// the value, and the page of the block for a third host does not say that
+// the secret has only one host.
+func TestCustomSecretHosts(t *testing.T) {
+	const real = "real-value-of-tok"
+	cs, err := credentials.OpenCustomStore("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cs.Put(credentials.Custom{Scope: secrets.ScopeGlobal, Name: "tok", Hosts: []string{"api.anthropic.com", "plain.example"}, Prefix: credentials.DefaultCustomPrefix}); err != nil {
+		t.Fatal(err)
+	}
+	h := newHarness(t, testPolicy, func(h *harness, o *Options) {
+		o.Injector = credentials.NewInjectorWith(h.store, cs)
+	})
+	if err := h.store.Set(secrets.ScopeGlobal, "tok", []byte(real)); err != nil {
+		t.Fatal(err)
+	}
+	h.sb.Creds.EnsureCustom(cs)
+	p := h.sb.Creds.EnvWith(h.store, cs)["TOK"]
+	seen := make(chan string, 3)
+	server := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen <- r.Header.Get("X-Tok") })
+	h.upstreamTLS(ipAnthropic, server, "api.anthropic.com")
+	h.upstreamTLS(ipPlain, server, "plain.example")
+	h.upstreamTLS(ipAllowed, server, "allowed.example")
+	c := h.client(false)
+	for _, host := range []string{"api.anthropic.com", "plain.example"} {
+		if resp, body := get(t, c, "GET", "https://"+host+"/", nil, map[string]string{"X-Tok": p}); resp.StatusCode != 200 {
+			t.Fatalf("%s: %d %q", host, resp.StatusCode, body)
+		}
+		if got := <-seen; got != real {
+			t.Errorf("%s got %q", host, got)
+		}
+	}
+	resp, body := get(t, c, "GET", "http://allowed.example/", nil, map[string]string{"X-Tok": p})
+	if resp.StatusCode != 403 || resp.Header.Get(blockedHeader) != ruleCredentialMisuse {
+		t.Fatalf("a third host: %d %q", resp.StatusCode, body)
+	}
+	if !strings.Contains(body, "only into HTTPS requests to the\nhosts of the secret. \"sandpit secret ls\" shows the hosts.") || strings.Contains(body, "one host") {
+		t.Errorf("the page:\n%s", body)
+	}
+}

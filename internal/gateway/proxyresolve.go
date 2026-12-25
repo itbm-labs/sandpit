@@ -96,7 +96,7 @@ func (c *nameCache) add(name string, now time.Time) {
 // When the proxy may not, the text tells the user what to do.
 func (g *gw) proxyMayResolve(sb *Sandbox, host string, port uint16, approved bool) (bool, string) {
 	if g.opts.UpstreamProxyResolves == nil || !g.opts.UpstreamProxyResolves() {
-		return false, "If only the proxy can resolve names in your network, set network.upstream_proxy_resolves to true in settings.yaml."
+		return false, "If only the proxy can resolve names in your network, run on the host: sandpit settings set network.upstream_proxy_resolves true"
 	}
 	named := approved
 	for _, r := range g.opts.Policy.HostRules(sb.Name) {
