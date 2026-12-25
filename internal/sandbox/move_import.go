@@ -1095,10 +1095,18 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	// The import holds the operation lock of e now. Up to runCreate, a
 	// failure removes the sandbox here.
+	locked := true
+	unlock := func() {
+		if locked {
+			locked = false
+			unlockEntry(e)
+		}
+	}
+	defer unlock()
 	var made []string
 	fail := func(err error) (*Sandbox, *templates.Template, error) {
 		m.rollback(e, mv.plan.drv, err)
-		unlockEntry(e)
+		unlock()
 		m.removeImported(made)
 		return nil, nil, err
 	}
@@ -1156,6 +1164,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	// runCreate releases the operation lock, and removes the sandbox when
 	// it fails.
+	locked = false
 	sb, _, err := m.runCreate(ctx, e, mv.plan, opID)
 	release()
 	if err != nil && sb == nil {

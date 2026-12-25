@@ -179,8 +179,13 @@ func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *creat
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
+	locked := true
+	defer func() {
+		if locked {
+			unlockEntry(e)
+		}
+	}()
 	if xerr := m.checkGone(e); xerr != nil {
-		unlockEntry(e)
 		return nil, nil, xerr
 	}
 	m.mu.Lock()
@@ -190,12 +195,12 @@ func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *creat
 	if !ok {
 		// Another create completed the sandbox before this one got the
 		// operation lock.
+		locked = false
 		unlockEntry(e)
 		return m.runReuse(ctx, e, p.start, opID)
 	}
 	m.log.Info("making a sandbox complete whose create did not end", "sandbox", old.Name, "id", old.ID)
 	if err := m.dropFirstCreate(ctx, e, old, p.drv); err != nil {
-		unlockEntry(e)
 		return nil, nil, newError(CodeInternal, "Remove the sandbox, then make it again: sandpit rm -f "+old.Name,
 			"cannot remove what the first create of sandbox %s made: %s", old.Name, cleanText(err.Error(), maxErrText))
 	}
@@ -210,6 +215,8 @@ func (m *manager) runRepair(ctx context.Context, e *entry, sb *Sandbox, p *creat
 		e.review = &review.State{}
 	}
 	m.mu.Unlock()
+	// runCreate releases the operation lock.
+	locked = false
 	return m.runCreate(ctx, e, p, opID)
 }
 

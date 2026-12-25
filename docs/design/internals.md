@@ -495,6 +495,17 @@ sandbox with no wait (`openRuntime`). The end of a create, the end of a
 start (`resumeStart`) and a stop run in the background, under the operation
 lock of the sandbox.
 
+### Faults in the daemon
+
+A panic in an operation does not end the daemon, because the daemon carries
+the network of all sandboxes. `callOp` writes the stack to the daemon log and
+fails the operation. When the operation left its sandbox between two states,
+the sandbox gets the state `error`, with a repair marker when it needs one.
+An operation gives its operation lock free with a `defer`, so the next
+operation works. When the panic left a lock of the manager held, the daemon
+cannot go on. Then the panic ends the daemon, and the next daemon recovers
+the sandboxes.
+
 ### State files that cannot be read
 
 The manager lists a sandbox whose state file it cannot read
