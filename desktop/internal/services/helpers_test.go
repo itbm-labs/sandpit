@@ -166,6 +166,8 @@ type fakeDialogs struct {
 	messages []string
 	titles   []string
 	pick     string
+	// names are the names that SaveFile got.
+	names []string
 }
 
 func (f *fakeDialogs) Confirm(_ context.Context, title, message, okLabel string) (bool, error) {
@@ -185,6 +187,14 @@ func (f *fakeDialogs) PickFolder(_ context.Context, title string) (string, error
 
 func (f *fakeDialogs) PickFile(_ context.Context, title string) (string, error) {
 	return f.PickFolder(context.Background(), title)
+}
+
+func (f *fakeDialogs) SaveFile(_ context.Context, title, name string) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.titles = append(f.titles, title)
+	f.names = append(f.names, name)
+	return f.pick, nil
 }
 
 func (f *fakeDialogs) confirms() int {

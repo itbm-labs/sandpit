@@ -49,9 +49,12 @@ Sandpit also follows the agent while no terminal is attached to it.
 
 - `sandpit tui` shows the same column. The agents that wait for you are at
   the top. See [The Sandboxes tab](tui.md#the-sandboxes-tab).
-- The desktop app shows the state in the list of the sandboxes and in the
-  menu of the tray icon. The agents that wait for you are first in the
-  menu. See [The tray icon](desktop.md#the-tray-icon).
+- The desktop app shows the state in the list of the sandboxes, with the time
+  since it started, and in the menu of the tray icon. The agents that wait
+  for you are first in the menu, and in the list when you sort it by
+  **State**. A number beside **Sandboxes** tells how many agents wait. See
+  [Sandboxes](desktop.md#sandboxes) and
+  [The tray icon](desktop.md#the-tray-icon).
 - `sandpit inspect NAME` and the API give the full state, with the message
   and the source. See [The state of the agent](api.md#the-state-of-the-agent).
 
@@ -193,6 +196,9 @@ notifications:
   terminal: auto
   events: [waiting-permission, waiting-input, finished, failed, approval]
 ```
+
+In the desktop app, go to **Settings** > **Notifications** to change these
+keys.
 
 To turn all notifications off, set `events: []`. A change with `sandpit
 settings set` has an effect at once. After a change of the file, run
@@ -390,6 +396,7 @@ for the second Codex.
 1. Run `sandpit doctor` and read the line `notifications`.
 2. Look at the settings of your desktop. A "do not disturb" mode hides the
    notifications.
-3. Look at `notifications.events` in `settings.yaml`.
+3. Look at `notifications.events` in `settings.yaml`, or at **Settings** >
+   **Notifications** in the desktop app.
 4. In the desktop app, go to **Settings** > **App** and make sure that
    **Show notifications for approvals, alerts and agents** is selected.

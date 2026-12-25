@@ -790,8 +790,10 @@ The desktop app changes the default backend, the default resources and
   The answer is an error with the hint "Fix the error in the settings
   file, then try again."
 
-The desktop app cannot change the other keys. Use `sandpit settings` or the
-file. The API can change each key with
+The app also changes the keys `history.*` in **Settings** > **History**, and
+the keys `notifications.desktop`, `notifications.terminal` and
+`notifications.events` in **Settings** > **Notifications**. It cannot change
+the other keys. Use `sandpit settings` or the file. The API can change each key with
 [`PATCH /v1/system/settings/keys`](api.md#keys-of-the-settings-file).
 
 ### The level of the daemon log

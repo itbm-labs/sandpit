@@ -330,6 +330,32 @@ export interface Computer {
 }
 
 /**
+ * ContinueResult tells how the user goes on with a conversation after
+ * ContinueIn.
+ */
+export interface ContinueResult {
+    /**
+     * Sandbox is the ID of the sandbox.
+     */
+    "sandbox": string;
+
+    /**
+     * Had tells that the conversation is from this sandbox and that it is
+     * still there, so ContinueIn copied nothing.
+     */
+    "had": boolean;
+
+    /**
+     * Opens tells that TerminalService.Continue opens this conversation. It
+     * is false when the sandbox ran before, because its agent then has
+     * another conversation open, and when the agent opens a later
+     * conversation of the sandbox. The user must then use the command of the
+     * agent that opens an earlier conversation.
+     */
+    "opens": boolean;
+}
+
+/**
  * DaemonStart is the state of the start of the daemon by this app.
  */
 export interface DaemonStart {
@@ -608,6 +634,13 @@ export interface Job {
     "reused": boolean;
 
     /**
+     * Continue tells that the new sandbox has a conversation of the history,
+     * and that its agent does not run yet: open the agent session with
+     * TerminalService.Continue.
+     */
+    "continue": boolean;
+
+    /**
      * Cancelling tells that the user cancelled the job, and that the job
      * removes what it made.
      */
@@ -882,6 +915,24 @@ export interface McpRemoteRequest {
 }
 
 /**
+ * McpResult is the last known result of an MCP server in a sandbox, with
+ * cleaned text. The error can come from the server.
+ */
+export interface McpResult {
+    /**
+     * State is ready, starting, stopped, failed, needs_login or denied.
+     */
+    "state": string;
+    "tools": number;
+    "error": string;
+
+    /**
+     * At is the time of the result (RFC 3339).
+     */
+    "at": string;
+}
+
+/**
  * McpServer is an MCP server definition for the front end, with cleaned
  * text. It has the names of the headers and of the environment variables
  * of the server, not their values. A definition from an environment file
@@ -1053,6 +1104,12 @@ export interface McpStatus {
      * LastCallAt is the time of the last tool call (RFC 3339), or "".
      */
     "last_call_at": string;
+
+    /**
+     * LastResult is the last known result of a server with the state
+     * stopped, or nil.
+     */
+    "last_result"?: McpResult | null;
 }
 
 /**
@@ -1213,6 +1270,19 @@ export interface SandboxKit {
      * Surface is the permission surface of the kits as sorted lines.
      */
     "surface": string[] | null;
+}
+
+/**
+ * SandboxLogs are the last lines of the logs of a sandbox. The messages are
+ * untrusted data of the sandbox: show them only as text.
+ */
+export interface SandboxLogs {
+    "lines": api$0.SandboxLogEntry[] | null;
+
+    /**
+     * Cut tells that there are earlier lines that the app left out.
+     */
+    "cut": boolean;
 }
 
 /**
@@ -1402,6 +1472,49 @@ export interface TerminalInfo {
      * conversation.
      */
     "resumed": boolean;
+}
+
+/**
+ * Transcript is the text of a conversation.
+ */
+export interface Transcript {
+    "items": TranscriptItem[] | null;
+
+    /**
+     * Earlier is the number of the parts before Items that the app left out.
+     */
+    "earlier": number;
+}
+
+/**
+ * TranscriptItem is one part of a conversation.
+ */
+export interface TranscriptItem {
+    /**
+     * Kind is user, agent, tool, result or note.
+     */
+    "kind": string;
+
+    /**
+     * Time is the time of the part (RFC 3339), or "".
+     */
+    "time"?: string;
+
+    /**
+     * Tool is the name of the tool of a tool call.
+     */
+    "tool"?: string;
+    "text": string;
+
+    /**
+     * Failed tells that a tool gave an error.
+     */
+    "failed"?: boolean;
+
+    /**
+     * Cut is the number of bytes that are not in Text.
+     */
+    "cut"?: number;
 }
 
 /**

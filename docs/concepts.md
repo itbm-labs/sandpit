@@ -933,8 +933,8 @@ gives a certificate error, see
 
 The desktop app is a client of the daemon, as the CLI is. It uses only the
 API of the daemon. It shows the sandboxes, a terminal in a sandbox, the
-changes of a review sandbox, the network policy, the secrets, the
-templates and the settings. Its tray icon shows the approvals and the
+changes of a review sandbox, the conversation history, the usage, the
+network policy, the secrets, the templates and the settings. Its tray icon shows the approvals and the
 agents that wait for you.
 The sandboxes keep running when you close the app.
 

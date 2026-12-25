@@ -52,6 +52,9 @@ You can also see the usage in the [terminal dashboard](tui.md). Press `u`
 in the Sandboxes tab. Press `u` in the details of a sandbox to see only
 that sandbox.
 
+The desktop app has the same numbers on its [Usage](desktop.md#usage)
+screen, with a chart of the tokens of each day.
+
 ## What Sandpit counts
 
 Sandpit reads the answers of these APIs, as JSON, as a stream and as a
@@ -147,7 +150,8 @@ The budget starts again at 2026-12-26 00:00.
 | `--none` | Gives the sandbox no budget, also when the settings have one. |
 | `--reset` | Uses the budget of the settings again. |
 
-With no option, the command shows the budget and its use.
+With no option, the command shows the budget and its use. In the desktop
+app, go to **Usage** and select **Set a budget** beside the sandbox.
 
 Sandpit sends an alert when the sandbox used 80% and 100% of its budget.
 With `block`, the gateway then refuses more requests to the model APIs.

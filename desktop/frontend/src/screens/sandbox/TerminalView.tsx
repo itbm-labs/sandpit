@@ -73,6 +73,8 @@ export interface TerminalViewProps {
   shown: boolean;
   fontSize: number;
   label: string;
+  /** resumeFirst makes the first agent session go on with the last conversation. */
+  resumeFirst?: boolean;
   ref: Ref<TerminalActions>;
   onOpened: (execID: string, number: number) => void;
   onStatus: (s: Status) => void;
@@ -98,7 +100,7 @@ const matches = {
   activeMatchColorOverviewRuler: "#ffc24d",
 };
 
-export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize, label, ref, onOpened, onStatus, onTitle, onFont, onLeave }: TerminalViewProps) {
+export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize, label, resumeFirst = false, ref, onOpened, onStatus, onTitle, onFont, onLeave }: TerminalViewProps) {
   const box = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<() => void>(() => undefined);
@@ -115,7 +117,7 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
   const afterFail = useRef(false);
   // resume tells that the next agent session goes on with the last
   // conversation of the agent.
-  const resume = useRef(false);
+  const resume = useRef(resumeFirst);
   const [wanted, setWanted] = useState(true);
   const [generation, setGeneration] = useState(0);
   const [status, setStatus] = useState<Status>({ state: "idle", detail: {} });

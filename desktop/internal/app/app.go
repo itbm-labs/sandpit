@@ -638,6 +638,7 @@ func boundServices(set *services.Set) []application.Service {
 		application.NewServiceWithOptions(set.Display, o),
 		application.NewServiceWithOptions(set.Job, o),
 		application.NewServiceWithOptions(set.Usage, o),
+		application.NewServiceWithOptions(set.History, o),
 	}
 }
 
@@ -1048,6 +1049,12 @@ func (w *wiring) Text() (string, bool) {
 	return app.Clipboard.Text()
 }
 
+// SetText puts a text into the clipboard, for HistoryService.Copy.
+func (w *wiring) SetText(text string) bool {
+	app, _ := w.get()
+	return app != nil && app.Clipboard.SetText(text)
+}
+
 // PickFolder shows a native dialog that selects one folder.
 func (w *wiring) PickFolder(_ context.Context, title string) (string, error) {
 	app, win := w.get()
@@ -1072,6 +1079,32 @@ func (w *wiring) PickFile(_ context.Context, title string) (string, error) {
 		dlg.AttachToWindow(win)
 	}
 	return dlg.PromptForSingleSelection()
+}
+
+// SaveFile shows a native dialog that selects the path of a new file. The
+// dialog asks before it replaces a file, or SaveFile asks itself.
+func (w *wiring) SaveFile(ctx context.Context, title, name string) (string, error) {
+	app, win := w.get()
+	if app == nil {
+		return "", errNotStarted
+	}
+	dlg := app.Dialog.SaveFile()
+	dlg.SetOptions(&application.SaveFileDialogOptions{Title: title, Filename: name, CanCreateDirectories: true})
+	if win != nil {
+		dlg.AttachToWindow(win)
+	}
+	path, err := dlg.PromptForSingleSelection()
+	if err != nil || path == "" || saveDialogAsks {
+		return path, err
+	}
+	if _, err := os.Lstat(path); errors.Is(err, os.ErrNotExist) {
+		return path, nil
+	}
+	yes, err := w.Confirm(ctx, "Replace the file", "The file "+security.CleanText(path, 4096)+" exists. Do you want to replace it?", "Replace")
+	if err != nil || !yes {
+		return "", err
+	}
+	return path, nil
 }
 
 // ShowMain shows the main window at a route of the front end. The route is

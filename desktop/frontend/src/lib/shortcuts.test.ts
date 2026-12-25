@@ -38,8 +38,8 @@ describe("shortcutOf", () => {
     expect(press({ key: ",", ctrlKey: true })).toEqual({ do: "settings" });
     expect(press({ key: "1", code: "Digit1", ctrlKey: true })).toEqual({ do: "screen", screen: 1 });
     expect(press({ key: "6", code: "Numpad6", ctrlKey: true })).toEqual({ do: "screen", screen: 6 });
-    expect(press({ key: "8", code: "Digit8", ctrlKey: true })).toEqual({ do: "screen", screen: 8 });
-    expect(press({ key: "9", code: "Digit9", ctrlKey: true })).toBeNull();
+    expect(press({ key: "9", code: "Digit9", ctrlKey: true })).toEqual({ do: "screen", screen: 9 });
+    expect(press({ key: "0", code: "Digit0", ctrlKey: true })).toBeNull();
     expect(press({ key: "/" })).toEqual({ do: "filter" });
     expect(press({ key: "?", shiftKey: true })).toEqual({ do: "help" });
     expect(press({ key: "k" })).toBeNull();

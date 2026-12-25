@@ -339,10 +339,9 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
       <td className="nowrap">
         {job ? <JobState job={job} /> : isBusy ? <span className="badge info">{busy}…</span> : <StateBadge state={sb.state} detail={sb.error} />}
         {job ? null : (
-          <>
-            {" "}
-            <AgentBadge sandbox={sb} />
-          </>
+          <div className="agent-line">
+            <AgentBadge sandbox={sb} since />
+          </div>
         )}
       </td>
       {columns.includes("cpu") ? (

@@ -364,6 +364,7 @@ describe("the list of the Sandboxes screen", () => {
     const state = screen.getByRole("combobox", { name: "Show the sandboxes with this state" });
     expect(Array.from(state.querySelectorAll("option")).map((o) => o.textContent)).toEqual([
       "All states (4)",
+      "Agent waits for you (1)",
       "Running (2)",
       "Stopped (1)",
       "Error (1)",

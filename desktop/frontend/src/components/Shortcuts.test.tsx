@@ -34,11 +34,11 @@ describe("the shortcuts of the shell", () => {
   it("go to the screens and to the settings", async () => {
     await shell();
     const seen: string[] = [];
-    for (const n of ["1", "2", "3", "4", "5", "6", "7", "8"]) {
+    for (const n of ["1", "2", "3", "4", "5", "6", "7", "8", "9"]) {
       ctrl(n);
       seen.push(window.location.hash);
     }
-    expect(seen).toEqual(["#/sandboxes", "#/policy", "#/approvals", "#/secrets", "#/mcp", "#/templates", "#/kits", "#/settings"]);
+    expect(seen).toEqual(["#/sandboxes", "#/history", "#/usage", "#/policy", "#/approvals", "#/secrets", "#/mcp", "#/templates", "#/kits"]);
     ctrl("1");
     ctrl(",");
     expect(window.location.hash).toBe("#/settings");

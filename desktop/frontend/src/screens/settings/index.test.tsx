@@ -23,7 +23,7 @@ describe("Settings screen", () => {
   it("shows the list of the parts and the first part", async () => {
     renderPart();
     const tabs = screen.getAllByRole("link").map((a) => a.textContent);
-    expect(tabs).toEqual(["Daemon", "Remote access", "Defaults", "Plug-ins", "Approvals", "App", "Updates", "Daemon log", "Event sinks", "Doctor"]);
+    expect(tabs).toEqual(["Daemon", "Remote access", "Defaults", "Plug-ins", "History", "Approvals", "Notifications", "App", "Updates", "Daemon log", "Event sinks", "Doctor"]);
     expect(screen.getByTestId("settings-tab-daemon").getAttribute("aria-current")).toBe("page");
     expect(screen.getByTestId("settings-tab-log").getAttribute("href")).toBe("#/settings/log");
     expect(await screen.findByTestId("settings-daemon")).toBeTruthy();
@@ -46,6 +46,9 @@ describe("Daemon part", () => {
     expect(part.textContent).toContain("/home/dev/.local/state/sandpit/sandpitd.log");
     expect(screen.getByTestId("daemon-service").dataset.installed).toBe("yes");
     expect(part.textContent).toContain("systemd user service");
+    const disk = screen.getByTestId("daemon-disk").textContent;
+    expect(disk).toContain("Kit volumes1020 MiB");
+    expect(disk).toMatch(/History5\.\d+ MiB \(not in the total\)/);
     expect(mockCalls("SystemService.ServiceStatus").length).toBeGreaterThan(0);
   });
 

@@ -4,6 +4,7 @@
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { continueNext, continues } from "../../lib/continue.ts";
 import type { api } from "../../lib/services.ts";
 import { mockCalls, mockState } from "../../mock/index.ts";
 import { FakeFitAddon, FakeSearchAddon, FakeTerminal } from "../../mock/xterm.ts";
@@ -69,6 +70,15 @@ describe("Terminal tab", () => {
     await connected();
     expect(mockCalls("TerminalService.Open").map((c) => c.args)).toEqual([["sb-7f3a9c", "agent", 80, 24]]);
     expect(screen.getByTestId("terminal-status").textContent).toBe("Connected to the agent session.");
+  });
+
+  it("goes on with a conversation that the user continued from the history", async () => {
+    continueNext("sb-7f3a9c");
+    render(<TerminalTab sandbox={sandbox("sb-7f3a9c")} busy={false} onStart={() => undefined} onStartToContinue={notStarted} />);
+    await connected();
+    expect(mockCalls("TerminalService.Continue").map((c) => c.args)).toEqual([["sb-7f3a9c", 80, 24]]);
+    expect(mockCalls("TerminalService.Open")).toEqual([]);
+    expect(continues("sb-7f3a9c")).toBe(false);
   });
 
   // The search addon only reads the output of the terminal.

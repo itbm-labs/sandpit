@@ -10,7 +10,8 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, startDaemon, useDaemon } from "../../lib/daemon.ts";
 import type { AppError } from "../../lib/errors.ts";
 import { formatBytes } from "../../lib/format.ts";
-import { type api, type DaemonState, type ServiceStatus, SystemService } from "../../lib/services.ts";
+import { href } from "../../lib/router.ts";
+import { type api, type DaemonState, HistoryService, type ServiceStatus, SystemService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
 import { ServiceKindText } from "./model.ts";
 import { registerSection } from "./sections.ts";
@@ -30,6 +31,7 @@ export function DaemonSection() {
   const [state, setState] = useState<DaemonState | null>(null);
   const [info, setInfo] = useState<api.SystemInfo | null>(null);
   const [disk, setDisk] = useState<api.DiskUsage | null>(null);
+  const [history, setHistory] = useState<number | null>(null);
   const [service, setService] = useState<ServiceStatus | null>(null);
   const [serviceError, setServiceError] = useState<AppError | null>(null);
   const [failure, setFailure] = useState<{ title: string; error: AppError } | null>(null);
@@ -52,12 +54,14 @@ export function DaemonSection() {
     setService(svc.value ?? null);
     setServiceError(svc.error ?? null);
     if (st.value?.connected) {
-      const [i, d] = await Promise.all([attempt(SystemService.Info()), attempt(SystemService.DiskUsage())]);
+      const [i, d, h] = await Promise.all([attempt(SystemService.Info()), attempt(SystemService.DiskUsage()), attempt(HistoryService.List())]);
       if (!live.current) {
         return;
       }
       setInfo(i.value ?? null);
       setDisk(d.value ?? null);
+      // An old daemon has no history.
+      setHistory(h.error ? null : (h.value ?? []).reduce((n, e) => n + e.size_bytes, 0));
     } else {
       setInfo(null);
       setDisk(null);
@@ -134,6 +138,7 @@ export function DaemonSection() {
   };
 
   const connected = state?.connected ?? daemon.connected;
+  const volumeTotal = (disk?.volumes ?? []).reduce((n, v) => n + (v.bytes ?? 0), 0);
   const sandboxTotal = (disk?.sandboxes ?? []).reduce((n, s) => n + (s.bytes ?? 0), 0);
 
   return (
@@ -282,6 +287,14 @@ export function DaemonSection() {
             <dd>{formatBytes(disk.templates_bytes)}</dd>
             <dt>Sandboxes</dt>
             <dd>{formatBytes(sandboxTotal)}</dd>
+            {volumeTotal > 0 ? (
+              <>
+                <dt>Kit volumes</dt>
+                <dd>
+                  {formatBytes(volumeTotal)} <a href={href("/kits")}>Show</a>
+                </dd>
+              </>
+            ) : null}
             {disk.mirror_bytes ? (
               <>
                 <dt>Mirror</dt>
@@ -290,6 +303,14 @@ export function DaemonSection() {
             ) : null}
             <dt>Total</dt>
             <dd>{formatBytes(disk.total_bytes)}</dd>
+            {history !== null ? (
+              <>
+                <dt>History</dt>
+                <dd>
+                  {formatBytes(history)} <span className="muted">(not in the total)</span> <a href={href("/history")}>Show</a>
+                </dd>
+              </>
+            ) : null}
           </dl>
         </>
       ) : null}

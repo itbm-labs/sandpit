@@ -1572,6 +1572,67 @@ export interface GuardInfo {
 }
 
 /**
+ * HistoryEntry A conversation of an agent that the daemon keeps on the host. The
+ * title, the time of the start and the number of the messages come
+ * from the sandbox, so they are untrusted.
+ */
+export interface HistoryEntry {
+    "agent": string;
+
+    /**
+     * CanContinue True when the command of the agent that continues the last
+     * conversation can open this one. It is false for a conversation
+     * of another folder of the sandbox, and for one that Claude Code
+     * made with no terminal.
+     */
+    "can_continue": boolean;
+    "id": string;
+
+    /**
+     * Messages The number of the messages of the user and of the agent.
+     */
+    "messages"?: number | null;
+
+    /**
+     * Sandbox The name of the sandbox. The sandbox can be removed already.
+     */
+    "sandbox": string;
+    "sandbox_id": string;
+
+    /**
+     * SavedAt The time when the daemon got the last change. The limit `history.max_age` counts from here.
+     */
+    "saved_at": string;
+
+    /**
+     * Session The ID that the agent gave to the conversation.
+     */
+    "session": string;
+    "size_bytes": number;
+    "started_at"?: string | null;
+
+    /**
+     * Title The title that the agent gave, or the first line of the first message. Sandpit removed the control characters.
+     */
+    "title"?: string | null;
+
+    /**
+     * Transcript True when `getHistoryTranscript` can show the conversation.
+     */
+    "transcript": boolean;
+
+    /**
+     * UpdatedAt The last change in the sandbox.
+     */
+    "updated_at": string;
+
+    /**
+     * Workspace The workspace path of the sandbox on the host.
+     */
+    "workspace"?: string | null;
+}
+
+/**
  * HostMount A folder on the host that the daemon keeps for a kit (`host-mount@1`). A kit never names a host path.
  */
 export interface HostMount {
@@ -4699,6 +4760,44 @@ export interface SandboxKitSummary {
 }
 
 /**
+ * SandboxLogEntry defines model for SandboxLogEntry.
+ */
+export interface SandboxLogEntry {
+    /**
+     * Message One line of text with no control characters.
+     */
+    "message": string;
+
+    /**
+     * Source `agent`: the output of the agent session. `helper`: the log of the
+     * helper process, which runs the sandbox on the host.
+     */
+    "source": SandboxLogSource;
+
+    /**
+     * Time Not set when the line has no time.
+     */
+    "time"?: string | null;
+}
+
+/**
+ * SandboxLogSource `agent`: the output of the agent session. `helper`: the log of the
+ * helper process, which runs the sandbox on the host.
+ */
+export enum SandboxLogSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SandboxLogSource.
+     */
+    LogSourceAgent = "agent",
+    LogSourceHelper = "helper",
+};
+
+/**
  * SandboxPending Settings of an update that wait for the next start of the sandbox. A
  * field that is not set does not change. `resources` has only the limits
  * that change. `mounts` and `shadows` have the full new lists, and
@@ -5167,6 +5266,113 @@ export interface Service {
      */
     "login_methods"?: SecretLoginMethod[] | null;
     "name": string;
+}
+
+/**
+ * Setting One key of the settings file, or one entry of a map such as `agents.claude`.
+ */
+export interface Setting {
+    /**
+     * Applies When a change applies: `at once`, `to new sandboxes`, `at the next start of a sandbox` or `after a restart of the daemon`.
+     */
+    "applies": string;
+
+    /**
+     * Default The default value, as JSON. Null for an entry of a map.
+     */
+    "default": any;
+
+    /**
+     * DefaultSummary The default value on one line.
+     */
+    "default_summary": string;
+    "description": string;
+
+    /**
+     * HostOnly True when only a client on the computer of the daemon can change the key.
+     */
+    "host_only": boolean;
+
+    /**
+     * Key The name with its parents, for example `approvals.timeout`.
+     */
+    "key": string;
+
+    /**
+     * Note More about the value, for example what the organisation policy permits.
+     */
+    "note"?: string | null;
+
+    /**
+     * Parent The key of the map, for an entry of a map. The list has the map and its entries.
+     */
+    "parent"?: string | null;
+
+    /**
+     * Source Where the value comes from. `organisation`: the organisation
+     * policy does not permit the value of the file or the default.
+     * `environment`: a variable of the daemon, for example
+     * `HTTPS_PROXY`. `system`: the settings of the operating system,
+     * for the proxy.
+     */
+    "source": SettingSource;
+
+    /**
+     * Summary The value on one line. For a list of entries, only the names.
+     */
+    "summary": string;
+
+    /**
+     * Text The value as text. A list has one item on each line. A map and a
+     * list of entries are YAML.
+     */
+    "text": string;
+
+    /**
+     * Type The type of the value: `true or false`, `number`, `size`, `duration`, `text`, `rate limit`, `list`, `list of entries` or `map`. A later version can add types.
+     */
+    "type": string;
+
+    /**
+     * Value The value in use, as JSON. Null for an entry that a map does not have.
+     */
+    "value": any;
+}
+
+/**
+ * SettingSource Where the value comes from. `organisation`: the organisation
+ * policy does not permit the value of the file or the default.
+ * `environment`: a variable of the daemon, for example
+ * `HTTPS_PROXY`. `system`: the settings of the operating system,
+ * for the proxy.
+ */
+export enum SettingSource {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for SettingSource.
+     */
+    SettingSourceDefault = "default",
+    SettingSourceEnvironment = "environment",
+    SettingSourceFile = "file",
+    SettingSourceOrganisation = "organisation",
+    SettingSourceSystem = "system",
+};
+
+/**
+ * SettingValue defines model for SettingValue.
+ */
+export interface SettingValue {
+    "key": string;
+
+    /**
+     * Values One value as text, for example `8GiB`, or the items of a list. A
+     * list or a map can also be one value in YAML or JSON.
+     */
+    "values": string[] | null;
 }
 
 /**

@@ -194,9 +194,11 @@ desktop. To select a theme, open **Settings** > **App**.
 
 The **Sandboxes** screen lists all sandboxes, with their agent, workspace,
 backend, state and resource use. For a running sandbox, the state also
-tells what the agent does, for example **Waits for permission** (see
-[Agent status and notifications](agent-status.md)). Point to it to see the
-message of the agent. Each row has buttons to open a terminal,
+tells what the agent does and for how long, for example **Waits for
+permission** 3 min (see [Agent status and notifications](agent-status.md)).
+Point to it to see the message of the agent. The number beside
+**Sandboxes** in the bar on the left side is the number of the agents that
+wait for you. Each row has buttons to open a terminal,
 to start or stop the sandbox, and a **More** menu. The menu opens the
 workspace folder, opens the sandbox in an editor (see
 [Open a sandbox in an editor](#open-a-sandbox-in-an-editor)), or removes
@@ -206,9 +208,11 @@ To find a sandbox in a long list:
 
 - Type a part of its name, agent, folder, backend or state in the filter
   above the list. With more words, a sandbox must have each word.
-- Select a state next to the filter, for example **Running**.
+- Select a state next to the filter, for example **Running**. Select
+  **Agent waits for you** to see only the sandboxes that need an answer.
 - Select the title of a column to sort the list. Select it again to change
-  the direction.
+  the direction. With **State**, the agents that wait for you are first. The
+  agent that waits for the longest time is at the top.
 
 To start, stop or remove more than one sandbox:
 
@@ -393,7 +397,9 @@ tabs:
   Select **Open** beside a port to open the port in your browser. The app
   counts the bytes of a connection when the connection ends. The charts
   start when the app starts, and have a gap for the time that the daemon
-  did not run.
+  did not run. The tab also shows the tokens, the estimated cost and the
+  budget of the sandbox. Select **All numbers** to open them on the
+  [Usage](#usage) screen.
 - **Display**: only for a sandbox with a display. The tab shows the
   screen of the sandbox, and sends your keyboard and mouse to it (see
   [The Display tab](#the-display-tab)).
@@ -402,13 +408,16 @@ tabs:
 - **Changes**: only for a sandbox in review mode. The tab shows the
   changes in the review copy of the workspace (see
   [The Changes tab](#the-changes-tab)).
+- **Logs**: the output of the agent and the log of the helper of the sandbox
+  (see [The Logs tab](#the-logs-tab)).
 - **Settings**: the details of the sandbox, its published ports, its
   rules, its secrets and its MCP servers (see
   [MCP servers in a sandbox](#mcp-servers-in-a-sandbox)). For a sandbox
   with kits, the tab also shows the kits, the kit phase, the kept data of
   an earlier sandbox and the permissions of the kits (see [Kits](#kits)).
 
-When a sandbox does not work, the screen shows the reason above the tabs.
+When a sandbox does not work, the screen shows the reason above the tabs,
+with a link to its logs.
 
 ![The Overview tab of a sandbox](images/desktop/overview.png)
 
@@ -572,6 +581,96 @@ template has no VNC server. The note shows the error of the sandbox. The
 sandbox tries again to start the display, and the tab connects when the
 display is ready.
 
+#### The Logs tab
+
+The tab shows the last 1000 lines of `sandpit logs`. It also works after the
+sandbox stopped or failed.
+
+- Select **Agent** to see only the output of the agent. Select **Helper** to
+  see only the log of the program that runs the sandbox. When a sandbox does
+  not start, look at the lines of the helper.
+- Type a text in the search field to see only the lines with this text.
+- **Follow the new lines** reads the logs again each 2 seconds. Clear it to
+  read a part of the output.
+- **Copy** copies the lines that the tab shows. **Save** writes all lines to
+  a file.
+
+The output can have secrets, for example when a command prints a password.
+Read the lines before you share them.
+
+### History
+
+The **History** screen shows the conversations that Sandpit kept from your
+sandboxes, also after you removed the sandbox. See
+[Conversation history](history.md).
+
+To find a conversation, type a part of its title, its folder or its agent.
+You can also select an agent next to the search field.
+
+Select the title of a conversation to read it. The page shows your messages
+and the messages of the agent. The calls of the tools are closed. Select a
+call to see its input and its result. Select **Show more** to see all of a
+long text. The app can show the conversations of Claude Code and Codex. For
+the other agents, you can export the files.
+
+- **Copy** copies the conversation as Markdown.
+- **Export** writes the conversation to a file: as Markdown, or as a tar
+  archive with the original files of the agent.
+- **Delete** removes the conversation from the history. To remove more than
+  one, select the boxes in the list, and select **Delete** above the list.
+
+To continue a conversation:
+
+1. Select **Continue in a sandbox**, or **Continue** in the list.
+2. Select where the agent continues:
+
+   - **A new sandbox** makes a sandbox with the same agent in the same
+     folder. When you have a sandbox for this agent and this folder already,
+     give the new one a name.
+   - **A sandbox that exists** copies the conversation to a sandbox with
+     the same agent and with no kits. Sandpit starts the sandbox when it is
+     stopped. You can also select the sandbox that the conversation is from.
+     It still has the conversation, so Sandpit copies nothing.
+
+3. Select **Continue**. The terminal of the sandbox opens with the
+   conversation.
+
+In these cases, the terminal does not open with the conversation:
+
+- The sandbox runs already. The app does not stop its agent.
+- The conversation is from this sandbox, and it is not the last one there.
+
+The app then tells you how to open the conversation, for example with
+`/resume`.
+
+To set the limits of the history or to turn it off, go to **Settings** >
+**History**. See [Settings and limits](history.md#settings-and-limits).
+
+### Usage
+
+The **Usage** screen shows the tokens and the estimated cost of the agents.
+See [Tokens, cost and budgets](usage.md).
+
+- Select a period: today, the last 7 days, the last 30 days or all time.
+- The chart shows the tokens of each day. Point to a bar to see its number.
+- **Details** has one line for each sandbox, agent, model or day.
+- To see only one sandbox, select it at the top of the screen.
+
+Sandpit has no built-in prices. When a model has no price, the screen tells
+you how to add it. See [Prices](usage.md#prices).
+
+**Budgets** shows the used part of the budget of each sandbox. To set a
+budget:
+
+1. Select **Set a budget** or **Change** beside the sandbox.
+2. Type the largest number of tokens, for example `20M`, or the largest
+   estimated cost.
+3. Select when the budget starts again, and what happens when it is used up.
+4. Select **Save**.
+
+**No budget** removes the limit of this sandbox. **Use the settings** uses
+the budget of `settings.yaml` again. See [Budgets](usage.md#budgets).
+
 ### Network policy
 
 The **Network policy** screen shows the preset and the global rules. Use it
@@ -658,6 +757,10 @@ also reads the policy again when the daemon sends a change event.
   In **Defaults**, **Give the sandboxes a copy of my agent configuration**
   changes the setting `agent_config` (see
   [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent)).
+  **History** has the limits of the [conversation history](history.md), and
+  **Notifications** has the events that show a notification (see
+  [Notifications](#notifications)). In **Daemon**, **Disk use** shows the
+  size of the templates, the sandboxes, the volumes of kits and the history.
 
 ![The Secrets screen](images/desktop/secrets.png)
 
@@ -945,7 +1048,8 @@ The **Settings** tab of a sandbox shows the MCP servers of the sandbox.
 The section shows the address of the gateway in the sandbox. For each
 server, it shows the scope, the transport, the state, the number of
 tools, the time of the last call and the last error. A stdio server
-also shows its helper sandbox.
+also shows its helper sandbox. A server that does not run shows its last
+result, for example "Last result: Ready, 4 tools, 5 min ago".
 
 - Select **Turn off** to turn off a server for this sandbox only. For a
   server of all sandboxes, the app adds a turned-off copy to the scope of
@@ -975,7 +1079,7 @@ These keys work in the main window. On macOS, press Cmd in place of Ctrl.
 | --- | --- |
 | Ctrl+K | Find a sandbox, a screen or an action. |
 | Ctrl+N | Make a new sandbox. |
-| Ctrl+1 to Ctrl+8 | Go to a screen of the bar on the left side. |
+| Ctrl+1 to Ctrl+9 | Go to a screen of the bar on the left side. |
 | Ctrl+, | Open the settings. |
 | / | Go to the filter of the **Sandboxes** screen. |
 | ? | Show the list of the shortcuts. |
@@ -1161,8 +1265,9 @@ one summary notification and no notification for each request.
 The app also shows a notification when an agent waits for you, and when it
 finished or failed. A click on it shows the terminal of the sandbox. The
 notification of a wait goes away when the agent goes on. While the app
-runs, the daemon shows no notification itself. To select the events, use
-the key `notifications.events` in `settings.yaml`. See
+runs, the daemon shows no notification itself. To select the events, go to
+**Settings** > **Notifications**. The choice also applies to the
+notifications of the daemon and of the terminals. See
 [Agent status and notifications](agent-status.md#notifications).
 
 The notification shows the text from the sandbox as plain text. When the
@@ -1264,8 +1369,15 @@ With no tray, the app works without the icon:
 - The page of the app cannot read the clipboard of your computer. **Paste**
   in the menu of a terminal shows the text in a native dialog first, and
   the page gets the text only when you confirm it. **Copy** writes only a
-  text that the page shows. A command in a terminal cannot read or write
-  the clipboard.
+  text that the page shows, or the conversation of the history that the page
+  shows. A command in a terminal cannot read or write the clipboard.
+- The app shows a conversation of the history and the logs of a sandbox only
+  as plain text, with no links and no pictures. It removes the control
+  characters. You select the file of an export in a native dialog, and only
+  your user can read the file.
+- The page can change only the settings of the history and of the
+  notifications in `settings.yaml` by their keys. None of these keys names a
+  program, a file or a host.
 - **Open** beside a published port gives the app only the numbers of the
   port. The app makes the address from the list of the daemon.
 - The app keeps the last 10 folders of your new sandboxes in the file

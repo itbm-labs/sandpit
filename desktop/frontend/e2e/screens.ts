@@ -36,7 +36,13 @@ export const screenCases: readonly ScreenCase[] = [
   { name: "sandbox changes", url: `/#/sandboxes/${review}/diff`, ready: "change-row", open: (p) => openChange(p, "Unified") },
   { name: "sandbox changes, split", url: `/#/sandboxes/${review}/diff`, ready: "change-row", open: (p) => openChange(p, "Split") },
   { name: "sandbox changes, binary file", url: `/#/sandboxes/${review}/diff`, ready: "change-row" },
+  { name: "sandbox logs", url: `/#/sandboxes/${direct}/logs`, ready: "logs-line" },
   { name: "sandbox settings", url: `/#/sandboxes/${direct}/settings`, ready: "sandbox-mcp-row" },
+  { name: "history", url: "/#/history", ready: "history-row" },
+  { name: "conversation", url: "/#/history/3f9a2c41d0be", ready: "talk", open: (p) => p.getByTestId("talk-tool").first().locator("summary").click() },
+  { name: "continue a conversation", url: "/#/history/3f9a2c41d0be", ready: "talk", open: (p) => p.getByRole("button", { name: "Continue in a sandbox" }).click() },
+  { name: "usage", url: "/#/usage", ready: "usage-row" },
+  { name: "budget", url: "/#/usage", ready: "budget-row", open: (p) => p.getByTestId("budget-row").first().getByRole("button").click() },
   { name: "network policy", url: "/#/policy", ready: "global-rule", open: (p) => p.getByTestId("show-preset").check() },
   { name: "approvals", url: "/#/approvals", ready: "screen-approvals" },
   { name: "secrets", url: "/#/secrets", ready: "service-row" },
@@ -44,7 +50,7 @@ export const screenCases: readonly ScreenCase[] = [
   { name: "templates", url: "/#/templates", ready: "template-row" },
   { name: "save a sandbox", url: "/#/templates", ready: "template-row", open: (p) => p.getByRole("button", { name: "Save a sandbox" }).click() },
   { name: "kits", url: "/#/kits", ready: "kit-row" },
-  ...["daemon", "remote", "defaults", "plugins", "approvals", "app", "updates", "log", "sinks", "doctor"].map((id) => ({
+  ...["daemon", "remote", "defaults", "plugins", "history", "approvals", "notifications", "app", "updates", "log", "sinks", "doctor"].map((id) => ({
     name: `settings ${id}`,
     url: `/#/settings/${id}`,
     ready: `settings-tab-${id}`,

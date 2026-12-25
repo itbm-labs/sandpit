@@ -20,7 +20,7 @@ import { cloneWork } from "../../lib/clone.ts";
 import { type AppError, toAppError } from "../../lib/errors.ts";
 import { formatBytes, formatTime, plural } from "../../lib/format.ts";
 import { href } from "../../lib/router.ts";
-import { type api, McpService, type McpStatus, NetworkService, SandboxService, type SandboxMcp, SecretService } from "../../lib/services.ts";
+import { type api, type McpResult, McpService, type McpStatus, NetworkService, SandboxService, type SandboxMcp, SecretService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { removeBlock, ruleHosts, ruleRequests, sourceLabel } from "../policy/model.ts";
 import { mcpStateBadge, mcpStatusID, transportText } from "../mcp/model.ts";
@@ -495,6 +495,21 @@ function McpStateCell({ state }: { state: string }) {
   return <span className={`badge ${b.tone}`}>{b.text}</span>;
 }
 
+/** LastResult shows what the gateway knew of a server before it stopped. */
+function LastResult({ result: r }: { result: McpResult }) {
+  return (
+    <span className="cell-wrap sub muted" data-testid="sandbox-mcp-last">
+      Last result: {(mcpStateBadge(r.state)?.text ?? cleanText(r.state, 32)) || "not known"}
+      {r.state === "ready" ? `, ${plural(r.tools, "tool", "tools")}` : ""}, <Ago value={r.at} />
+      {r.error ? (
+        <>
+          . <Untrusted value={r.error} max={Limits.message} />
+        </>
+      ) : null}
+    </span>
+  );
+}
+
 /** needsTab tells if the MCP servers screen can fix the state of a server. */
 function needsTab(s: McpStatus): boolean {
   return s.state === "needs_approval" || s.state === "needs_login" || (s.state === "disabled" && s.scope === GlobalScope);
@@ -622,6 +637,7 @@ function McpSection({ sandbox }: { sandbox: api.Sandbox }) {
                       <Untrusted value={s.error} max={Limits.message} />
                     </span>
                   ) : null}
+                  {s.last_result && s.state === "stopped" ? <LastResult result={s.last_result} /> : null}
                 </td>
                 <td className="num">{s.state === "ready" ? s.tools : <span className="muted">-</span>}</td>
                 <td>

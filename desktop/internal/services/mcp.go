@@ -175,6 +175,20 @@ type McpStatus struct {
 	Error string `json:"error"`
 	// LastCallAt is the time of the last tool call (RFC 3339), or "".
 	LastCallAt string `json:"last_call_at"`
+	// LastResult is the last known result of a server with the state
+	// stopped, or nil.
+	LastResult *McpResult `json:"last_result,omitempty"`
+}
+
+// McpResult is the last known result of an MCP server in a sandbox, with
+// cleaned text. The error can come from the server.
+type McpResult struct {
+	// State is ready, starting, stopped, failed, needs_login or denied.
+	State string `json:"state"`
+	Tools int    `json:"tools"`
+	Error string `json:"error"`
+	// At is the time of the result (RFC 3339).
+	At string `json:"at"`
 }
 
 // McpTool is a tool of an MCP server, with cleaned text. The name and
@@ -800,6 +814,14 @@ func cleanSandboxMcp(m *api.SandboxMcp) *SandboxMcp {
 		}
 		if st.LastCallAt != nil && !st.LastCallAt.IsZero() {
 			cs.LastCallAt = st.LastCallAt.UTC().Format(time.RFC3339)
+		}
+		if r := st.LastResult; r != nil {
+			cs.LastResult = &McpResult{
+				State: ts.text(string(r.State), maxMcpWord),
+				Tools: max(r.Tools, 0),
+				Error: ts.text(deref(r.Error), maxMcpError),
+				At:    r.At.UTC().Format(time.RFC3339),
+			}
 		}
 		if !ts.ok {
 			out.MoreServers++

@@ -2,6 +2,7 @@
 // The view stays while the user goes to another screen and comes back.
 
 import { useSyncExternalStore } from "react";
+import { agentText, agentWaits } from "../../components/AgentBadge.tsx";
 import type { JobItem } from "../../lib/jobs.ts";
 import { jobName } from "../../lib/jobs.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
@@ -33,11 +34,12 @@ export function columnsFor(width: number): SortKey[] {
 }
 
 /** StateFilter selects the sandboxes by their state. */
-export type StateFilter = "all" | "running" | "stopped" | "error";
+export type StateFilter = "all" | "waiting" | "running" | "stopped" | "error";
 
 /** StateFilters are the choices of the state filter, in order. */
 export const StateFilters: ReadonlyArray<{ value: StateFilter; label: string }> = [
   { value: "all", label: "All states" },
+  { value: "waiting", label: "Agent waits for you" },
   { value: "running", label: "Running" },
   { value: "stopped", label: "Stopped" },
   { value: "error", label: "Error" },
@@ -112,8 +114,11 @@ function stateOf(sb: api.Sandbox): StateFilter | null {
 
 /** countStates returns the number of sandboxes of each choice of the state filter. */
 export function countStates(rows: readonly SandboxRow[]): Record<StateFilter, number> {
-  const n: Record<StateFilter, number> = { all: rows.length, running: 0, stopped: 0, error: 0 };
+  const n: Record<StateFilter, number> = { all: rows.length, waiting: 0, running: 0, stopped: 0, error: 0 };
   for (const r of rows) {
+    if (agentWaits(r.sandbox)) {
+      n.waiting++;
+    }
     const s = stateOf(r.sandbox);
     if (s) {
       n[s]++;
@@ -133,7 +138,7 @@ function hasWords(texts: readonly unknown[], query: string): boolean {
 
 /** matches tells if the text of the filter finds a sandbox. */
 export function matches(sb: api.Sandbox, query: string): boolean {
-  return hasWords([sb.name, sb.agent, hostFolder(sb), sb.backend, sb.state, sb.mode, sb.id], query);
+  return hasWords([sb.name, sb.agent, hostFolder(sb), sb.backend, sb.state, sb.mode, sb.id, agentText(sb)?.label], query);
 }
 
 /** jobMatches tells if the view shows the row of a job. A job has no state of a sandbox. */
@@ -149,7 +154,7 @@ export function nextSort(v: ListView, key: SortKey): Pick<ListView, "sort" | "do
   return v.sort === key ? { sort: key, down: !v.down } : { sort: key, down: firstDown.has(key) };
 }
 
-function valueOf(r: SandboxRow, key: SortKey): string | number | null {
+function valueOf(r: SandboxRow, key: Exclude<SortKey, "state">): string | number | null {
   const sb = r.sandbox;
   switch (key) {
     case "name":
@@ -160,8 +165,6 @@ function valueOf(r: SandboxRow, key: SortKey): string | number | null {
       return hostFolder(sb) || null;
     case "backend":
       return sb.backend;
-    case "state":
-      return String(sb.state);
     case "cpu":
       return r.cpu_percent ?? null;
     case "memory":
@@ -169,8 +172,41 @@ function valueOf(r: SandboxRow, key: SortKey): string | number | null {
   }
 }
 
+// The order of the State column: the sandboxes that need the user come
+// first, then the ones that work, and then the ones that do not run.
+const agentOrder: readonly string[] = ["waiting-permission", "waiting-input", "failed", "finished", "working", "starting", "idle"];
+const stateOrder: readonly string[] = ["running", "starting", "creating", "stopping", "stopped"];
+
+function stateRank(sb: api.Sandbox): number {
+  const state = String(sb.state);
+  if (state === "error") {
+    return 2.5;
+  }
+  const agent = agentText(sb);
+  if (agent) {
+    return agentOrder.indexOf(agent.state);
+  }
+  const at = stateOrder.indexOf(state);
+  return agentOrder.length + (at < 0 ? stateOrder.length : at);
+}
+
+function compareStates(a: api.Sandbox, b: api.Sandbox): number {
+  const n = stateRank(a) - stateRank(b);
+  if (n !== 0) {
+    return n;
+  }
+  // The agent that waits for the longest time comes first.
+  const x = Date.parse(String(a.agent_status?.since ?? ""));
+  const y = Date.parse(String(b.agent_status?.since ?? ""));
+  return agentWaits(a) && Number.isFinite(x) && Number.isFinite(y) ? x - y : 0;
+}
+
 /** compareRows compares two rows by a column. A row with no value comes last in each order. */
 function compareRows(a: SandboxRow, b: SandboxRow, v: ListView): number {
+  if (v.sort === "state") {
+    const n = compareStates(a.sandbox, b.sandbox);
+    return v.down ? -n : n;
+  }
   const x = valueOf(a, v.sort);
   const y = valueOf(b, v.sort);
   if (x === null || y === null) {
@@ -184,7 +220,7 @@ function compareRows(a: SandboxRow, b: SandboxRow, v: ListView): number {
 export function applyView(rows: readonly SandboxRow[], v: ListView): SandboxRow[] {
   const query = v.query.trim();
   return rows
-    .filter((r) => (v.state === "all" || stateOf(r.sandbox) === v.state) && (query === "" || matches(r.sandbox, query)))
+    .filter((r) => (v.state === "all" || (v.state === "waiting" ? agentWaits(r.sandbox) : stateOf(r.sandbox) === v.state)) && (query === "" || matches(r.sandbox, query)))
     .sort((a, b) => compareRows(a, b, v));
 }
 

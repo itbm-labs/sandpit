@@ -46,7 +46,7 @@ test("the sidebar has only icons in a narrow window, and each one has a name", a
   const nav = page.getByRole("navigation", { name: "Screens" });
   const box = await nav.boundingBox();
   expect(box!.width).toBeLessThan(60);
-  for (const name of ["Sandboxes", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]) {
+  for (const name of ["Sandboxes", "History", "Usage", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]) {
     await expect(nav.getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
   }
   await page.setViewportSize({ width: 1000, height: 700 });

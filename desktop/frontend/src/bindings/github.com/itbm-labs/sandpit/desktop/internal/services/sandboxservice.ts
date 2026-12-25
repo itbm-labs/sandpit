@@ -102,6 +102,19 @@ export function List(): $CancellablePromise<$models.SandboxRow[] | null> {
 }
 
 /**
+ * Logs returns the last lines of the output of the agent and of the log of
+ * the helper process, sorted by time, as "sandpit logs" does. source is
+ * "agent" or "helper", or "" for both. The daemon keeps the logs after a
+ * stop.
+ * 
+ * To follow the logs, call Logs again: its last lines are the ones that are
+ * on the terminal of the agent now, and a stream does not have them.
+ */
+export function Logs(id: string, source: string, tail: number): $CancellablePromise<$models.SandboxLogs | null> {
+    return $Call.ByID(3710659026, id, source, tail);
+}
+
+/**
  * OpenEditor opens a sandbox in the editor of the preferences:
  * 
  *   - When the preference editor_remote is on (the default) and the editor
@@ -215,6 +228,16 @@ export function RemoveWithWorktree(id: string, force: boolean): $CancellableProm
  */
 export function RestoreCheckpoint(id: string, checkpoint: string, req: api$0.CheckpointRestore): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(385881415, id, checkpoint, req);
+}
+
+/**
+ * SaveLogs writes all lines of the logs of a sandbox to a file that the user
+ * selects in a native dialog, and returns the path of the file. It returns
+ * "" when the user cancels. Only the user can read the file, because the
+ * output of an agent can have secrets.
+ */
+export function SaveLogs(id: string, source: string): $CancellablePromise<string> {
+    return $Call.ByID(3049815223, id, source);
 }
 
 /**

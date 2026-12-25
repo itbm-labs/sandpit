@@ -7,6 +7,7 @@
 
 import type { api } from "../lib/services.ts";
 import { cleanText } from "../lib/text.ts";
+import { Ago } from "./Ago.tsx";
 
 const states: Readonly<Record<string, { label: string; style: string }>> = {
   starting: { label: "Agent starts", style: "" },
@@ -41,14 +42,29 @@ export function agentText(sb: api.Sandbox): { state: string; label: string; styl
   return { state, label: st.guess ? `${known.label}?` : known.label, style: known.style, title: parts.join("\n") };
 }
 
-export function AgentBadge({ sandbox }: { sandbox: api.Sandbox }) {
+/** agentWaits tells if the agent of a sandbox waits for an answer or a permission of the user. */
+export function agentWaits(sb: api.Sandbox): boolean {
+  const state = agentText(sb)?.state;
+  return state === "waiting-permission" || state === "waiting-input";
+}
+
+/** AgentBadge shows the state, and with since also the time since it started, for example "3 min". */
+export function AgentBadge({ sandbox, since = false }: { sandbox: api.Sandbox; since?: boolean }) {
   const t = agentText(sandbox);
   if (!t) {
     return null;
   }
   return (
-    <span className={`badge ${t.style}`} title={t.title || undefined} data-testid="agent-badge" data-agent-state={t.state}>
-      {t.label}
-    </span>
+    <>
+      <span className={`badge ${t.style}`} title={t.title || undefined} data-testid="agent-badge" data-agent-state={t.state}>
+        {t.label}
+      </span>
+      {since ? (
+        <span className="muted agent-since" data-testid="agent-since">
+          {" "}
+          <Ago value={sandbox.agent_status?.since} empty="" bare />
+        </span>
+      ) : null}
+    </>
   );
 }

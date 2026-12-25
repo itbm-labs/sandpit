@@ -92,6 +92,22 @@ func Supported(agent string) bool { _, ok := layouts[agent]; return ok }
 // home folder of the agent user, or "" for an agent with no history.
 func Root(agent string) string { return layouts[agent].root }
 
+// IsMain tells if name is the main file of a conversation of the agent. name
+// is a path in the home folder of the agent user, as in the archive of
+// Export.
+func IsMain(agent, name string) bool {
+	l, ok := layouts[agent]
+	if !ok {
+		return false
+	}
+	rel, ok := strings.CutPrefix(name, l.root+"/")
+	if !ok {
+		return false
+	}
+	_, main, ok := l.match(rel)
+	return ok && main
+}
+
 // match returns the conversation of the file rel, which is a path below the
 // root of the layout. main tells that it is the main file. ok is false for a
 // file that does not belong to a conversation.

@@ -5,6 +5,8 @@ import "./icons.css";
 
 export type IconName =
   | "box"
+  | "clock"
+  | "chart"
   | "globe"
   | "shield"
   | "key"

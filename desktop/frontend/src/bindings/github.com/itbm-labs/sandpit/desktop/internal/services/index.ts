@@ -4,6 +4,7 @@
 import * as AppService from "./appservice.js";
 import * as ApprovalService from "./approvalservice.js";
 import * as DisplayService from "./displayservice.js";
+import * as HistoryService from "./historyservice.js";
 import * as JobService from "./jobservice.js";
 import * as KitService from "./kitservice.js";
 import * as McpService from "./mcpservice.js";
@@ -20,6 +21,7 @@ export {
     AppService,
     ApprovalService,
     DisplayService,
+    HistoryService,
     JobService,
     KitService,
     McpService,
@@ -56,6 +58,7 @@ export type {
     BuildLog,
     BuildRequest,
     Computer,
+    ContinueResult,
     DaemonStart,
     DaemonState,
     DisplayInfo,
@@ -71,6 +74,7 @@ export type {
     LoginPrompt,
     McpChange,
     McpRemoteRequest,
+    McpResult,
     McpServer,
     McpServerList,
     McpStatus,
@@ -79,11 +83,14 @@ export type {
     PrefsState,
     RecordRule,
     SandboxKit,
+    SandboxLogs,
     SandboxMcp,
     SandboxRow,
     ServiceStatus,
     SinkHeader,
     TerminalInfo,
+    Transcript,
+    TranscriptItem,
     UsageData,
     UsagePoint
 } from "./models.js";

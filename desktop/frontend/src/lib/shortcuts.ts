@@ -11,8 +11,8 @@ export type Shortcut =
   /** screen is the place in the sidebar, from 1. */
   | { do: "screen"; screen: number };
 
-/** Screens is the number of screens that have a shortcut. */
-export const Screens = 8;
+/** Screens is the number of screens that have a shortcut with a digit. The Settings screen has its own shortcut. */
+export const Screens = 9;
 
 /** onMac tells if the app runs on macOS, where Cmd takes the place of Ctrl. */
 export function onMac(): boolean {

@@ -615,16 +615,27 @@ type cpuSamples struct {
 	mu     sync.Mutex
 	now    func() time.Time
 	numCPU int
-	last   map[string]cpuSample
+	last   map[string]cpuRow
 }
+
+// minCPUTime is the shortest time between two samples. More than one part of
+// the app lists the sandboxes. In a shorter time, a list gives the value of
+// the list before, because the value of a very short time jumps.
+const minCPUTime = time.Second
 
 type cpuSample struct {
 	ns int64
 	at time.Time
 }
 
+// cpuRow is the last sample of a sandbox and the value of its row.
+type cpuRow struct {
+	cpuSample
+	percent *float64
+}
+
 func newCPUSamples(now func() time.Time, numCPU int) *cpuSamples {
-	return &cpuSamples{now: now, numCPU: hostCPUs(numCPU), last: map[string]cpuSample{}}
+	return &cpuSamples{now: now, numCPU: hostCPUs(numCPU), last: map[string]cpuRow{}}
 }
 
 // hostCPUs returns n, or the number of CPUs of the host when n is not set.
@@ -650,10 +661,17 @@ func (c *cpuSamples) rows(list []api.Sandbox) []SandboxRow {
 			out = append(out, row)
 			continue
 		}
-		cur := cpuSample{ns: *sb.CpuUsageNs, at: now}
-		if prev, ok := c.last[sb.Id]; ok {
-			row.CPUPercent = cpuPercent(prev, cur, sandboxCPUs(&sb, c.numCPU))
+		prev, ok := c.last[sb.Id]
+		if ok && *sb.CpuUsageNs >= prev.ns && now.Sub(prev.at) < minCPUTime {
+			row.CPUPercent = prev.percent
+			out = append(out, row)
+			continue
 		}
+		cur := cpuRow{cpuSample: cpuSample{ns: *sb.CpuUsageNs, at: now}}
+		if ok {
+			cur.percent = cpuPercent(prev.cpuSample, cur.cpuSample, sandboxCPUs(&sb, c.numCPU))
+		}
+		row.CPUPercent = cur.percent
 		c.last[sb.Id] = cur
 		out = append(out, row)
 	}

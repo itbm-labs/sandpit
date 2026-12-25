@@ -136,6 +136,24 @@ func TestSaveTakesOnlyConversations(t *testing.T) {
 	}
 }
 
+func TestIsMain(t *testing.T) {
+	for _, tt := range []struct {
+		agent, name string
+		want        bool
+	}{
+		{"claude", ".claude/" + mainA, true},
+		{"claude", ".claude/projects/-src-app/" + sessionA + "/subagents/agent-1.jsonl", false},
+		{"claude", mainA, false},
+		{"claude", ".claude/settings.json", false},
+		{"codex", ".claude/" + mainA, false},
+		{"nobody", ".claude/" + mainA, false},
+	} {
+		if got := IsMain(tt.agent, tt.name); got != tt.want {
+			t.Errorf("IsMain(%s, %s) = %v", tt.agent, tt.name, got)
+		}
+	}
+}
+
 func TestSaveAgain(t *testing.T) {
 	s := openStore(t, t.TempDir())
 	one := entry{name: mainA, body: lineOne}
