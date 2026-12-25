@@ -462,7 +462,7 @@ func checkUnsafe(t *testing.T, c Config, name, want string) {
 	if !errors.As(err, &e) || !errors.Is(err, ErrUnsafe) {
 		t.Fatalf("err = %v, want ErrUnsafe", err)
 	}
-	if !strings.Contains(e.Detail, want) || !strings.Contains(e.Hint, want) {
+	if !strings.Contains(e.Detail, want) || !strings.Contains(strings.ToLower(e.Hint), want) {
 		t.Errorf("detail = %q, hint = %q, want %q", e.Detail, e.Hint, want)
 	}
 	if strings.Contains(err.Error(), "/") {

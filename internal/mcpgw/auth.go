@@ -318,6 +318,16 @@ func (t *credTransport) prepare(r *http.Request, method, tool string, rate []str
 	return vals, nil
 }
 
+// refusedError is the error of a request over a rate limit, which the
+// gateway did not send. The Auditor wrote the mcp-call record of the
+// request, with the decision deny, so the broker writes none: it would show
+// an allowed call. A server cannot make this error, whatever code it
+// answers with.
+type refusedError struct{ err *jsonrpc.Error }
+
+func (e *refusedError) Error() string { return e.err.Error() }
+func (e *refusedError) Unwrap() error { return e.err }
+
 // misuse records a blocked request and returns the error for the guest.
 // The guest made the request, so the error is an answer to the request,
 // not a state of the server.
@@ -342,9 +352,9 @@ func (t *credTransport) rateLimited(method, tool string, err error) error {
 		return &gatewayError{state: StateFailed, msg: "The MCP gateway cannot check the rate limits of the credentials."}
 	}
 	t.opts.Auditor.RateLimited(t.sb, t.srv, method, tool, rl)
-	return &jsonrpc.Error{Code: CodeRateLimited,
+	return &refusedError{&jsonrpc.Error{Code: CodeRateLimited,
 		Message: "The MCP gateway refused the request with the rule " + policy.RuleCredentialRateLimit + ", because " +
-			cleanText(rl.Error(), maxErrorText) + "."}
+			cleanText(rl.Error(), maxErrorText) + "."}}
 }
 
 // RateLimited writes a deny record with the rule
@@ -641,7 +651,8 @@ func (t *credTransport) redactWith(vals *credentials.Values, s string) string {
 
 // redactError returns an error of the server with the secret values
 // removed from its text. An error of the gateway comes back as it is. A
-// JSON-RPC error keeps its code and loses its data. Another error keeps
+// JSON-RPC error keeps its code and loses its data, and a refusedError stays
+// one. Another error keeps
 // its state and the sentinel errors that the broker tests for, but not the
 // errors that it wraps, so that no text of the server stays in the chain.
 func (t *credTransport) redactError(err error) error {
@@ -653,7 +664,11 @@ func (t *credTransport) redactError(err error) error {
 		return gerr
 	}
 	if werr := rpcError(err); werr != nil {
-		return &jsonrpc.Error{Code: werr.Code, Message: t.redactText(werr.Message)}
+		out := &jsonrpc.Error{Code: werr.Code, Message: t.redactText(werr.Message)}
+		if refused := (*refusedError)(nil); errors.As(err, &refused) {
+			return &refusedError{out}
+		}
+		return out
 	}
 	out := &gatewayError{}
 	var serr StateError

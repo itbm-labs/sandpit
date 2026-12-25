@@ -628,6 +628,15 @@ func (a *app) bootstrapToken(ctx context.Context, url, tokenName, scope string) 
 		return nil, bootstrapError(ctx, runErr, string(stderr.buf), removeHint)
 	}
 	created, err := parseTokenCreateOutput(stdout.buf.Bytes())
+	if errors.Is(err, errTokenOutputEmpty) {
+		// A key with a forced command runs system dial-stdio in the place of
+		// token create, and that ends with no output.
+		return nil, &sandpitError{
+			msg: "sandpit token create on the server gave no output",
+			hint: "When authorized_keys on the server limits your SSH key to sandpit system dial-stdio, make the token on the server: sandpit token create " + tokenName + " --scope " + scope + " -q. " +
+				"Then give the value to sandpit host add on stdin, with --token-stdin.",
+		}
+	}
 	if err != nil {
 		return nil, &sandpitError{
 			msg:  "the answer of sandpit token create on the server is not valid: " + err.Error(),

@@ -125,6 +125,7 @@ func TestHostAddSSHFailures(t *testing.T) {
 	}{
 		{"big", "sandpit token create on the server wrote more than 65536 bytes", "shell start-up files"},
 		{"badjson", "the answer of sandpit token create on the server is not valid: the output is not one JSON object", "shell start-up files"},
+		{"empty", "sandpit token create on the server gave no output", " --scope run -q. Then give the value to sandpit host add on stdin, with --token-stdin."},
 		{"fail", "sandpit token create on the server: another token has this name", "Hint: Use another name, or revoke the token"},
 		{"denied", "make a token on the server through ssh: ssh exited with code 255: me@build: Permission denied (publickey).", "Hint: Add your SSH key"},
 		{"nosandpit", "sandpit: command not found", "Hint: Install Sandpit on the server"},

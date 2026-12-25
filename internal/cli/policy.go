@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
@@ -310,11 +312,14 @@ func (a *app) policyCheckCmd() *cobra.Command {
 				icpt = "yes (the proxy decrypts TLS for this host)"
 			}
 			fmt.Fprintf(a.out, "Intercept: %s\n", icpt)
+			deny := res.Decision == api.PolicyCheckResultDecisionDeny
 			if res.Org != nil && *res.Org {
 				fmt.Fprintln(a.out, "Source:    the organisation policy (only an administrator can change it)")
-				if res.Decision == api.PolicyCheckResultDecisionDeny {
+				if deny {
 					a.infof("Hint: %s", orgAdminHint)
 				}
+			} else if deny {
+				a.checkHint(req, res)
 			}
 			return nil
 		},
@@ -323,6 +328,24 @@ func (a *app) policyCheckCmd() *cobra.Command {
 	cmd.Flags().StringVar(&method, "method", "", "HTTP method")
 	cmd.Flags().StringVar(&urlPath, "path", "", "HTTP path")
 	return cmd
+}
+
+// checkHint writes the command that allows the destination of a check that
+// the policy denies. It is the command that the summary of the policy log
+// gives for a record of the same connection.
+func (a *app) checkHint(req api.PolicyCheckRequest, res *api.PolicyCheckResult) {
+	r := api.NetworkRecord{Host: res.Host, Port: res.Port, RuleId: res.RuleId, Method: req.Method, Path: req.Path, Sandbox: str(req.Sandbox)}
+	if u, err := url.Parse(str(req.Url)); err == nil && str(r.Path) == "" && u.Path != "" {
+		r.Path = &u.Path
+	}
+	switch h := a.allowHint(r); {
+	case h.isCommand && strings.HasPrefix(res.RuleId, "r-"):
+		a.infof("To remove the rule that denies it, run: %s", h.text)
+	case h.isCommand:
+		a.infof("To allow it, run: %s", h.text)
+	case res.RuleId == policy.RulePrivateAddress:
+		a.infof("%s", h.text)
+	}
 }
 
 // parseSince reads an RFC 3339 time or a duration before now.
@@ -661,7 +684,10 @@ func (p *recordPrinter) print(r api.NetworkRecord) {
 	}
 	var details []string
 	if m := str(r.Method); m != "" {
-		d := m + " " + str(r.Path)
+		d := m
+		if p := str(r.Path); p != "" {
+			d += " " + p
+		}
 		if r.Status != nil {
 			d += " " + strconv.Itoa(*r.Status)
 		}

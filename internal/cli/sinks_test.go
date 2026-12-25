@@ -14,11 +14,12 @@ import (
 func testSinks() []api.EventSink {
 	grpc := api.EventSinkProtocolGRPC
 	why := "connect to the collector failed \x1b[2J"
+	old := "the collector refused the credential"
 	types := []string{"network.decision"}
 	last := time.Now().Add(-2 * time.Hour)
 	return []api.EventSink{
 		{Name: "siem", Type: api.EventSinkTypeOtlp, Protocol: &grpc, Format: api.EventSinkFormatOcsf, State: api.EventSinkStateOk, Locked: true,
-			Delivered: ptr(int64(42)), Dropped: ptr(int64(0)), Failed: ptr(int64(1)), Queued: ptr(3), LastSuccess: &last},
+			Delivered: ptr(int64(42)), Dropped: ptr(int64(0)), Failed: ptr(int64(1)), Queued: ptr(3), LastSuccess: &last, LastError: &old},
 		{Name: "web", Type: api.EventSinkTypeHTTP, Format: api.EventSinkFormatSandpit, Types: &types, State: api.EventSinkStateFailing, LastError: &why},
 		{Name: "file", Type: api.EventSinkTypeJsonl, Format: api.EventSinkFormatSandpit, State: api.EventSinkStateOk},
 	}
@@ -56,6 +57,9 @@ func TestSystemSinksLs(t *testing.T) {
 	}
 	if strings.Contains(h.out(), "\x1b") {
 		t.Errorf("the table has a terminal escape: %q", h.out())
+	}
+	if strings.Contains(lines[1], "refused") {
+		t.Errorf("a sink that works shows an old error: %s", lines[1])
 	}
 
 	h.mustRun(0, "-q", "system", "sinks", "list")

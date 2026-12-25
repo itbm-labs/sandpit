@@ -320,6 +320,7 @@ func TestParseErrors(t *testing.T) {
 		{"mcp credential env", mcpServers("- {name: a, command: uvx, env: {API_TOKEN: x}}\n"), ":4:36: mcp.servers[0].env: ", "looks like a credential"},
 		{"mcp bad secret", mcpServers("- {name: a, command: uvx, secrets: {TOKEN: \"bad name\"}}\n"), "", "the secret name"},
 		{"mcp auth kind", mcpServers("- {name: a, url: \"https://a.example\", auth: {secret: k, kind: header}}\n"), "", "mcp.servers[0].auth.header: give the header name"},
+		{"mcp oauth with http", mcpServers("- {name: a, url: \"http://192.0.2.1/mcp\", auth: {oauth: true}}\n"), "", "an OAuth login needs an https URL"},
 		{"mcp oauth text", mcpServers("- {name: a, url: \"https://a.example\", auth: {oauth: yes}}\n"), "", "must be true or false"},
 		{"mcp network pattern", mcpServers("- {name: a, command: uvx, network: {allow: [\"http://x/\"]}}\n"), "", "mcp.servers[0].network.allow: host pattern 1 is not valid"},
 		{"mcp tools pattern", mcpServers("- {name: a, command: uvx, tools: {deny: [\"a b\"]}}\n"), "", "mcp.servers[0].tools.deny: pattern 1"},

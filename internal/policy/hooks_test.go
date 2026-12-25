@@ -1,10 +1,12 @@
 package policy
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -272,6 +274,60 @@ func TestExecHookUnsafe(t *testing.T) {
 	}
 	if d := e.DecideDNS(context.Background(), "box", "x.example"); d.Allowed {
 		t.Errorf("DNS decision with an unsafe hook: %+v", d)
+	}
+}
+
+// TestLogHook checks that the log tells the failures of a hook, one time in
+// a minute, with no secret of its URL. A hook that decides or abstains, and
+// a connection that ends, write nothing.
+func TestLogHook(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/allow" {
+			_, _ = w.Write([]byte(`{"decision":"allow"}`))
+			return
+		}
+		_, _ = io.Copy(io.Discard, r.Body)
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	var buf bytes.Buffer
+	log := slog.New(slog.NewTextHandler(&buf, nil))
+	now := time.Unix(1000, 0)
+	newHook := func(h DecisionHook) DecisionHook {
+		lh := newLogHook(h, log)
+		lh.now = func() time.Time { return now }
+		return lh
+	}
+	ctx := context.Background()
+	req := conn("box", "x.example", 443)
+
+	h := newHook(NewHTTPHook(srv.URL+"/allow", 0))
+	if a, err := h.Decide(ctx, req); a != Allow || err != nil || buf.Len() != 0 {
+		t.Errorf("Decide = %q, %v, log %q", a, err, buf.String())
+	}
+	h = newHook(NewHTTPHook(srv.URL+"/slow?token=secret", 20*time.Millisecond))
+	ended, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := h.Decide(ended, req); err == nil || buf.Len() != 0 {
+		t.Errorf("ended connection: %v, log %q", err, buf.String())
+	}
+	for range 3 {
+		if a, err := h.Decide(ctx, req); a != "" || err == nil {
+			t.Errorf("Decide = %q, %v", a, err)
+		}
+	}
+	if got := buf.String(); strings.Count(got, "\n") != 1 || !strings.Contains(got, "no decision in 20ms") || !strings.Contains(got, "failures=1") || strings.Contains(got, "secret") {
+		t.Errorf("log %q", got)
+	}
+	buf.Reset()
+	now = now.Add(hookLogEvery)
+	e := newTestEngine(t, "default: deny-all\n", Options{Hooks: []DecisionHook{h}})
+	if d := e.Decide(ctx, req); d.RuleID != RulePresetDefault || !strings.Contains(buf.String(), "failures=3") {
+		t.Errorf("decision %+v, log %q", d, buf.String())
+	}
+	buf.Reset()
+	if _, err := newHook(NewExecHook(filepath.Join(t.TempDir(), "missing"), 0)).Decide(ctx, req); err == nil || !strings.Contains(buf.String(), HookFileHint) {
+		t.Errorf("a missing program: %v, log %q", err, buf.String())
 	}
 }
 

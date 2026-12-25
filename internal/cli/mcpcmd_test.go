@@ -619,6 +619,25 @@ func TestCreateResourceFlagsBeforeKitBuild(t *testing.T) {
 // ptrTo returns a pointer to a copy of v.
 func ptrTo[T any](v T) *T { return &v }
 
+// The gateway needs no rule for a remote server, but the policy blocks a
+// private address.
+func TestMCPAddPrivateAddress(t *testing.T) {
+	h := newHarness(t)
+	h.srv.CheckResult = &api.PolicyCheckResult{Decision: api.PolicyCheckResultDecisionDeny, Host: "127.0.0.1", Port: 3000, RuleId: "builtin:private-address"}
+	h.mustRun(0, "mcp", "add", "one", "http://127.0.0.1:3000/mcp", "--sandbox", "box")
+	want := "the network policy blocks private addresses, so the gateway cannot connect to 127.0.0.1:3000. To allow it, run: sandpit policy allow network 127.0.0.1:3000 --sandbox box\n"
+	if !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr %q has no %q", h.errs(), want)
+	}
+	h.srv.CheckResult.RuleId = "preset:default-deny"
+	h.mustRun(0, "mcp", "add", "two", "https://mcp.example/mcp")
+	h.srv.CheckResult.Decision, h.srv.CheckResult.RuleId = api.PolicyCheckResultDecisionAllow, "r-1"
+	h.mustRun(0, "mcp", "add", "three", "http://127.0.0.1:3000/mcp")
+	if strings.Contains(h.errs(), "private addresses") {
+		t.Errorf("stderr %q", h.errs())
+	}
+}
+
 func TestMCPStatus(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
@@ -683,6 +702,12 @@ func TestMCPStatus(t *testing.T) {
 	h.srv.AddSandbox(api.Sandbox{Name: "off", Agent: "claude", State: api.SandboxStateStopped})
 	if code := h.run("mcp", "status", "off", "--check"); code != exitSandpit || !strings.Contains(h.errs(), "sandpit start off") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
+	}
+
+	h.srv.SetMCPStatus("box", api.McpServerStatus{Name: "github", State: api.McpServerStatusStateDenied})
+	h.mustRun(0, "mcp", "status", "box")
+	if want := "The network policy denies github. For the reason and a command that allows it, run: sandpit policy log --summary --decision deny --sandbox box\n"; !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr %q has no %q", h.errs(), want)
 	}
 
 	h3 := newHarness(t)

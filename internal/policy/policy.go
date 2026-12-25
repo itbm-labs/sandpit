@@ -50,6 +50,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/netip"
 	"strings"
 	"time"
@@ -532,3 +533,8 @@ func NewExecHook(path string, timeout time.Duration) DecisionHook { return newEx
 // HookOutput as JSON from the response. A failure, a timeout or bad output
 // means abstain. The default timeout is 2 seconds.
 func NewHTTPHook(url string, timeout time.Duration) DecisionHook { return newHTTPHook(url, timeout) }
+
+// LogHook returns h with a warning in log when h fails, because a hook that
+// fails only abstains, and the user does not see why. It writes at most one
+// line in a minute. The line has no path and no query string of a request.
+func LogHook(h DecisionHook, log *slog.Logger) DecisionHook { return newLogHook(h, log) }

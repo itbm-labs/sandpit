@@ -206,7 +206,7 @@ func (o *orgPolicy) apply(b *orgpolicy.Bundle, st orgpolicy.Status, first bool) 
 	if st.State != orgpolicy.StateActive {
 		b = nil
 	}
-	if err := o.engine.SetOrg(orgFor(b, st)); err != nil {
+	if err := o.engine.SetOrg(orgFor(b, st, o.log)); err != nil {
 		// SetOrg installed a layer that denies all traffic.
 		st.State = orgpolicy.StateInvalid
 		st.Error = orgClean("the policy engine refused the organisation policy: "+err.Error(), orgMaxErrText)
@@ -288,8 +288,9 @@ func orgDetails(st orgpolicy.Status) map[string]string {
 // orgFor converts a state of the watcher into the organisation layer of the
 // policy engine: nil with no organisation policy, a layer that denies all
 // traffic for StateInvalid and StateExpired, and the rules, the presets,
-// the mode, the approvals and the decision hooks of an active bundle.
-func orgFor(b *orgpolicy.Bundle, st orgpolicy.Status) *policy.Org {
+// the mode, the approvals and the decision hooks of an active bundle. The
+// hooks write their failures to log.
+func orgFor(b *orgpolicy.Bundle, st orgpolicy.Status, log *slog.Logger) *policy.Org {
 	switch st.State {
 	case orgpolicy.StateNone:
 		return nil
@@ -331,9 +332,9 @@ func orgFor(b *orgpolicy.Bundle, st orgpolicy.Status) *policy.Org {
 	for _, h := range n.DecisionHooks {
 		switch {
 		case h.Exec != "":
-			o.DecisionHooks = append(o.DecisionHooks, policy.NewExecHook(h.Exec, h.Timeout.D()))
+			o.DecisionHooks = append(o.DecisionHooks, policy.LogHook(policy.NewExecHook(h.Exec, h.Timeout.D()), log))
 		case h.URL != "":
-			o.DecisionHooks = append(o.DecisionHooks, policy.NewHTTPHook(h.URL, h.Timeout.D()))
+			o.DecisionHooks = append(o.DecisionHooks, policy.LogHook(policy.NewHTTPHook(h.URL, h.Timeout.D()), log))
 		}
 	}
 	return o

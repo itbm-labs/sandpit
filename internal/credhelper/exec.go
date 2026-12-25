@@ -28,24 +28,34 @@ const ExecName = "exec"
 // execPath is the Path of the helper ExecName in a list.
 const execPath = "credential_helpers.commands"
 
-// execGet runs the command with the key.
-func (r *Runner) execGet(ctx context.Context, c Config, key string) (Value, error) {
-	fail := func(class error, code int) *Error {
-		return &Error{Helper: ExecName, Verb: VerbGet, Code: code, Err: class}
+// command returns the program and the arguments of the command with the key,
+// after a check of the program.
+func (r *Runner) command(c Config, key string) ([]string, error) {
+	fail := func(class error) *Error {
+		return &Error{Helper: ExecName, Verb: VerbGet, Code: -1, Err: class}
 	}
 	argv := c.Commands[key]
 	if len(argv) == 0 {
-		e := fail(ErrNotFound, -1)
+		e := fail(ErrNotFound)
 		e.Hint = "The settings file has no command with this key. Add it on the computer of the daemon: sandpit settings set credential_helpers.commands.KEY PROGRAM ARGUMENT..."
-		return Value{}, e
+		return nil, e
 	}
 	if problem := r.checkCommand(argv[0]); problem != "" {
-		e := fail(ErrUnsafe, -1)
+		e := fail(ErrUnsafe)
 		e.Detail = problem
-		e.Hint = "Correct the program of the command in credential_helpers.commands. " + cleanText(problem, 400)
-		return Value{}, e
+		e.Hint = sentence(problem) + " Correct the program of the command in credential_helpers.commands."
+		return nil, e
 	}
-	res, err := r.runArgs(ctx, c, ExecName, VerbGet, slices.Clone(argv), nil, c.timeout())
+	return slices.Clone(argv), nil
+}
+
+// execGet runs the command with the key.
+func (r *Runner) execGet(ctx context.Context, c Config, key string) (Value, error) {
+	argv, err := r.command(c, key)
+	if err != nil {
+		return Value{}, err
+	}
+	res, err := r.runArgs(ctx, c, ExecName, VerbGet, argv, nil, c.timeout())
 	if err != nil {
 		return Value{}, err
 	}
@@ -53,8 +63,7 @@ func (r *Runner) execGet(ctx context.Context, c Config, key string) (Value, erro
 	// The end of a line is not a part of the value.
 	value := bytes.TrimRight(res.stdout, "\r\n")
 	bad := func(class error, reason string) (Value, error) {
-		e := fail(class, res.code)
-		e.Reason = reason
+		e := &Error{Helper: ExecName, Verb: VerbGet, Code: res.code, Err: class, Reason: reason}
 		e.Stderr = cleanStderr(res.stderr, value)
 		e.Hint = "Run the command by hand as the user of the daemon to find the problem. The daemon log has the start of its error output."
 		return Value{}, e

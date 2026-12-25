@@ -17,10 +17,10 @@ const vaultFieldHint = "Add #FIELD to the key, for example #password"
 func parseVaultKey(key string) (path, field string, err error) {
 	path, field, ok := strings.Cut(key, "#")
 	if !ok || field == "" {
-		return "", "", badRequest("the key must be PATH#FIELD, for example secret/app/db#password")
+		return "", "", badRequest("the key must be PATH#FIELD, for example kv/team/db#password")
 	}
 	if !validVaultPath(path) {
-		return "", "", badRequest("the path of the key is not valid: use parts with no spaces, separated by \"/\", for example secret/app/db")
+		return "", "", badRequest("the path of the key is not valid: use parts with no spaces, separated by \"/\", for example kv/team/db")
 	}
 	return path, field, nil
 }

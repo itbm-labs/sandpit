@@ -273,7 +273,7 @@ once when 512 events wait.
 | `FAILED` | The sends that failed. |
 | `QUEUED` | The events that wait. |
 | `LAST SUCCESS` | The time of the last send that worked. |
-| `ERROR` | Why the last send failed, or why the sink is disabled. |
+| `ERROR` | Why the sink fails now, or why it is disabled. The API also gives the last error of a sink that works again. |
 
 A sink is `disabled` when its entry is not valid, or when this version of
 Sandpit does not have its type or format. A disabled sink gets no events.

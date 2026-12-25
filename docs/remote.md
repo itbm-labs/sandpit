@@ -242,8 +242,8 @@ A token has one of three scopes:
 
 | Scope | What a client can do |
 |---|---|
-| `read` | List and inspect the sandboxes, the templates, the policy and the logs. |
-| `run` | Also make, start, stop and remove sandboxes, run commands and copy files. |
+| `read` | List and inspect the sandboxes, the templates and the policy, and read the policy log. |
+| `run` | Also make, start, stop and remove sandboxes, run commands, copy files and read the logs of a sandbox. |
 | `admin` | Also change the policy, the secrets, the tokens and the settings, and answer approvals. |
 
 A local request with no token has the `admin` scope. A request on the

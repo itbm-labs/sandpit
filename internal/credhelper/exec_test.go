@@ -124,6 +124,15 @@ func TestExecUnsafe(t *testing.T) {
 	if _, err := r.Find(ExecName); !errors.Is(err, ErrInvalid) {
 		t.Errorf("find: %v", err)
 	}
+	if err := r.Check(ExecName, "x"); err != nil {
+		t.Errorf("check of a command: %v", err)
+	}
+	if err := r.Check(ExecName, "y"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("check of a key with no command: %v", err)
+	}
+	if err := r.Check("missing", "x"); !errors.Is(err, ErrNoHelper) {
+		t.Errorf("check of a helper with no program: %v", err)
+	}
 	keys, err := r.List(context.Background(), ExecName)
 	if err != nil || !slices.Equal(keys, []Key{{Key: "x", Description: ProgramName(ExecName)}}) {
 		t.Errorf("keys %v, %v", keys, err)
@@ -136,6 +145,9 @@ func TestExecUnsafe(t *testing.T) {
 	}
 	if _, err := r.Get(context.Background(), ExecName, "x"); !errors.Is(err, ErrUnsafe) {
 		t.Errorf("a program that others can write: %v", err)
+	}
+	if err := r.Check(ExecName, "x"); !errors.Is(err, ErrUnsafe) {
+		t.Errorf("check of a program that others can write: %v", err)
 	}
 	c.Commands = nil
 	if list := r.Helpers(context.Background()); len(list) != 0 {

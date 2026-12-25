@@ -177,7 +177,7 @@ func (c *TokenCount) UnmarshalYAML(n *yaml.Node) error {
 	}
 	v, err := ParseTokenCount(s)
 	if err != nil {
-		return err
+		return atLine(n, err)
 	}
 	*c = v
 	return nil

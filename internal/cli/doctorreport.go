@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/user"
@@ -140,7 +141,9 @@ func (a *app) scrubber(r *report) *scrub.Scrubber {
 	if short, _, ok := strings.Cut(id.host, "."); ok {
 		o.Names[short] = "[host]"
 	}
-	if a.proxyHost != "" {
+	// A proxy on this computer has no private name, and other servers have the
+	// same host.
+	if ip, err := netip.ParseAddr(a.proxyHost); a.proxyHost != "" && a.proxyHost != "localhost" && (err != nil || !ip.IsLoopback()) {
 		o.Names[a.proxyHost] = "[proxy]"
 	}
 	switch strings.ToLower(id.domain) {

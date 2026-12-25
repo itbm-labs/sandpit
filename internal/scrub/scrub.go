@@ -694,6 +694,9 @@ func URL(raw string) string {
 		out, host = out+Hidden+"@", host[i+1:]
 	}
 	out += host
+	if after, ok := strings.CutPrefix(tail, "/"+Hidden); ok && strings.Trim(after, ".,:;)]}") == "" {
+		return out + tail // It is hidden already.
+	}
 	switch end := strings.TrimRight(tail, ".,:;)]}"); end {
 	case "", "/":
 		return out + tail

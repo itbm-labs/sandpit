@@ -322,6 +322,8 @@ func TestMCPServerErrors(t *testing.T) {
 			map[string]any{"transport": "http", "url": "https://mcp.example.com/mcp", "agents": []string{"nobody"}}, "agents"},
 		{"credential header", 400, "invalid_argument", "PUT", "/v1/mcp/servers/global/github",
 			map[string]any{"transport": "http", "url": "https://mcp.example.com/mcp", "headers": map[string]string{"Authorization": "Bearer abc"}}, "Authorization"},
+		{"oauth with http", 400, "invalid_argument", "PUT", "/v1/mcp/servers/global/github",
+			map[string]any{"transport": "http", "url": "http://192.0.2.1/mcp", "auth": map[string]any{"oauth": true}}, "https URL"},
 		{"bad list scope", 400, "invalid_argument", "GET", "/v1/mcp/servers?scope=-x", nil, "scope"},
 		{"global as sandbox", 400, "invalid_argument", "GET", "/v1/mcp/servers?sandbox=global", nil, "sandbox"},
 		{"get missing", 404, "not_found", "GET", "/v1/mcp/servers/global/nothing", nil, "global/nothing"},

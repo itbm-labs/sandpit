@@ -15,6 +15,19 @@ import (
 	"github.com/itbm-labs/sandpit/internal/policy"
 )
 
+// ValidateNew checks a definition that a user adds. It is Validate, plus the
+// checks that must not stop the start with an older mcp.yaml: an OAuth login
+// needs an https URL, so a definition with http can never have one.
+func ValidateNew(s Server) error {
+	if err := Validate(s); err != nil {
+		return err
+	}
+	if s.Auth.OAuth && !strings.HasPrefix(strings.ToLower(s.URL), "https://") {
+		return fieldErr("auth.oauth", "an OAuth login needs an https URL")
+	}
+	return nil
+}
+
 // Validate checks a definition. It does not read Approved and CreatedAt.
 // The error is a *FieldError, which wraps ErrInvalid. Validate accepts the
 // forms that Store.Put changes to their normal form: an empty scope, a

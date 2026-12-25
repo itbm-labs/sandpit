@@ -40,7 +40,7 @@ func mcpResultCell(r *api.McpServerResult) string {
 
 // mcpStateHint returns the command that helps with the state of a server,
 // as a sentence, or "".
-func mcpStateHint(s api.McpServerStatus) string {
+func mcpStateHint(s api.McpServerStatus, sandbox string) string {
 	flag := ""
 	if s.Scope != "global" {
 		flag = mcpScopeFlag(s.Scope)
@@ -54,6 +54,8 @@ func mcpStateHint(s api.McpServerStatus) string {
 		return fmt.Sprintf("Approve %s with: sandpit mcp approve %s%s", mcpCell(s.Name), mcpCell(s.Name), mcpCell(flag))
 	case api.McpServerStatusStateNeedsLogin:
 		return fmt.Sprintf("Log in to %s with: sandpit mcp login %s%s", mcpCell(s.Name), mcpCell(s.Name), mcpCell(flag))
+	case api.McpServerStatusStateDenied:
+		return fmt.Sprintf("The network policy denies %s. For the reason and a command that allows it, run: sandpit policy log --summary --decision deny --sandbox %s", mcpCell(s.Name), mcpCell(sandbox))
 	}
 	return ""
 }
@@ -61,7 +63,7 @@ func mcpStateHint(s api.McpServerStatus) string {
 // mcpNoTools tells on stderr why a server gave no tools: its state, its
 // error and the command that helps. A server that the user did turn off
 // needs no line. The error comes from the server, so it is untrusted.
-func (a *app) mcpNoTools(s api.McpServerStatus) {
+func (a *app) mcpNoTools(s api.McpServerStatus, sandbox string) {
 	if s.State == api.McpServerStatusStateReady || s.State == api.McpServerStatusStateDisabled {
 		return
 	}
@@ -71,7 +73,7 @@ func (a *app) mcpNoTools(s api.McpServerStatus) {
 	} else {
 		text += "."
 	}
-	if h := mcpStateHint(s); h != "" {
+	if h := mcpStateHint(s, sandbox); h != "" {
 		text += "\n" + h
 	}
 	if s.State == api.McpServerStatusStateNeedsApproval {

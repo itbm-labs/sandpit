@@ -1059,6 +1059,12 @@ The hook receives this JSON (on stdin for `exec`, as a POST body for `url`):
 - `method` and `path` are present only for a decision about one HTTP
   request (the `http` phase). `path` has no query string, because a query
   string can hold a secret.
+- The `http` phase occurs for plain HTTP, and for HTTPS when the gateway
+  decrypts TLS for the host. It decrypts TLS only for a host with an HTTP
+  rule or a credential. For each other HTTPS host, the hook decides about
+  the connection, and it does not see the method or the path.
+- `sandbox` is empty when a check is not for one sandbox, for example
+  `sandpit policy check` with no `--sandbox`.
 - At the `dns` phase, the sandbox asks for the address of a name that no
   rule lets resolve. Then `port` is 0, and the input has no `ip`, `method`
   or `path`. The daemon asks the hooks at this phase only when approvals
@@ -1074,7 +1080,9 @@ The hook returns this JSON (on stdout for `exec`, as the response body for
 
 `decision` is `allow`, `deny` or an empty string. An empty string means that
 the hook does not decide. A failure, a timeout or bad output also means that
-the hook does not decide. The default timeout is 2 seconds.
+the hook does not decide. The default timeout is 2 seconds. The daemon log
+then has the warning `decision hook failed`, at most one time a minute for
+each hook. To see it, run `sandpit daemon logs`.
 
 An `exec` hook runs with no shell. It gets a small environment: the
 variable `SANDPIT_HOOK=decision` and some variables of the daemon, for
@@ -1607,7 +1615,8 @@ $ sandpit policy check https://api.github.com/user --sandbox claude-my-app
 ```
 
 The result also tells you if the gateway decrypts TLS for the host. To
-check an HTTP rule, give the method, for example `--method POST`.
+check an HTTP rule, give the method, for example `--method POST`. For a
+denied destination, the command that allows it follows on standard error.
 
 The check uses the rules only. It does not know the published ports. So
 it can show `allow` for the host address of a published port, but the
