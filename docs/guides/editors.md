@@ -103,8 +103,9 @@ for a project and a task that you trust.
 An agent can start such a build through an MCP server that you run on the Mac:
 
 1. Start an MCP server for Xcode that uses HTTP and listens on `127.0.0.1`.
-   This example uses port 9123. The server must have a small list of tools,
-   with no tool that runs each command.
+   This example uses port 9123. Select a server with a small list of tools,
+   and with no tool that runs any command. The agent can use each tool of the
+   server, also when you filter the tools in step 3.
 
 2. Allow this address for one sandbox:
 
@@ -113,9 +114,12 @@ An agent can start such a build through an MCP server that you run on the Mac:
    ```
 
    The command warns that `127.0.0.1` is an address of the sandbox itself. For
-   the MCP gateway, it is the address of your Mac.
+   the gateway of Sandpit, it is the address of your Mac. The rule opens this
+   port for the MCP gateway, and also for each program in the sandbox that
+   asks the network proxy for it.
 
-3. Add the server for this sandbox, and permit only the tools that you need:
+3. Add the server for this sandbox, and show the agent only the tools that it
+   needs:
 
    ```console
    $ sandpit mcp add xcode http://127.0.0.1:9123/mcp --sandbox claude-my-app --allow-tool 'build*'
@@ -129,9 +133,13 @@ An agent can start such a build through an MCP server that you run on the Mac:
    claude-my-app/xcode   build   yes       Build the app
    ```
 
-The gateway makes the connection, so the agent cannot open the port itself. The
-calls are in the policy log. We tested these commands on Linux with a small MCP
-server, and not with Xcode.
+The calls through the MCP gateway are in the policy log. `--allow-tool` helps
+the agent to use the correct tools, but it does not stop hostile code: a
+program in the sandbox can connect to the port with no filter. When the server
+can ask for a token, turn this on, and give the token to the gateway with
+[`--auth-secret`](../mcp.md#keys-and-tokens-of-remote-servers). A program in
+the sandbox then has no token. We tested these commands on Linux with a small
+MCP server with no token, and not with Xcode.
 
 ## When it does not work
 
