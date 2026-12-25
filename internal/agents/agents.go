@@ -6,10 +6,14 @@
 // ("copilot"), OpenCode ("opencode") and Kiro CLI ("kiro"). Docker Agent
 // ("docker-agent"), the Antigravity CLI ("antigravity"), Cursor CLI
 // ("cursor"), Factory Droid ("droid"), Goose ("goose"), Grok Build ("grok")
-// and Pi ("pi") also have an adapter. Another agent runs with the shell
-// adapter and a template that sets the command label, for example
-// "sandpit run shell --template my-agent:1". A template can override the
-// values with OCI labels (see package templates).
+// and Pi ("pi") also have an adapter. A template can override the values
+// with OCI labels (see package templates).
+//
+// Another agent has an agent file (package agentdef): one YAML file of the
+// user gives the values of the adapter, or changes the values of a built-in
+// one. New makes such an adapter. Without a file, another agent runs with
+// the shell adapter and a template that sets the command label, for example
+// "sandpit run shell --template my-agent:1".
 //
 // The Dockerfile of each official template is in the folder templates/ of
 // the repository. Its labels have the same command, services and rules as
@@ -83,14 +87,22 @@ type Agent struct {
 	// change it. See PromptArgv.
 	Prompt []string `json:"prompt,omitempty"`
 
+	// PermissionFlags are the flags in Command and in Prompt that let the
+	// agent work with no question to the user. An agent file can replace
+	// them. Nil means that the agent has no such flags.
+	PermissionFlags []string `json:"permission_flags,omitempty"`
+	// PromptPermissionFlags are the flags in Prompt, when they are not the
+	// same as PermissionFlags.
+	PromptPermissionFlags []string `json:"prompt_permission_flags,omitempty"`
+
 	// available is true when this version of Sandpit supports the agent.
-	// Only the built-in table sets it.
+	// Only the built-in table and New set it.
 	available bool
 }
 
 // Available tells if this version of Sandpit supports the agent. A
 // sandbox cannot use an agent that is not available. An Agent that a
-// caller makes is not available.
+// caller makes without New is not available.
 func (a Agent) Available() bool { return a.available }
 
 // Builtin returns all built-in adapters, sorted by name. It includes the

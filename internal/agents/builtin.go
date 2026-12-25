@@ -111,7 +111,8 @@ var builtins = []Agent{
 			"~/.claude/projects", "~/.claude/todos", "~/.claude/shell-snapshots",
 			"~/.claude/statsig", "~/.claude/.credentials.json",
 		},
-		available: true,
+		PermissionFlags: []string{"--dangerously-skip-permissions"},
+		available:       true,
 	},
 	{
 		Name:        "codex",
@@ -132,8 +133,9 @@ var builtins = []Agent{
 		MCP:   codexMCP,
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
-		StatePaths: []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
-		available:  true,
+		StatePaths:      []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
+		PermissionFlags: []string{"--dangerously-bypass-approvals-and-sandbox"},
+		available:       true,
 	},
 	{
 		Name:        "gemini",
@@ -154,8 +156,9 @@ var builtins = []Agent{
 		MCP:   geminiMCP,
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
-		StatePaths: []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
-		available:  true,
+		StatePaths:      []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
+		PermissionFlags: []string{"--yolo"},
+		available:       true,
 	},
 	{
 		Name:        "shell",
@@ -190,9 +193,10 @@ var builtins = []Agent{
 			"COPILOT_AUTO_UPDATE":        "false",
 			"COPILOT_TELEMETRY_DISABLED": "true",
 		},
-		Phase:     2,
-		MCP:       copilotMCP,
-		available: true,
+		Phase:           2,
+		MCP:             copilotMCP,
+		PermissionFlags: []string{"--yolo"},
+		available:       true,
 	},
 	{
 		Name:        "opencode",
@@ -234,10 +238,11 @@ var builtins = []Agent{
 		},
 		// The root-owned default settings of the template turn off the
 		// auto-updater and the telemetry.
-		Env:       map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
-		Phase:     2,
-		MCP:       kiroMCP,
-		available: true,
+		Env:             map[string]string{"KIRO_DEFAULT_SETTINGS": "/etc/kiro-cli/defaults.json"},
+		Phase:           2,
+		MCP:             kiroMCP,
+		PermissionFlags: []string{"--trust-all-tools"},
+		available:       true,
 	},
 	{
 		Name:        "docker-agent",
@@ -276,8 +281,9 @@ var builtins = []Agent{
 		// mcp.go.
 		// The session database and the logs, and the OAuth tokens of
 		// the remote MCP servers with the key that seals them.
-		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
-		available:  true,
+		StatePaths:      []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
+		PermissionFlags: []string{"--yolo"},
+		available:       true,
 	},
 	{
 		Name:        "antigravity",
@@ -318,7 +324,8 @@ var builtins = []Agent{
 			"~/.gemini/antigravity-cli/installation_id", "~/.gemini/antigravity-cli/cli.log",
 			"~/.gemini/antigravity-cli/log", "~/.gemini/antigravity-cli/crashes",
 		},
-		available: true,
+		PermissionFlags: []string{"--dangerously-skip-permissions"},
+		available:       true,
 	},
 	{
 		Name:        "cursor",
@@ -338,8 +345,9 @@ var builtins = []Agent{
 		// The sessions, the configuration file, which has the name and the
 		// e-mail address of the account, and the login of a user with no
 		// API key. The command makes a new configuration file.
-		StatePaths: []string{"~/.cursor/chats", "~/.cursor/projects", "~/.cursor/cli-config.json", "~/.config/cursor/auth.json"},
-		available:  true,
+		StatePaths:      []string{"~/.cursor/chats", "~/.cursor/projects", "~/.cursor/cli-config.json", "~/.config/cursor/auth.json"},
+		PermissionFlags: []string{"--force", "--trust", "--approve-mcps"},
+		available:       true,
 	},
 	{
 		Name:        "droid",
@@ -365,7 +373,9 @@ var builtins = []Agent{
 			"~/.factory/logs", "~/.factory/exit-spool", "~/.factory/host.json", "~/.factory/telemetry",
 			"~/.factory/api-key-identity", "~/.factory/auth.v2.file", "~/.factory/auth.v2.key",
 		},
-		available: true,
+		PermissionFlags:       []string{"--auto", "high"},
+		PromptPermissionFlags: []string{"--skip-permissions-unsafe"},
+		available:             true,
 	},
 	{
 		Name:        "goose",
@@ -421,7 +431,8 @@ var builtins = []Agent{
 			"~/.grok/sessions", "~/.grok/agent-host", "~/.grok/active_sessions.json", "~/.grok/logs",
 			"~/.grok/memtrace", "~/.grok/agent_id", "~/.grok/auth.json",
 		},
-		available: true,
+		PermissionFlags: []string{"--always-approve"},
+		available:       true,
 	},
 	{
 		Name:        "pi",
@@ -448,8 +459,9 @@ var builtins = []Agent{
 		MCP:   piMCP,
 		// The sessions, the login of the user and the logins and the log of
 		// the MCP servers.
-		StatePaths: []string{"~/.pi/agent/sessions", "~/.pi/agent/auth.json", "~/.pi/agent/mcp-auth.json", "~/.pi/agent/mcp.log"},
-		available:  true,
+		StatePaths:      []string{"~/.pi/agent/sessions", "~/.pi/agent/auth.json", "~/.pi/agent/mcp-auth.json", "~/.pi/agent/mcp.log"},
+		PermissionFlags: []string{"--approve"},
+		available:       true,
 	},
 }
 
@@ -487,6 +499,8 @@ func (a Agent) clone() Agent {
 	a.Env = maps.Clone(a.Env)
 	a.StatePaths = slices.Clone(a.StatePaths)
 	a.Prompt = slices.Clone(a.Prompt)
+	a.PermissionFlags = slices.Clone(a.PermissionFlags)
+	a.PromptPermissionFlags = slices.Clone(a.PromptPermissionFlags)
 	if a.OAuth != nil {
 		o := *a.OAuth
 		a.OAuth = &o
