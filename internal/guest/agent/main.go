@@ -109,8 +109,12 @@ type agent struct {
 	started  time.Time
 	imageEnv []string
 	caEnv    map[string]string
-	execs    *execManager
-	docker   *dockerd
+	// trust is the background work on the trust store (ca.go), or nil.
+	// trustDone closes when it ended.
+	trust     *trustJob
+	trustDone chan struct{}
+	execs     *execManager
+	docker    *dockerd
 	// kit is the kit state of this boot (kit.go).
 	kit kitRuntime
 	// limited holds the features that work only in part in this guest.
@@ -137,6 +141,8 @@ func run(o options) int {
 		started: time.Now(),
 		ready:   make(chan struct{}),
 		quit:    make(chan struct{}),
+
+		trustDone: make(chan struct{}),
 	}
 	a.imageEnv = o.imageEnv
 	if a.imageEnv == nil {
@@ -325,6 +331,7 @@ func (a *agent) boot() {
 	a.step("write the agent files", a.writeAgentFiles)
 	a.step("start the display", a.bootDisplay)
 	close(a.ready)
+	a.bootTrust()
 	if a.cfg.AgentAutostart {
 		a.step("start the agent session", func() {
 			resp := a.execs.start(guestproto.Request{ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
@@ -346,13 +353,45 @@ func (a *agent) bootCA() {
 		a.log.printf("no CA certificate at %s", guestproto.CACertPath)
 		return
 	}
-	bundle, err := a.installCA()
+	bundle, job, err := a.installCA()
 	if err != nil {
 		a.log.printf("install the Sandpit CA: %v", err)
 	} else {
 		a.log.printf("the Sandpit CA is in %s", bundle)
 	}
 	a.caEnv = caEnv(bundle)
+	a.trust = job
+}
+
+// bootTrust starts the background work on the trust store. trustDone
+// closes at its end.
+func (a *agent) bootTrust() {
+	if a.trust == nil {
+		close(a.trustDone)
+		return
+	}
+	go func() {
+		defer close(a.trustDone)
+		defer recoverLog(a.log, "trust store")
+		a.runTrustJob(a.trust)
+	}()
+}
+
+// waitTrust waits until the background work on the trust store ends, for
+// at most limit.
+func (a *agent) waitTrust(limit time.Duration) {
+	select {
+	case <-a.trustDone:
+		return
+	default:
+	}
+	a.log.printf("waiting for the trust store hooks")
+	select {
+	case <-a.trustDone:
+	case <-a.quit:
+	case <-time.After(limit):
+		a.log.printf("the trust store hooks still run after %v", limit)
+	}
 }
 
 func (a *agent) bootUser() {
@@ -708,11 +747,57 @@ func waitAll(chs []<-chan struct{}, deadline time.Time) int {
 // runCommand runs a tool of the guest, with the output in a pipe. It
 // returns the first 64 KiB of the output and the exit code.
 func (a *agent) runCommand(timeout time.Duration, env []string, path string, args ...string) ([]byte, int, error) {
+	return a.runProgram(program{timeout: timeout, env: env, path: path, args: args})
+}
+
+// maxProgramInput is the largest input of a program. It fits in the buffer
+// of a pipe, so that the write does not wait for the program.
+const maxProgramInput = 4096
+
+// program is a tool of the guest that sandpit-init runs.
+type program struct {
+	timeout time.Duration
+	env     []string
+	// stdin is the input, of at most maxProgramInput bytes.
+	stdin []byte
+	// nice is the nice value of the program. 0 keeps the value of
+	// sandpit-init.
+	nice int
+	path string
+	args []string
+}
+
+// stdinFile returns the input of p as a file.
+func (p program) stdinFile() (*os.File, error) {
+	if len(p.stdin) == 0 {
+		return os.Open(os.DevNull)
+	}
+	if len(p.stdin) > maxProgramInput {
+		return nil, fmt.Errorf("the input of %s has more than %d bytes", filepath.Base(p.path), maxProgramInput)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	_, err = w.Write(p.stdin)
+	if cerr := w.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+// runProgram runs p, with the output in a pipe. It returns the first
+// 64 KiB of the output and the exit code.
+func (a *agent) runProgram(p program) ([]byte, int, error) {
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, 0, err
 	}
-	null, err := os.Open(os.DevNull)
+	in, err := p.stdinFile()
 	if err != nil {
 		r.Close()
 		w.Close()
@@ -721,18 +806,21 @@ func (a *agent) runCommand(timeout time.Duration, env []string, path string, arg
 	exited := make(chan int, 1)
 	attr := &syscall.ProcAttr{
 		Dir:   "/",
-		Env:   env,
-		Files: []uintptr{null.Fd(), w.Fd(), w.Fd()},
+		Env:   p.env,
+		Files: []uintptr{in.Fd(), w.Fd(), w.Fd()},
 		Sys:   &syscall.SysProcAttr{Setsid: true},
 	}
-	pid, err := a.reaper.forkExec(path, append([]string{path}, args...), attr, func(ws syscall.WaitStatus) {
+	pid, err := a.reaper.forkExec(p.path, append([]string{p.path}, p.args...), attr, func(ws syscall.WaitStatus) {
 		exited <- exitCode(ws)
 	})
 	w.Close()
-	null.Close()
+	in.Close()
 	if err != nil {
 		r.Close()
 		return nil, 0, err
+	}
+	if p.nice != 0 {
+		_ = a.reaper.niceGroup(pid, p.nice)
 	}
 	outCh := make(chan []byte, 1)
 	go func() {
@@ -743,10 +831,10 @@ func (a *agent) runCommand(timeout time.Duration, env []string, path string, arg
 	var code int
 	select {
 	case code = <-exited:
-	case <-time.After(timeout):
+	case <-time.After(p.timeout):
 		_ = a.reaper.signalGroup(pid, syscall.SIGKILL)
 		code = <-exited
-		err = fmt.Errorf("%s did not end in %v", filepath.Base(path), timeout)
+		err = fmt.Errorf("%s did not end in %v", filepath.Base(p.path), p.timeout)
 	}
 	var out []byte
 	select {

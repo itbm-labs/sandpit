@@ -561,6 +561,37 @@ The manager builds `guestproto.Config.Env`:
 to the system bundle after it adds the Sandpit CA to that bundle. It does not
 replace a value that the Config already has.
 
+`sandpit-init` adds the CA to the trust store itself (`ca.go`). It does not
+run the tools of the distribution before the guest is ready, because
+`update-ca-certificates` starts hundreds of processes and can take minutes
+on a busy host. The boot step writes these files:
+
+- The local CA of the distribution:
+  `/usr/local/share/ca-certificates/sandpit.crt` (Debian, Ubuntu, Alpine),
+  or `sandpit.pem` in the anchor folder of `update-ca-trust` (Fedora, Arch
+  Linux). A later run of the tool thus keeps the CA.
+- Each CA bundle that exists. With no bundle, it makes
+  `/etc/ssl/certs/ca-certificates.crt` with only the CA.
+- `/etc/ssl/certs/sandpit.pem`, and the link `<subject hash>.<n>` to it for
+  each CA that has no link yet. OpenSSL finds a CA in a folder (`CApath`)
+  by this link. `subjectHash` (`cahash.go`) computes the hash as
+  `openssl x509 -subject_hash` does.
+
+A background job (`trustJob`) starts after the guest is ready. It does only
+the work that needs a program of the template, for example the key store of
+Java:
+
+- Debian, Ubuntu and Alpine: the job runs the hooks in
+  `/etc/ca-certificates/update.d`, with the CA as the input. It does not run
+  `update-ca-certificates`, so nothing else writes `ca-certificates.crt`.
+- Fedora and Arch Linux: the job runs `update-ca-trust extract`. After the
+  tool ends, the job makes sure that the CA is still in the bundles.
+
+The job writes `/var/lib/sandpit/ca-hooks` at its end, and the next start
+does not run it again for the same CA and the same programs. A program that
+fails runs again at the next start. The install hooks of the kits wait for
+the job, because the hooks and `apt-get` use the lock of `dpkg`.
+
 ## Sessions with the helper and the guest
 
 - After `Driver.Start`, and for each running sandbox at daemon start, the
@@ -615,10 +646,11 @@ replace a value that the Config already has.
    features.
 4. Listen on `/run/sandpit/agent.sock` (gVisor) or on vsock port 1024
    (microVM).
-5. Run the boot steps: the Sandpit CA, the agent user, the working folder,
-   the Git identity, the SSH agent socket, the BROWSER shim and the agent
-   files (for example the OAuth credential file of the agent). An error in
-   a step goes to the log, and the other steps still run.
+5. Run the boot steps: the Sandpit CA (see
+   [Guest environment](#guest-environment)), the agent user, the working
+   folder, the Git identity, the SSH agent socket, the BROWSER shim and the
+   agent files (for example the OAuth credential file of the agent). An
+   error in a step goes to the log, and the other steps still run.
 6. Start the agent session when `AgentAutostart` is set.
 
 The agent answers `hello`, `health` and `shutdown` at once. Other calls

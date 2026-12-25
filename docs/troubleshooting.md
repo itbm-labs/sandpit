@@ -528,8 +528,10 @@ the CA to the system bundle, and sets `NODE_EXTRA_CA_CERTS`,
 
 Some programs use their own trust store or pin their certificates:
 
-- For Java, import `/.sandpit/ca.pem` into the trust store of the JVM in
-  the sandbox:
+- For the Java packages of Debian, Ubuntu and Alpine, `sandpit-init` adds
+  the CA to the Java key store. It does this in the background after the
+  first start, and it can take some seconds. For another JVM, import
+  `/.sandpit/ca.pem` into the key store in the sandbox:
 
   ```console
   $ sudo keytool -importcert -noprompt -cacerts -alias sandpit -file /.sandpit/ca.pem
