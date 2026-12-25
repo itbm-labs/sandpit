@@ -2283,6 +2283,16 @@ export interface components {
              */
             template?: string;
             /**
+             * @description An image of your own that gets the files of the agent, for
+             *     example the image of a dev container. The daemon makes the
+             *     official template of the agent on this image, in the place of
+             *     the base image of the settings. The value is a registry
+             *     reference. An image that you imported needs no registry. It does
+             *     not work with `template`. For the agent `shell`, it is the
+             *     template. The daemon has the function `base-image`.
+             */
+            base_image?: string;
+            /**
              * @description Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
              *     `microvm`. The default comes from the settings. `auto` selects
              *     the microVM backend of the host when it is available, and
@@ -2420,6 +2430,16 @@ export interface components {
             idle_timeout_seconds?: number;
             /** @description See `SandboxCreate`. */
             auto_remove?: boolean;
+            /**
+             * @description Labels to set, by key, with the rules of `SandboxCreate`. The
+             *     other labels stay. They apply at once. The daemon has the
+             *     function `update-labels`.
+             */
+            labels?: {
+                [key: string]: string;
+            };
+            /** @description Keys of labels to remove. A key that the sandbox does not have is not an error. */
+            remove_labels?: string[];
         };
         /**
          * @description Settings of an update that wait for the next start of the sandbox. A
@@ -3302,6 +3322,8 @@ export interface components {
              *     `sensitive-folders`: a create and an update have
              *     `allow_sensitive_folders`.
              *     `agent-config`: a create has `agent_config`.
+             *     `update-labels`: an update has `labels` and `remove_labels`.
+             *     `base-image`: a create has `base_image`.
              */
             features?: string[];
         };

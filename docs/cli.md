@@ -490,6 +490,7 @@ Options:
 | `--continue` | Go on with the last conversation of the agent in the sandbox. |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
+| `--devcontainer STRING` | Make the sandbox with the devcontainer.json file of the workspace, or with the file of --devcontainer=PATH. |
 | `--disk STRING` | Disk limit, for example 64GiB. |
 | `--display STRING` | Give the sandbox a virtual screen of WIDTHxHEIGHT pixels, from 640x480 to 3840x2160; --display alone gives 1280x800 (see sandpit display). |
 | `-e, --env STRING` | Environment variable K=V for the agent (repeatable). |
@@ -528,6 +529,7 @@ $ sandpit run claude --continue
 $ sandpit run claude --prompt "fix the failing test"
 $ git diff | sandpit run claude --prompt "review this change"
 $ sandpit run codex ~/src/api ~/src/shared
+$ sandpit run claude --devcontainer
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
@@ -2977,11 +2979,15 @@ secrets, the MCP servers and the setup lines of each sandbox. Put the file
 in the folder of the project. Then "sandpit env up" makes and starts the
 sandboxes, and "sandpit env down" stops them.
 
+Each person can put their own changes in sandpit.local.yaml in the same
+folder. Do not commit that file. The commands merge it into sandpit.yaml.
+With --no-local, they ignore it.
+
 The file cannot run a command on the host and cannot hold a secret value.
 See docs/environment-files.md for the keys of the file.
 
-On a remote host (--host), env up and env down stop with an error: the
-file and its folders are on this computer. Run them on the server.
+On a remote host (--host), the env commands stop with an error: the file
+and its folders are on this computer. Run them on the server.
 
 ### sandpit env down
 
@@ -3009,7 +3015,9 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--arg STRING` | Value NAME=VALUE of an argument of the file (repeatable). |
 | `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `--no-local` | Ignore the local file, for example sandpit.local.yaml. |
 | `--rm` | Remove the sandboxes and their disks, after a question. |
 | `--yes` | Do not ask before a removal. |
 
@@ -3021,12 +3029,104 @@ $ sandpit env down web
 $ sandpit env down --rm
 ```
 
+### sandpit env exec
+
+Run a command in the sandbox of an entry.
+
+```text
+sandpit env exec [-i] [-t] [-d] [-e K=V] [-w DIR] [-u USER] [-f FILE] KEY [--] CMD [ARGS...] [flags]
+```
+
+Exec runs a command in the sandbox of the entry KEY of an environment file,
+and returns its exit code. It is sandpit exec with the key of the entry in
+place of the name of the sandbox. Put the options before KEY.
+
+If the sandbox does not run, exec starts it first. If the entry has no
+sandbox, exec stops with an error: run sandpit env up first.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--arg STRING` | Value NAME=VALUE of an argument of the file (repeatable). |
+| `-d, --detach` | Start the command and do not attach; print the exec ID. |
+| `-e, --env STRING` | Environment variable K=V (repeatable). |
+| `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `-i, --interactive` | Send stdin to the command. |
+| `--no-local` | Ignore the local file, for example sandpit.local.yaml. |
+| `--no-start` | Fail when the sandbox is not running; do not start it. |
+| `-t, --tty` | Give the command a terminal. |
+| `-u, --user STRING` | User name or UID in the sandbox (default: the agent user). |
+| `-w, --workdir STRING` | Working folder in the sandbox. |
+
+Examples:
+
+```console
+$ sandpit env exec web -- npm test
+$ sandpit env exec -it web -- bash
+```
+
+### sandpit env logs
+
+Show the logs of the sandbox of an entry.
+
+```text
+sandpit env logs KEY [flags]
+```
+
+Logs shows the output of the agent and the helper log of the sandbox of the
+entry KEY of an environment file. It is sandpit logs with the key of the
+entry in place of the name of the sandbox. In this command, -f is --follow:
+give an environment file with --file.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--arg STRING` | Value NAME=VALUE of an argument of the file (repeatable). |
+| `--file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `-f, --follow` | Wait for new lines until the sandbox stops. |
+| `--no-local` | Ignore the local file, for example sandpit.local.yaml. |
+| `--source STRING` | Show only one source: agent or helper. |
+| `-n, --tail N` | Show only the last N lines of each source (0 shows all). |
+| `-t, --timestamps` | Start each line with its time. |
+
+Examples:
+
+```console
+$ sandpit env logs web
+$ sandpit env logs web --follow --tail 20
+```
+
+### sandpit env schema
+
+Print the JSON schema of sandpit.yaml.
+
+```text
+sandpit env schema
+```
+
+Schema prints the JSON schema of an environment file. An editor uses it to
+complete the keys and to show errors. An editor with the YAML language server
+finds the schema with this line at the start of the file:
+
+  # yaml-language-server: $schema=https://raw.githubusercontent.com/itbm-labs/sandpit/main/internal/envfile/sandpit.schema.json
+
+The file of sandpit init has this line. With no network, write the schema to a
+file and give its path in the line.
+
+Examples:
+
+```console
+$ sandpit env schema > sandpit.schema.json
+```
+
 ### sandpit env up
 
 Create and start the sandboxes of sandpit.yaml.
 
 ```text
-sandpit env up [KEY...] [-f FILE] [--yes] [--dry-run] [--recreate] [flags]
+sandpit env up [KEY...] [-f FILE] [--arg NAME=VALUE] [--yes] [--dry-run] [--recreate] [--setup] [flags]
 ```
 
 Up makes the sandboxes of an environment file as the file tells, and starts
@@ -3050,7 +3150,14 @@ secrets, adds its network rules, publishes its ports, defines its MCP
 servers and starts it. Then up runs the setup lines of the entry one time,
 and starts the agent. For a sandbox that exists, up changes its network
 rules, ports, custom secrets and MCP servers as the file tells, starts it
-and starts the agent. The setup lines do not run again.
+and starts the agent.
+
+When a setup line fails, the sandbox stays. Correct the line and run up
+again: up continues with that line. Setup lines that ran do not run again,
+also when they change. With --setup, up runs all setup lines again.
+
+The args key of the file declares arguments. Give their values with
+--arg NAME=VALUE.
 
 Up defines the MCP servers of the file (the mcp key) in the scope of each
 sandbox. The daemon does not approve them. Up shows a warning for each MCP
@@ -3074,9 +3181,12 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
+| `--arg STRING` | Value NAME=VALUE of an argument of the file (repeatable). |
 | `--dry-run` | Show the plan and change nothing. |
 | `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
+| `--no-local` | Ignore the local file, for example sandpit.local.yaml. |
 | `--recreate` | Remove each sandbox with drift and create it again, after a question. |
+| `--setup` | Run the setup lines again in the sandboxes that exist. |
 | `--yes` | Accept the plan and answer yes to each question; up still asks for secret values. |
 
 Examples:
@@ -3086,7 +3196,46 @@ $ sandpit env up
 $ sandpit env up --dry-run
 $ sandpit env up web -f ~/src/app/sandpit.yaml
 $ sandpit env up --yes --format json
+$ sandpit env up --arg node=24
 $ sandpit env up --recreate
+```
+
+### sandpit init
+
+Write a first sandpit.yaml for a project.
+
+```text
+sandpit init [--agent AGENT] [DIR] [flags]
+```
+
+Init looks at the project in DIR (by default the current folder) and writes a
+sandpit.yaml file with comments. It finds the languages, the package managers,
+the services and the ports of a compose file, and a devcontainer.json file.
+Init reads files of the project and runs nothing.
+
+The new file does not open the network. The hosts that the package managers
+use are in a comment, and you decide about them. Ports get only the loopback
+address of this computer.
+
+Examine the file, change it, and then run sandpit env up.
+
+Init does not replace a file that exists. To replace it, use --force. To see
+the text and write no file, use --stdout.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | Agent of the sandbox. The default is `claude`. |
+| `--force` | Replace a sandpit.yaml that exists. |
+| `--stdout` | Write the text to stdout, and write no file. |
+
+Examples:
+
+```console
+$ sandpit init
+$ sandpit init --agent codex ~/src/api
+$ sandpit init --stdout
 ```
 
 ### sandpit mcp

@@ -2607,6 +2607,17 @@ export interface SandboxCreate {
     "backend"?: string | null;
 
     /**
+     * BaseImage An image of your own that gets the files of the agent, for
+     * example the image of a dev container. The daemon makes the
+     * official template of the agent on this image, in the place of
+     * the base image of the settings. The value is a registry
+     * reference. An image that you imported needs no registry. It does
+     * not work with `template`. For the agent `shell`, it is the
+     * template. The daemon has the function `base-image`.
+     */
+    "base_image"?: string | null;
+
+    /**
      * Display Turns on the virtual display with this screen size. The display is fixed at create.
      */
     "display"?: DisplaySize | null;
@@ -3196,6 +3207,8 @@ export interface SystemInfo {
      * `sensitive-folders`: a create and an update have
      * `allow_sensitive_folders`.
      * `agent-config`: a create has `agent_config`.
+     * `update-labels`: an update has `labels` and `remove_labels`.
+     * `base-image`: a create has `base_image`.
      */
     "features"?: string[] | null;
 

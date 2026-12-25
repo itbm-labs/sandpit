@@ -61,6 +61,13 @@ class SandboxCreate:
             the agent. For the agent `shell`, it selects the template. When
             the request finds a sandbox that exists and whose base template
             has less than the short name asks for, the error is `conflict`.
+        base_image (str | Unset): An image of your own that gets the files of the agent, for
+            example the image of a dev container. The daemon makes the
+            official template of the agent on this image, in the place of
+            the base image of the settings. The value is a registry
+            reference. An image that you imported needs no registry. It does
+            not work with `template`. For the agent `shell`, it is the
+            template. The daemon has the function `base-image`.
         backend (str | Unset): Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
             `microvm`. The default comes from the settings. `auto` selects
             the microVM backend of the host when it is available, and
@@ -133,6 +140,7 @@ class SandboxCreate:
     workspace: str | Unset = UNSET
     mode: WorkspaceMode | Unset = UNSET
     template: str | Unset = UNSET
+    base_image: str | Unset = UNSET
     backend: str | Unset = UNSET
     resources: Resources | Unset = UNSET
     mounts: list[Mount] | Unset = UNSET
@@ -168,6 +176,8 @@ class SandboxCreate:
             mode = self.mode.value
 
         template = self.template
+
+        base_image = self.base_image
 
         backend = self.backend
 
@@ -256,6 +266,8 @@ class SandboxCreate:
             field_dict["mode"] = mode
         if template is not UNSET:
             field_dict["template"] = template
+        if base_image is not UNSET:
+            field_dict["base_image"] = base_image
         if backend is not UNSET:
             field_dict["backend"] = backend
         if resources is not UNSET:
@@ -327,6 +339,8 @@ class SandboxCreate:
             mode = WorkspaceMode(_mode)
 
         template = d.pop("template", UNSET)
+
+        base_image = d.pop("base_image", UNSET)
 
         backend = d.pop("backend", UNSET)
 
@@ -425,6 +439,7 @@ class SandboxCreate:
             workspace=workspace,
             mode=mode,
             template=template,
+            base_image=base_image,
             backend=backend,
             resources=resources,
             mounts=mounts,

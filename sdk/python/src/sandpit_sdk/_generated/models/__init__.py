@@ -177,6 +177,7 @@ from .sandbox_recreate import SandboxRecreate
 from .sandbox_state import SandboxState
 from .sandbox_update import SandboxUpdate
 from .sandbox_update_env import SandboxUpdateEnv
+from .sandbox_update_labels import SandboxUpdateLabels
 from .sandbox_usage import SandboxUsage
 from .secret import Secret
 from .secret_helper import SecretHelper
@@ -406,6 +407,7 @@ __all__ = (
     "SandboxState",
     "SandboxUpdate",
     "SandboxUpdateEnv",
+    "SandboxUpdateLabels",
     "SandboxUsage",
     "Secret",
     "SecretHelper",
