@@ -108,8 +108,12 @@ func TestSettingsSet(t *testing.T) {
 		t.Errorf("stdout %q, want %q", got, want)
 	}
 	has(t, h.errs(), "The change applies at once.")
-	h.mustRun(0, "settings", "set", "hooks.start", "/bin/a", "/bin/b")
-	has(t, h.out(), "hooks.start: /bin/a, /bin/b")
+	progA, progB := "/bin/a", "/bin/b"
+	if runtime.GOOS == "windows" {
+		progA, progB = "C:"+progA, "C:"+progB
+	}
+	h.mustRun(0, "settings", "set", "hooks.start", progA, progB)
+	has(t, h.out(), "hooks.start: "+progA+", "+progB)
 	h.mustRun(0, "settings", "set", "agents.claude", "reg.example.com/x:1")
 	has(t, h.errs(), "The change applies to new sandboxes.")
 	if got, want := h.settingsText(), `# Mine.
@@ -118,8 +122,8 @@ approvals:
   enabled: true
 hooks:
   start:
-    - /bin/a
-    - /bin/b
+    - `+progA+`
+    - `+progB+`
 agents:
   claude: reg.example.com/x:1
 `; got != want {
@@ -264,7 +268,11 @@ func TestSettingsNoDaemon(t *testing.T) {
 func TestSettingsFileOfDaemon(t *testing.T) {
 	h := localHarness(t)
 	h.mustRun(0, "--format", "json", "settings", "path")
-	has(t, h.out(), `"file": "`+h.paths.SettingsFile()+`"`, `"exists": false`)
+	file, err := json.Marshal(h.paths.SettingsFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	has(t, h.out(), `"file": `+string(file), `"exists": false`)
 
 	other := filepath.Join(t.TempDir(), "settings.yaml")
 	h.srv.Lock()

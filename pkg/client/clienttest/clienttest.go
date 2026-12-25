@@ -265,7 +265,8 @@ func Start() (*Server, error) {
 }
 
 // StartAt starts a fake daemon on a socket path. The path must be shorter
-// than 108 bytes. Close removes the socket.
+// than 108 bytes. On Windows, it can also be a named pipe (\\.\pipe\NAME).
+// Close removes the socket.
 func StartAt(socket string) (*Server, error) {
 	s := &Server{
 		Socket:       socket,
@@ -309,16 +310,20 @@ func StartAt(socket string) (*Server, error) {
 		CPUUsage: map[string]int64{},
 	}
 	s.CustomSecrets = map[string]api.CustomSecretSpec{}
-	ln, err := net.Listen("unix", s.Socket)
+	ln, err := Listen(s.Socket)
 	if err != nil {
 		return nil, err
 	}
-	pipe, host, err := listenPipe(s.Socket)
-	if err != nil {
-		ln.Close()
-		return nil, err
+	var pipe net.Listener
+	host := pipeHost(s.Socket)
+	s.ln, s.host = ln, host
+	if host == "" {
+		s.host = "unix://" + s.Socket
+		if pipe, host, err = listenPipe(s.Socket); err != nil {
+			ln.Close()
+			return nil, err
+		}
 	}
-	s.ln, s.host = ln, "unix://"+s.Socket
 	h := api.HandlerWithOptions(s, api.StdHTTPServerOptions{
 		ErrorHandlerFunc: func(w http.ResponseWriter, _ *http.Request, err error) {
 			writeError(w, http.StatusBadRequest, "invalid_argument", err.Error(), "")

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -650,7 +649,7 @@ func unknownCall(w http.ResponseWriter, r *http.Request) {
 // pid. With 0 it does not have the call.
 func shutdownServerPID(t *testing.T, sock string, code, pid int) *atomic.Int32 {
 	t.Helper()
-	l, err := net.Listen("unix", sock)
+	l, err := clienttest.Listen(sock)
 	if err != nil {
 		t.Fatal(err)
 	}
