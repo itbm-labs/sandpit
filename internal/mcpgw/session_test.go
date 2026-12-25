@@ -279,9 +279,9 @@ func TestGuestSession(t *testing.T) {
 	if names := toolNames(t, cs); !slices.Equal(names, []string{"a"}) {
 		t.Fatalf("tools = %v", names)
 	}
-	if ups.count() != 1 || h.guests() != 1 {
-		t.Fatalf("upstreams = %d, sessions = %d, want 1 and 1", ups.count(), h.guests())
-	}
+	// The go-sdk sends server/discover first. The gateway frees the place of
+	// that request after the client has the answer.
+	waitUntil(t, "one session with one upstream", func() bool { return ups.count() == 1 && h.guests() == 1 })
 	// A second session gets an upstream of its own.
 	cs2 := h.connectWith("/mcp/srv", nil)
 	if cs2.ID() == cs.ID() {
@@ -290,9 +290,7 @@ func TestGuestSession(t *testing.T) {
 	if _, err := cs2.CallTool(context.Background(), &mcp.CallToolParams{Name: "a"}); err != nil {
 		t.Fatal(err)
 	}
-	if ups.count() != 2 || h.guests() != 2 {
-		t.Fatalf("upstreams = %d, sessions = %d, want 2 and 2", ups.count(), h.guests())
-	}
+	waitUntil(t, "two sessions with two upstreams", func() bool { return ups.count() == 2 && h.guests() == 2 })
 
 	// A request with no session ID uses the upstream of the sandbox.
 	c := h.httpClient(h.sb.Token)

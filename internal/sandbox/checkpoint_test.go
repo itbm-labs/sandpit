@@ -293,6 +293,20 @@ func TestCheckpointRunning(t *testing.T) {
 	}
 }
 
+// TestCheckpointSharesBlocks checks that a copy that shares the blocks of its
+// source needs no free disk space.
+func TestCheckpointSharesBlocks(t *testing.T) {
+	te := newSnapEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "proj")})
+	te.writeDisk(sb.ID, "notes", "one")
+	te.mi.diskFree = func(string) (int64, error) { return 5, nil }
+	te.mi.canClone = func(string) bool { return true }
+	te.checkpoint(CheckpointRequest{Sandbox: sb.Name})
+	if n := len(te.checkpoints(sb.Name)); n != 1 {
+		t.Errorf("%d checkpoints", n)
+	}
+}
+
 func TestCheckpointErrors(t *testing.T) {
 	te := newSnapEnv(t)
 	ctx := context.Background()

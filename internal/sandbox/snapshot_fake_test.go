@@ -307,5 +307,9 @@ func newSnapEnv(t *testing.T, opts ...envOpt) *testEnv {
 	return te
 }
 
-// snapSpace gives the host enough free disk space for the tests.
-func (te *testEnv) snapSpace() { te.mi.diskFree = func(string) (int64, error) { return 1 << 40, nil } }
+// snapSpace gives the host enough free disk space for the tests. A copy does
+// not share blocks, also on a file system that can do this (APFS on macOS).
+func (te *testEnv) snapSpace() {
+	te.mi.diskFree = func(string) (int64, error) { return 1 << 40, nil }
+	te.mi.canClone = func(string) bool { return false }
+}

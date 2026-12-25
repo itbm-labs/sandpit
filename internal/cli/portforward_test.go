@@ -104,7 +104,17 @@ func TestPortForward(t *testing.T) {
 	// A port with no server: the connection ends, and the user learns why,
 	// one time.
 	for range 3 {
-		if b, err := io.ReadAll(dial(two)); err == nil && len(b) > 0 {
+		// The command resets the connection. On a loaded computer, the reset
+		// can come before the dial returns, and the dial fails. The warning
+		// below shows that the command got a connection.
+		c, err := net.DialTimeout("tcp4", "127.0.0.1:"+two, 5*time.Second)
+		if err != nil {
+			continue
+		}
+		_ = c.SetDeadline(time.Now().Add(15 * time.Second))
+		b, err := io.ReadAll(c)
+		_ = c.Close()
+		if err == nil && len(b) > 0 {
 			t.Errorf("answer %q", b)
 		}
 	}

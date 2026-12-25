@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
-	"github.com/itbm-labs/sandpit/internal/diskcopy"
 	"github.com/itbm-labs/sandpit/internal/gitsnap"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
@@ -576,7 +575,7 @@ func (m *manager) placeRestore(ctx context.Context, e *entry, sb *Sandbox, dir s
 		}
 		m.step("restore-state")
 		if _, err := os.Lstat(old); err == nil {
-			j.Safety.Checkpoint.Disk = &DiskCopy{Shared: diskcopy.CanClone(stage), Bytes: m.snapshotBytes(ctx, snap, old, 0)}
+			j.Safety.Checkpoint.Disk = &DiskCopy{Shared: m.canClone(stage), Bytes: m.snapshotBytes(ctx, snap, old, 0)}
 		}
 		if err := m.commitCheckpoint(e, j.Safety, stage); err != nil {
 			return err

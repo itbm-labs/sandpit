@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
-	"github.com/itbm-labs/sandpit/internal/diskcopy"
 	"github.com/itbm-labs/sandpit/internal/gitsnap"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/realpath"
@@ -712,7 +711,7 @@ func (m *manager) diskEstimate(ctx context.Context, e *entry, sb *Sandbox) int64
 // size bytes. A copy that shares the blocks of its source needs no room.
 // When the free space is not known, the copy goes on.
 func (m *manager) checkpointSpace(sb *Sandbox, dir string, size func() int64) *Error {
-	if diskcopy.CanClone(dir) {
+	if m.canClone(dir) {
 		return nil
 	}
 	free, err := m.diskFree(dir)

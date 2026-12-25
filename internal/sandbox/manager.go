@@ -23,6 +23,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/diskcopy"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/fsevents"
@@ -362,6 +363,9 @@ type manager struct {
 	// diskFree returns the free disk space of the file system of a
 	// folder (save.go).
 	diskFree func(dir string) (int64, error)
+	// canClone tells if a copy in a folder shares the blocks of its source,
+	// so that it needs no free disk space (checkpoint.go).
+	canClone func(dir string) bool
 	// hostDiskEvery is the time between two checks of the free space of
 	// the host, and hostDiskLow tells that the user knows that it is low
 	// (hostdisk.go). mu guards hostDiskLow.
@@ -443,6 +447,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		userHome:       os.UserHomeDir,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskspace.Free,
+		canClone:       diskcopy.CanClone,
 		hostDiskEvery:  defaultHostDiskInterval,
 		layers:         agentlayer.New(opts.Transport),
 		helperLocks:    map[string]*keyLock{},
