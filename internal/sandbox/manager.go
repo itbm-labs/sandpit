@@ -358,8 +358,12 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		return nil, err
 	}
 	// Templates that lost their last reference while a sandbox of an
-	// earlier daemon used them.
-	m.goBackground(m.pruneTemplates)
+	// earlier daemon used them, and root file systems that no template
+	// names.
+	m.goBackground(func() {
+		m.pruneTemplates()
+		m.removeOrphanRootfs()
+	})
 	// Warm the cache of the backend checks, so that the first create does
 	// not wait for a slow check.
 	for _, d := range m.drivers {
@@ -640,6 +644,21 @@ func (m *manager) removeOrphans(ids []string) {
 		}
 		_ = os.RemoveAll(m.paths.SandboxDataDir(id))
 		_ = os.RemoveAll(m.paths.SandboxRuntimeDir(id))
+	}
+}
+
+// removeOrphanRootfs removes the root file systems in the template store
+// that no template names and that no sandbox uses.
+func (m *manager) removeOrphanRootfs() {
+	if m.tpl == nil {
+		return
+	}
+	n, err := m.tpl.RemoveOrphans(m.ctx, m.digestInUse)
+	switch {
+	case err != nil:
+		m.log.Debug("cannot look for root file systems that no template names", "err", err)
+	case n > 0:
+		m.log.Info("removed root file systems that no template names", "bytes", n)
 	}
 }
 

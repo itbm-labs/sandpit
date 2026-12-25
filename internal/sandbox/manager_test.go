@@ -1006,6 +1006,8 @@ func TestRestartRecovery(t *testing.T) {
 	removing := writeCrashedState(t, te, StateRemoving, "leaving")
 	orphan := filepath.Join(te.paths.SandboxesDir(), "aaaaaaaaaaaa")
 	os.MkdirAll(filepath.Join(orphan, "upper"), 0o700)
+	orphanRootfs := filepath.Join(te.paths.TemplatesDir(), "rootfs", strings.Repeat("a", 64))
+	os.MkdirAll(filepath.Join(orphanRootfs, "bin"), 0o700)
 	te.pol.SetTemplateRules(run.Name, nil) // A new daemon has no template rules.
 
 	te.open(te.options())
@@ -1037,6 +1039,15 @@ func TestRestartRecovery(t *testing.T) {
 		_, err := os.Stat(orphan)
 		return os.IsNotExist(err)
 	})
+	eventually(t, "the root file system that no template names", func() bool {
+		_, err := os.Stat(orphanRootfs)
+		return os.IsNotExist(err)
+	})
+	if tpl, err := te.tpl.Get(run.Template.Digest); err != nil {
+		t.Fatal(err)
+	} else if _, err := os.Stat(tpl.RootfsDir); err != nil {
+		t.Fatalf("the root file system of a template: %v", err)
+	}
 	// The recovered sandbox stops normally.
 	te.mustOp(te.m.Stop(bg, run.Name, time.Second))
 }

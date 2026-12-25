@@ -181,3 +181,76 @@ func TestPrune(t *testing.T) {
 		t.Error("the files of a pull that runs count as leftovers")
 	}
 }
+
+// TestRemoveOrphans checks that the root file systems that no template names
+// go away, also with the index lost, and that the ones that a template or a
+// sandbox uses stay.
+func TestRemoveOrphans(t *testing.T) {
+	s, u, dir := openStore(t)
+	src := filepath.Join(t.TempDir(), "layout")
+	writeLayout(t, src, map[string]v1.Image{"keep": testImage(t, runtime.GOARCH, nil, map[string]string{"keep": "1"})})
+	keep, err := s.Pull(t.Context(), "oci-layout:"+src+":keep", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(name string) string {
+		t.Helper()
+		p := filepath.Join(dir, "rootfs", name)
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "f"), []byte(strings.Repeat("x", 5000)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	orphan, used, other := mk(strings.Repeat("a", 64)), mk(strings.Repeat("b", 64)), mk("notes")
+	inUse := func(d string) bool { return d == "sha256:"+filepath.Base(used) }
+
+	dry, err := s.Prune(t.Context(), PruneOptions{InUse: inUse, DryRun: true})
+	if err != nil || dry.LeftoverBytes < 5000 || !isDir(orphan) {
+		t.Errorf("dry run = %+v, %v", dry, err)
+	}
+	// An open of the store does not know the sandboxes, so it removes none.
+	if s, err = Open(dir, u); err != nil {
+		t.Fatal(err)
+	}
+	if !isDir(orphan) || !isDir(used) {
+		t.Fatal("the open of the store removed a root file system")
+	}
+	n, err := s.RemoveOrphans(t.Context(), inUse)
+	if err != nil || n != dry.LeftoverBytes {
+		t.Errorf("removed %d bytes, %v; the dry run told %d", n, err, dry.LeftoverBytes)
+	}
+	if isDir(orphan) || !isDir(used) || !isDir(other) || !isDir(keep.RootfsDir) {
+		t.Error("the wrong root file systems are gone")
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, "rootfs"))
+	if len(entries) != 3 {
+		t.Errorf("%d folders stay, want 3", len(entries))
+	}
+	orphan = mk(filepath.Base(orphan))
+	if res, err := s.Prune(t.Context(), PruneOptions{InUse: inUse}); err != nil || res.LeftoverBytes != n || isDir(orphan) {
+		t.Errorf("prune = %+v, %v, want %d bytes", res, err, n)
+	}
+
+	// The index is gone, and the files are not.
+	if err := os.Remove(filepath.Join(dir, "index.json")); err != nil {
+		t.Fatal(err)
+	}
+	if s, err = Open(dir, u); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoveOrphans(t.Context(), nil); err != nil || isDir(keep.RootfsDir) || isDir(used) {
+		t.Errorf("with no index: %v, the root file systems stay", err)
+	}
+
+	// A pull unpacks its files before it records the template.
+	s.impl.blobMu.RLock()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := s.RemoveOrphans(ctx, nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("during a pull: %v", err)
+	}
+	s.impl.blobMu.RUnlock()
+}

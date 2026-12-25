@@ -4,9 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"time"
+
+	v1 "github.com/google/go-containerregistry/pkg/v1"
 )
 
 // A pull that stops leaves the blobs that it has in full, so that the next
@@ -66,6 +69,20 @@ func (s *Store) LeftoverBytes() (n int64, ok bool) {
 	return n, true
 }
 
+// RemoveOrphans removes the root file systems that no template names. They
+// stay when the index of the store goes away and the files do not, for
+// example because the user removed the data folder with rm, which cannot
+// remove the files of subordinate IDs. It keeps a root file system whose
+// digest inUse reports, because a sandbox can run from it. It returns the
+// bytes that it removed. inUse must not call the Store.
+func (s *Store) RemoveOrphans(ctx context.Context, inUse func(digest string) bool) (int64, error) {
+	if err := s.impl.lockBlobs(ctx); err != nil {
+		return 0, err
+	}
+	defer s.impl.blobMu.Unlock()
+	return s.impl.removeOrphanTrees(ctx, inUse), nil
+}
+
 // prunable tells if Prune selects r.
 func prunable(r *record, all bool) bool {
 	if len(r.Refs) == 0 || composedOnly(r) {
@@ -96,7 +113,7 @@ func (s *store) prune(ctx context.Context, o PruneOptions) (*PruneResult, error)
 		}
 	}
 	s.mu.Unlock()
-	res.LeftoverBytes = s.removeUnreferencedBlobs() + s.removeStaleTrees(ctx)
+	res.LeftoverBytes = s.removeUnreferencedBlobs() + s.removeStaleTrees(ctx) + s.removeOrphanTrees(ctx, o.InUse)
 	res.FreedBytes += res.LeftoverBytes
 	return res, err
 }
@@ -106,6 +123,9 @@ func (s *store) pruneDryRun(o PruneOptions) *PruneResult {
 	res := &PruneResult{}
 	for _, b := range s.unreferencedBlobs() {
 		res.LeftoverBytes += b.size
+	}
+	for _, p := range s.orphanTrees(o.InUse) {
+		res.LeftoverBytes += diskUsage(p)
 	}
 	res.FreedBytes = res.LeftoverBytes
 	res.Templates = s.unusedTemplates(o)
@@ -165,6 +185,45 @@ func (s *store) unusedTemplates(o PruneOptions) []*Template {
 		return list[i].Digest < list[j].Digest
 	})
 	return list
+}
+
+// orphanTrees returns the folders of the root file systems that no template
+// names and whose digest inUse does not report. s.blobMu must be held for
+// writing: a pull unpacks the files before it records the template.
+func (s *store) orphanTrees(inUse func(string) bool) []string {
+	entries, _ := os.ReadDir(s.rootfsPath)
+	var out []string
+	for _, e := range entries {
+		h := v1.Hash{Algorithm: "sha256", Hex: e.Name()}
+		if len(h.Hex) == 128 {
+			h.Algorithm = "sha512"
+		}
+		if !e.IsDir() || !validHash(h) {
+			continue
+		}
+		s.mu.Lock()
+		known := s.recs[h.String()] != nil || s.leases[h.String()] > 0
+		s.mu.Unlock()
+		if known || inUse != nil && inUse(h.String()) {
+			continue
+		}
+		out = append(out, filepath.Join(s.rootfsPath, e.Name()))
+	}
+	return out
+}
+
+// removeOrphanTrees removes orphanTrees and returns the bytes that they
+// used. A folder first gets a name that cleanStale removes, so that a
+// remove that stops does not leave a part of a root file system with the
+// name of a full one.
+func (s *store) removeOrphanTrees(ctx context.Context, inUse func(string) bool) int64 {
+	var freed int64
+	for _, p := range s.orphanTrees(inUse) {
+		if n, err := s.removeRootfs(ctx, moveToTrash(p)); err == nil {
+			freed += n
+		}
+	}
+	return freed
 }
 
 // lockBlobs locks blobMu for writing. A Lock that waits would stop all new
