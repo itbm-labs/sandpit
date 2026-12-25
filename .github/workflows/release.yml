@@ -141,6 +141,7 @@ jobs:
 
   base-digests:
     name: Digests of the base templates
+    needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

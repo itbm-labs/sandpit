@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // The links on the way to an item.
@@ -224,7 +226,7 @@ func within(dir, p string) bool {
 
 // realPath returns the path of p with no links, or p when it does not exist.
 func realPath(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil {
+	if r, err := realpath.Eval(p); err == nil {
 		return r
 	}
 	return filepath.Clean(p)

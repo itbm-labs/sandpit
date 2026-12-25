@@ -2,7 +2,7 @@
 #
 # The Sandpit base template with more tools. See README.md in this folder.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 # Install the tools as root, in the system folders. At start, Sandpit gives

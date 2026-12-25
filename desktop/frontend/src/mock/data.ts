@@ -495,7 +495,6 @@ export function demoState(now: number): MockState {
       commit: "a2d2618",
       os: "linux",
       arch: "amd64",
-      features: ["agent-run", "sensitive-folders", "agent-config"],
       pid: 2048,
       uid: 1000,
       backends: [
@@ -504,7 +503,7 @@ export function demoState(now: number): MockState {
         { name: "vz", kind: "microvm" as api.BackendInfoKind, available: false, reason: "vz runs only on macOS" },
       ],
       default_backend: "gvisor",
-      features: ["official-templates", "agent-versions", "base-templates"],
+      features: ["official-templates", "agent-versions", "base-templates", "agent-run", "sensitive-folders", "agent-config"],
       paths: { daemon_log: "/home/dev/.local/state/sandpit/sandpitd.log", config: "/home/dev/.config/sandpit" },
       preset: "balanced" as api.Preset,
       approvals: { enabled: true, timeout_seconds: 60 },

@@ -559,7 +559,7 @@ def test_start_agent(sp: Client, server: TestServer) -> None:
 def test_model_objects_send_no_new_fields(sp: Client, server: TestServer) -> None:
     # An old daemon refuses a field that it does not know, so an object sends
     # a new field only when the caller sets it.
-    from sandpit.models import ExecCreate, SandboxCreate
+    from sandpit_sdk.models import ExecCreate, SandboxCreate
 
     sp.status.value = 202  # type: ignore[attr-defined]
     before = len(server.requests)

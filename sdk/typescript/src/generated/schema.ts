@@ -483,13 +483,14 @@ export interface paths {
         /**
          * Cancel a long operation.
          * @description Cancels an operation that has not ended. These kinds can be
-         *     cancelled: `sandbox.create`, `secret.login`, `template.save`,
-         *     `template.import`, `sandbox.import`, `kit.pull` and `mcp.login`. The
-         *     operation then ends in the state `failed`, with the error code
-         *     `conflict` and the message "the operation was cancelled". An
-         *     operation of another kind, or an operation that has ended, gives
-         *     `conflict`. To cancel a `secret.login` or an `mcp.login` operation,
-         *     a token needs the scope `admin`.
+         *     cancelled: `sandbox.create`, `secret.login`, `template.pull`,
+         *     `template.save`, `template.import`, `sandbox.import`, `kit.pull`,
+         *     `mcp.login` and `agent.update`. The operation then ends in the state
+         *     `failed`, with the error code `conflict` and the message "the
+         *     operation was cancelled". An operation of another kind, or an
+         *     operation that has ended, gives `conflict`. To cancel a
+         *     `secret.login`, an `mcp.login` or an `agent.update` operation, a
+         *     token needs the scope `admin`.
          *
          *     The cancel of a `sandbox.create` removes the new sandbox. When the
          *     create found a sandbox that exists, the sandbox stays, and only its
@@ -795,6 +796,23 @@ export interface paths {
          * @description Pulls a template image. With a token that has the scope `run`, only
          *     a registry reference is accepted. An `oci-layout:` or
          *     `docker-archive:` path on the daemon host needs the scope `admin`.
+         *
+         *     The name of an official agent template
+         *     (`sandpit.invalid/NAME:HASH`) is not in a registry. The daemon
+         *     makes this template: it downloads the base image and the files of
+         *     the agent from the vendor. Each pull of the name looks for a new
+         *     base image. A create that needs the template makes it too. The
+         *     daemon makes only the names of its own version, on the base image
+         *     in its settings and on the base templates.
+         *
+         *     The short names `slim`, `docker` and `full` are the base templates
+         *     of Sandpit, when the daemon has the function `base-templates`.
+         *
+         *     With `agent`, the daemon makes the official template of that agent
+         *     again, on the newest base image. The template has the version of the
+         *     agent that the settings select, so a new sandbox uses it. When the
+         *     settings select another version than the pinned one, the daemon can
+         *     ask the vendor of the agent for it first.
          */
         post: operations["pullTemplate"];
         delete?: never;
@@ -871,6 +889,71 @@ export interface paths {
         post?: never;
         /** Remove a template that no sandbox uses. */
         delete: operations["deleteTemplate"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the agents and their versions.
+         * @description Lists the agents of this Sandpit version, with the version of the
+         *     agent and the template that a new sandbox gets. The setting
+         *     `agents.<name>.version` selects the version.
+         *
+         *     With `check`, the daemon first asks the vendor of each agent for the
+         *     newest version, for example the npm registry. This can take up to
+         *     one minute. An error of one vendor is in `check_error` of its
+         *     agent. Without `check`, the daemon sends no request, and
+         *     `latest_version` is the answer of the last check. For `check`, a
+         *     token needs the scope `run`.
+         */
+        get: operations["listAgents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/{name}/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The name of the agent, for example `claude`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give new sandboxes another version of an agent.
+         * @description Makes the template with another version of the agent, and then
+         *     writes the setting `agents.<name>.version`. The daemon gets the
+         *     version and the checksums of its files from the vendor of the
+         *     agent, and records them: a later use of the version checks the
+         *     same checksums. A failed update does not change the setting.
+         *
+         *     The sandboxes that exist keep their template, and so their version
+         *     of the agent.
+         *
+         *     The operation has the kind `agent.update`. Its `template` field has
+         *     the template when it ends, and `template.agent_version` the version.
+         *
+         *     An agent with a template in the settings gives `conflict`, and an
+         *     agent with no version (`shell`) gives `invalid_argument`.
+         */
+        post: operations["updateAgent"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2141,7 +2224,15 @@ export interface components {
             /** @description Absolute host path of the primary workspace. Empty for a mountless sandbox. */
             workspace?: string;
             mode?: components["schemas"]["WorkspaceMode"];
-            /** @description Template image reference. The default comes from the agent. */
+            /**
+             * @description Template image reference. The default comes from the agent. The
+             *     short names `slim`, `docker` and `full` are the base templates
+             *     of Sandpit, when the daemon has the function `base-templates`.
+             *     A short name selects the base image of the official template of
+             *     the agent. For the agent `shell`, it selects the template. When
+             *     the request finds a sandbox that exists and whose base template
+             *     has less than the short name asks for, the error is `conflict`.
+             */
             template?: string;
             /**
              * @description Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
@@ -2256,6 +2347,11 @@ export interface components {
             remove_env?: string[];
             /** @description Mounts to add. A mount with the guest path of an extra mount replaces that mount. */
             add_mounts?: components["schemas"]["Mount"][];
+            /**
+             * @description See `SandboxCreate`. It is for the folders in `add_mounts`. The
+             *     default is false.
+             */
+            allow_sensitive_folders?: boolean;
             /** @description Guest paths of the extra mounts to remove. */
             remove_mounts?: string[];
             /** @description Workspace-relative paths that get a sandbox-local folder. */
@@ -2348,6 +2444,13 @@ export interface components {
             backend: string;
             template: components["schemas"]["TemplateRef"];
             state: components["schemas"]["SandboxState"];
+            /**
+             * @description The ID of the operation that works on the sandbox now, for
+             *     example the create of another client. Only `GET
+             *     /v1/sandboxes/{id}` gives it, and only in the states `creating`,
+             *     `starting`, `stopping` and `removing`.
+             */
+            operation?: string;
             error?: string;
             /**
              * @description Why the sandbox stopped, when no user stopped it. It is also
@@ -2467,21 +2570,35 @@ export interface components {
         TemplateRef: {
             ref: string;
             digest?: string;
+            /**
+             * @description The base template that the template starts from: `slim`,
+             *     `docker` or `full`. Each one has all that the ones before it
+             *     have. Not set when the template does not tell it.
+             */
+            base?: string;
         };
         /** @enum {string} */
         OperationState: "pending" | "running" | "succeeded" | "failed";
         Operation: {
             id: string;
             /** @enum {string} */
-            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "sandbox.restart";
+            kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "sandbox.restart" | "agent.update";
             /**
-             * @description Sandbox ID, template reference or kit reference. For
+             * @description Sandbox ID, template reference or kit reference. For a
+             *     `template.pull` of an agent, it can be the name of the agent. For
              *     `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-             *     the MCP server as `<scope>/<name>`.
+             *     the MCP server as `<scope>/<name>`. For `agent.update`, the
+             *     name of the agent.
              */
             target?: string;
             state: components["schemas"]["OperationState"];
             progress?: string;
+            /**
+             * @description What is special in the result, for example the reason for
+             *     another base image. The warnings of a new sandbox are in
+             *     `sandbox.warnings`.
+             */
+            warnings?: string[];
             error?: components["schemas"]["Error"];
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
@@ -2903,11 +3020,38 @@ export interface components {
             id: string;
             ref: string;
             digest: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The size of the unpacked root file system, also of the parts that
+             *     other templates share. It is 0 when the template has only a base
+             *     disk.
+             */
             size_bytes: number;
+            /**
+             * Format: int64
+             * @description All the disk space that the template uses: the downloaded layers,
+             *     the unpacked root file system and the base disk. It includes
+             *     `shared_bytes`. A removal of the template frees `disk_bytes`
+             *     minus `shared_bytes`.
+             */
+            disk_bytes?: number;
+            /**
+             * Format: int64
+             * @description The part of `disk_bytes` that other templates or kits also use.
+             */
+            shared_bytes?: number;
+            /**
+             * @description The parts of `shared_bytes`. Not set when the template shares
+             *     nothing. For the disk space of several templates, add
+             *     `disk_bytes` minus `shared_bytes` of each one, and add the share
+             *     of each `id` one time.
+             */
+            shares?: components["schemas"]["TemplateShare"][];
             /** Format: date-time */
             pulled_at: string;
             agent?: string;
+            /** @description The version of the agent. Not set when the template does not tell it. */
+            agent_version?: string;
             workdir?: string;
             labels?: {
                 [key: string]: string;
@@ -2915,9 +3059,81 @@ export interface components {
             in_use: boolean;
             /**
              * Format: int64
-             * @description The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+             * @description The disk space of the disks that the microVM sandboxes of the
+             *     template start from, also of the disk that other templates share.
+             *     Not set when the template has no base disk.
              */
             base_disk_bytes?: number;
+        };
+        /** @description Disk space that several templates use together. */
+        TemplateShare: {
+            /** @description The same for all templates that use this space. It is valid only in one answer. */
+            id: string;
+            /** Format: int64 */
+            bytes: number;
+        };
+        /** @description An agent, and the version that a new sandbox gets. */
+        AgentInfo: {
+            name: string;
+            description: string;
+            /**
+             * @description The setting `agents.<name>.version`: `pinned`, `latest` or a
+             *     version number. Not set for an agent with no version, and when
+             *     `custom_template` is true.
+             */
+            version_setting?: string;
+            /**
+             * @description The version of the agent in a new sandbox. Not set when the
+             *     daemon does not know it, for example with the setting `latest`
+             *     before the first check.
+             */
+            version?: string;
+            /**
+             * @description The version that the Sandpit project tested. Not set for an
+             *     agent with no version.
+             */
+            pinned_version?: string;
+            /**
+             * @description The newest version that the vendor offered at the time
+             *     `checked_at`. Not set before the first check.
+             */
+            latest_version?: string;
+            /** Format: date-time */
+            checked_at?: string;
+            /** @description The error of the check of this request. */
+            check_error?: string;
+            /**
+             * @description The reference of the template of a new sandbox. Not set when
+             *     the daemon must ask the vendor first.
+             */
+            template?: string;
+            /** @description True when the settings have a template reference for the agent (`agents.<name>.template`). A short name of a base template is not a reference. */
+            custom_template: boolean;
+            /**
+             * @description True when the template is on the host. If not, the next create
+             *     makes it or pulls it.
+             */
+            template_ready: boolean;
+            /** @description The ID of the template. Set only when `template_ready` is true. */
+            template_id?: string;
+            /**
+             * @description The base templates (`slim`, `docker`, `full`) on which the host
+             *     has the template with this version of the agent. A sandbox that
+             *     selects one of them needs no download. When the registry has
+             *     only `full`, a new sandbox uses the template on `full`, and
+             *     `template_ready` stays false. Not set for a custom template.
+             */
+            template_bases?: string[];
+        };
+        AgentUpdate: {
+            /**
+             * @description `pinned`, `latest` or a version number, for example `1.2.3`: the
+             *     new value of the setting `agents.<name>.version`. Without this
+             *     field, the agent gets the newest version, and never an older
+             *     one. The setting `latest` then stays, and another setting
+             *     changes to the number of the new version.
+             */
+            version?: string;
         };
         TemplatePrune: {
             /**
@@ -2945,8 +3161,20 @@ export interface components {
             freed_bytes: number;
         };
         TemplatePull: {
-            /** @description An image reference, `oci-layout:/path[:tag]` or `docker-archive:/path.tar`. */
+            /**
+             * @description An image reference, `oci-layout:/path[:tag]`,
+             *     `docker-archive:/path.tar`, or `slim`, `docker` or `full`. With
+             *     `agent`, the base image of the template: `slim`, `docker`,
+             *     `full` or the base image of the settings. An empty text selects
+             *     the base image of a new sandbox.
+             */
             ref: string;
+            /**
+             * @description The name of an agent, for example `claude`. The daemon then
+             *     makes the official template of the agent. A daemon with no
+             *     function `official-templates` refuses this field.
+             */
+            agent?: string;
         };
         Event: {
             /** Format: int64 */
@@ -3009,9 +3237,15 @@ export interface components {
              * @description The names of the functions that a client can look for before it
              *     uses them. A daemon that does not have a function leaves its
              *     name out, and an old daemon does not send the field.
+             *     `official-templates`: the daemon makes the official agent
+             *     templates. `agent-versions`: the daemon has the operations
+             *     `listAgents` and `updateAgent`. `base-templates`: the daemon
+             *     knows the short names `slim`, `docker` and `full` of the base
+             *     templates.
              *     `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
              *     and `headless`, and a create and a start have `start_agent`.
-             *     `sensitive-folders`: a create has `allow_sensitive_folders`.
+             *     `sensitive-folders`: a create and an update have
+             *     `allow_sensitive_folders`.
              *     `agent-config`: a create has `agent_config`.
              */
             features?: string[];
@@ -3396,7 +3630,7 @@ export interface components {
             file: string;
             /** @description The reference of the base image of templates (`templates.base_image`, or the default). */
             readonly templates_base_image?: string;
-            /** @description The template of each agent that the settings change (`agents`): agent name to template reference. */
+            /** @description The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference, or to the short name of a base template. */
             readonly agents?: {
                 [key: string]: string;
             };
@@ -5688,6 +5922,65 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAgents: {
+        parameters: {
+            query?: {
+                /** @description Ask the vendors for the newest versions now. */
+                check?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The agents. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentInfo"][];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAgent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /**
+                 * @description A client key, 1 to 255 printable ASCII characters. For a `POST`, a
+                 *     repeated key returns the first response again (the API description
+                 *     gives the exceptions). The daemon ignores the key on a `PUT`.
+                 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                /** @description The name of the agent, for example `claude`. */
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentUpdate"];
+            };
+        };
+        responses: {
+            /** @description The operation that updates the agent. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
             };
             default: components["responses"]["Error"];
         };

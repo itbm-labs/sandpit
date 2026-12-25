@@ -22,6 +22,8 @@ When something does not work, read [Troubleshooting](troubleshooting.md).
 
 Work with sandboxes:
 
+- [Agents](agents.md): start an agent, give it a task with no terminal, and
+  go on with a conversation.
 - [Workspaces](workspaces.md): direct mode, clone mode, review mode, mounts
   and Git protection.
 - [Environment files](environment-files.md): the sandboxes of a project in
