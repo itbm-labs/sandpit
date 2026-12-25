@@ -99,6 +99,18 @@ folder, for example the systemd service of another session. Use that daemon:
 set `SANDPIT_RUNTIME_DIR` to the folder of its socket, as the error says.
 Or stop it first. Two daemons on the same sandboxes would damage them.
 
+## The daemon refuses the data folder of a newer version
+
+The daemon stops at its start with the message "a newer version of Sandpit
+used the data folder". This occurs after you install an earlier version of
+Sandpit. The earlier version cannot read the folder, and it does not change
+it. Do one of these steps:
+
+- Install the version in the message, or a later version.
+- Give the earlier version its own folders. Set `XDG_DATA_HOME`,
+  `XDG_CONFIG_HOME` and `XDG_STATE_HOME` for the daemon and for the CLI. The
+  sandboxes of the newer version stay in the old folder.
+
 ## The sandboxes stop when I log out
 
 systemd stops your user services when your last session ends. Enable

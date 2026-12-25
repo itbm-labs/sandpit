@@ -141,6 +141,9 @@ func run(ctx context.Context, opts Options) (err error) {
 			log.Info("sandpitd stopped")
 		}
 	}()
+	if err := checkDataLayout(p, log); err != nil {
+		return err
+	}
 
 	d, err := assemble(ctx, p, log)
 	if err != nil {

@@ -273,6 +273,8 @@ their job object, and Windows ends the job when the daemon ends.
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
 <data>/daemon-id        ID of the daemon; it stays after a restart
+<data>/layout.json      layout version of the data folder, and the version of the
+                        last daemon that used it
 <data>/volumes/  <data>/host-mounts/
                         kit volumes and host-mount folders; they stay when the sandbox goes
 <data>/plugins/         sockets of the driver plug-ins, <name>.log and <name>.log.1
@@ -514,6 +516,26 @@ newer version or a person can still read it. It keeps the templates while it
 does not know which template such a sandbox uses. A folder with no state
 file whose helper runs is in the list too. A folder with no state file and
 no helper is left over, and the manager removes it.
+
+### The data folder of a newer version
+
+A user can install an earlier version of Sandpit again. The daemon must then
+not damage the data of the newer version.
+
+- Each state file has a version. A daemon does not start with a store (for
+  example the secrets, the tokens or the template index) that has a newer
+  version. It lists a sandbox with a newer state file, and does not change
+  the file.
+- `<data>/layout.json` has the version of the layout of the whole folder
+  (`dataLayout` in `internal/daemon/datalayout.go`). A daemon does not start
+  when the layout is newer than the layout that it knows. The error names
+  the version of the last daemon that used the folder. Increase
+  `dataLayout` only when a change would make an earlier daemon damage the
+  folder.
+
+The lock files of the folders (`sandpitd.lock`) use `flock`, so the kernel
+frees the locks when the daemon ends, also after `kill -9`. A lock file that
+stays is no error, and nobody must remove it.
 
 ### The clock of the host
 

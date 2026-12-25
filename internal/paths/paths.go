@@ -234,6 +234,10 @@ func (p Paths) HostsFile() string { return filepath.Join(p.ConfigDir, "hosts.yam
 // daemon removes what an import leaves in it.
 func (p Paths) ImportDir() string { return filepath.Join(p.DataDir, "import") }
 
+// LayoutFile holds the version of the layout of the data folder, and the
+// version of the last daemon that used the folder.
+func (p Paths) LayoutFile() string { return filepath.Join(p.DataDir, "layout.json") }
+
 // DaemonIDFile holds the ID of the daemon, which stays the same when the
 // daemon restarts.
 func (p Paths) DaemonIDFile() string { return filepath.Join(p.DataDir, "daemon-id") }
