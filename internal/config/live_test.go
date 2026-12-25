@@ -246,8 +246,8 @@ func TestSetDefaults(t *testing.T) {
 	if fi, err := os.Stat(p); err != nil || fi.Mode().Perm() != 0o600 {
 		t.Errorf("file mode %v, %v", fi.Mode(), err)
 	}
-	if _, err := os.Stat(p + ".tmp"); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the temporary file stays: %v", err)
+	if l, _ := filepath.Glob(p + ".*"); len(l) != 0 {
+		t.Errorf("the temporary file stays: %v", l)
 	}
 
 	// An empty backend and nil resources keep the keys. SetDefaults does
