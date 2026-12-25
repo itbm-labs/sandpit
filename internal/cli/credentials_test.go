@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -256,6 +257,29 @@ func TestCreateOffersCredential(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Ctrl-C in the login of the offer ends the command, and makes no sandbox.
+func TestCreateOfferCancelled(t *testing.T) {
+	h := newHarness(t)
+	overSSH(h)
+	h.stdin = strings.NewReader("1\n")
+	term := &codeTerm{fakeTerm: fakeTerm{isTerm: true}, h: h, block: make(chan struct{})}
+	defer close(term.block)
+	done := make(chan int, 1)
+	ws := h.workspace("app")
+	go func() { done <- h.runWithTerm(term, "run", "claude", ws) }()
+	waitUntil(t, "the prompt", func() bool { return term.readCount() == 1 })
+	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
+	if code := <-done; code != 125 || !strings.Contains(h.errs(), "Error: the login was cancelled, so Sandpit did not make a sandbox") {
+		t.Errorf("exit %d, %q", code, h.errs())
+	}
+	if n := h.creates(); n != 0 {
+		t.Errorf("%d creates", n)
+	}
+	if op := loginOp(h); op == nil || op.State != api.OperationStateFailed {
+		t.Errorf("login %+v", op)
+	}
 }
 
 // The daemon also warns about a missing copilot secret. The user gets one
