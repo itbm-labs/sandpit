@@ -261,6 +261,7 @@ func (s *Server) SubmitOperationCode(w http.ResponseWriter, r *http.Request, id 
 // cancelKinds are the kinds of the operations that CancelOperation
 // cancels, as in the daemon.
 var cancelKinds = map[api.OperationKind]bool{
+	api.OperationKindSandboxCreate:  true,
 	api.OperationKindSecretLogin:    true,
 	api.OperationKindTemplatePull:   true,
 	api.OperationKindTemplateSave:   true,
@@ -272,8 +273,9 @@ var cancelKinds = map[api.OperationKind]bool{
 
 // CancelOperation implements api.ServerInterface. As in the daemon, only
 // an operation of a kind of cancelKinds that has not ended can be
-// cancelled: an OAuth login, a template pull, a template save
-// (templatesave.go), an import or a kit pull.
+// cancelled: a create, an OAuth login, a template pull, a template save
+// (templatesave.go), an import or a kit pull. The cancel of a create removes
+// its sandbox, unless the sandbox existed before the create.
 func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -285,9 +287,9 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	case op.FinishedAt != nil || (op.State != api.OperationStatePending && op.State != api.OperationStateRunning):
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("operation %s has ended, so it cannot be cancelled", id), "")
 		return
-	case !cancelKinds[op.Kind]:
+	case !cancelKinds[op.Kind], op.Kind == api.OperationKindSandboxCreate && s.NoCreateCancel:
 		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("an operation of the kind %s cannot be cancelled", op.Kind),
-			"Only an OAuth login (secret.login or mcp.login), a template pull (template.pull), "+
+			"Only a create (sandbox.create), an OAuth login (secret.login or mcp.login), a template pull (template.pull), "+
 				"a template save (template.save), an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled.")
 		return
 	}
@@ -298,6 +300,9 @@ func (s *Server) CancelOperation(w http.ResponseWriter, _ *http.Request, id stri
 	op.FinishedAt = &now
 	op.Download = nil
 	delete(s.logins.coded, id)
+	if op.Kind == api.OperationKindSandboxCreate && !s.opReuses[id] {
+		delete(s.Sandboxes, *op.Target)
+	}
 	if op.Login != nil && op.Kind == api.OperationKindSecretLogin {
 		s.publishLogin(op, "cancelled", "the login was cancelled")
 	}

@@ -37,7 +37,7 @@ var wantScopes = map[string][]string{
 		"getSandboxDisplay",
 	},
 	"run": {
-		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "createExec", "attachExec",
+		"createSandbox", "deleteSandbox", "startSandbox", "stopSandbox", "restartSandbox", "updateSandbox", "getSandboxLogs", "pruneTemplates", "createExec", "attachExec",
 		"getFiles", "putFiles", "getSandboxPatch", "postSandboxPatch", "applySandboxChanges",
 		"publishPort", "unpublishPort", "cancelOperation", "pullTemplate", "saveTemplate",
 		"deleteTemplate",

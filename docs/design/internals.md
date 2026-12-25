@@ -168,6 +168,11 @@ their job object, and Windows ends the job when the daemon ends.
   shadow/<n>/           shadow folders
   guest-files/          config.json, ca.pem, resolv.conf, hosts and
                         review-prune.json (driver writes)
+<state>/sandboxes/<id>/
+  agent.log             output of the agent session as lines of text, mode 0600
+                        (at most 4 MiB, with two old files; internal/termlog)
+  helper.log            copy of vmm.log (at most 1 MiB, with two old files)
+  state.json            the place in both sources up to which the logs go
 <runtime>/sb/<id>/
   vmm.json              helper configuration (driver writes, package vmm/vmmconf)
   vmm.log               helper stdout and stderr (at most 8 MiB)
@@ -207,8 +212,10 @@ On Windows, the four base folders are in `%LOCALAPPDATA%\sandpit` (see
 [Windows](#windows)).
 
 The sandbox ID is 12 lower-case hex digits from crypto/rand. Unix socket
-paths must stay shorter than 108 bytes; this is why the runtime folder of a
-sandbox is `<runtime>/sb/<id>`.
+paths must stay shorter than 108 bytes (104 on macOS); this is why the
+runtime folder of a sandbox is `<runtime>/sb/<id>`. The daemon and `sandpit
+daemon start` refuse a runtime folder with a path that is too long for the
+sockets in it (`paths.CheckRuntimeDirLength`).
 
 One daemon owns these folders. At start, `daemon.acquireInstance` takes a
 `flock` on `<runtime>/sandpitd.pid` (it opens the path again when a stopping
@@ -220,6 +227,41 @@ symbolic link, belongs to another user or that others can write to; the
 daemon (`Ensure`) and the SDK (for the local daemon) call it. The SDK also
 reads `SO_PEERCRED` of the socket and refuses a server of another user
 (root passes).
+
+Each command of the CLI that needs the local daemon starts it when no
+process listens on the socket (`app.readyLocal`). `app.startDaemon` holds
+`<state>/daemon-start.lock` during the start, so that commands that run at
+the same time start one daemon. It uses the installed service
+(`internal/service`), or else it starts `sandpitd` as a process of its own
+session. A daemon that has the socket, but does not answer in 5 seconds,
+gives an error and not a second daemon.
+
+`internal/daemonlog` holds the log file `<state>/sandpitd.log`. The daemon
+rotates it at 10 MiB, after it has the locks above. A rotation copies the
+file to `sandpitd.log.1` and then empties it. It does not rename the file,
+because stderr of the daemon can be the same open file (a start by the CLI or
+by launchd).
+
+The daemon starts with a full disk, because the user frees space with it
+(`ls`, `df`, `rm`, `prune` and `template rm`). The rules for a file write at
+the start:
+
+- A start with no change writes no file that must have a new block, except
+  the PID file. The PID file can stay empty: the lock holds, and `sandpit
+  daemon stop` uses the API.
+- The template store writes its index only when the content changed. A write
+  error is a warning (`templates.Store.OpenErr`). `deleteLocked` tries the
+  index again after it removed the files.
+- The manager keeps the state of a sandbox in memory when it cannot write
+  the state file, and logs a warning.
+- A new install must make its CA key and its folders, so there a full disk
+  stops the daemon with a clear error.
+
+`internal/diskspace` has the free space of a folder, the test for the error
+of a full disk (`IsFull`: `ENOSPC`, `EDQUOT` and the Windows errors) and the
+text for the user. The error of a helper process is only text, and other
+limits of the host also give `ENOSPC`. So for such an error the manager and
+the gVisor check also look at the free space.
 
 The helper can write to `<runtime>/sb/<id>`, so the daemon and the helper do
 not trust its entries. They work in an `os.Root` of that folder
@@ -386,15 +428,52 @@ the runsc state in the same way.
   the manager (`diskLoop`) every 30 seconds, and more often near the limit:
   at most half the time that the disk needs to reach the limit at its last
   growth rate, at most 7.5 seconds in the last tenth of the limit, and at
-  least 2 seconds. Above the limit it sends a `disk-limit` alert and stops
-  the sandbox with a stop timeout of 1 second, and a start above the limit
-  fails (`checkDisk`). The overlay upper folder has no size of its own, so
-  the guest can go above the limit by what it writes before the stop.
+  least 2 seconds. At 80 and 90 percent it sends a `disk-usage` alert. The
+  same level sends no second alert before the disk use went 5 percent below
+  it. Above the limit it sends a `disk-limit` alert and stops the sandbox
+  with a stop timeout of 1 second. The overlay upper folder has no size of
+  its own, so the guest can go above the limit by what it writes before the
+  stop.
+- Start above the disk limit: the start works, so that the user can rescue
+  the data (`admitDisk`). The run stops when the disk uses more than the
+  use at the start plus a margin: 5 percent of the limit, at least 64 MiB
+  and at most 1 GiB. `Sandbox.DiskStop` (`disk_stop_bytes` in the API) has
+  that value, so a daemon that adopts the sandbox keeps it. It becomes 0
+  when the disk use is not above the limit any more. The margin is safe,
+  because only a start by the user gives it: the guest cannot start its own
+  sandbox.
 - CPU: `OpStats` of the gVisor helper also reports `CPUNanos` with the
   source `cgroup` (`usage_usec` of `cpu.stat`, or `cpuacct.usage` on
   cgroup v1, of the same cgroup as the memory), else `proc` (the user and
   system times of the sandbox processes in `/proc`). See
   [Daemon settings, CPU use and stop](#daemon-settings-cpu-use-and-stop).
+- Memory limit: the kernel of the host kills the sandbox process of runsc
+  (SIGKILL) when the sandbox needs more than its limit, so the sandbox
+  cannot tell the reason. runsc then removes the cgroup, about 50 ms later.
+  Before its jail, the helper opens `memory.events` (cgroup v2), or
+  `memory.oom_control` and `memory.failcnt` (cgroup v1). It waits for the
+  end of the sandbox process with its pidfd, and reads the counters at once
+  (`watchOOM`). When `oom_kill` is larger than at the start, and the last
+  increase is less than 5 seconds old, it writes
+  `stopped.json` in the runtime folder: the reason `memory-limit` when the
+  cgroup reached its own limit, else `host-memory`. It writes nothing when
+  the helper killed the sandbox itself. The daemon does not trust this file:
+  it reads at most 4 KiB and accepts only the reasons that it knows
+  (`backend.Status.StopReason`). The driver removes the file at a start and
+  at a stop. The manager sets `Sandbox.StopReason` and the error text, also
+  for a sandbox that stopped while the daemon was off, and sends one
+  `memory-limit` alert.
+- Processes at the memory limit: with systrap, runsc runs the programs of the
+  sandbox in subprocesses that map their memory, so the kernel often kills
+  one of these. The program in the sandbox then ends with SIGKILL, and the
+  sandbox continues to run. `OpStats` gives the number of the kills since the start
+  (`memory_kills`), the reason and the time of the last one. The helper gets
+  a poll event when `memory.events` changes. With cgroup v1, it reads the
+  counters each second, so the time can be one second late. The manager
+  gives the values in `Sandbox.MemoryKill` (`memory_kill` in the API) and
+  sends a `memory-limit` alert from its use loop, at most one in 10 minutes
+  for each run. The CLI shows a warning when a command ends with the exit
+  code 137 and the last kill is not older than the command.
 - Memory: `OpStats` of the gVisor helper reports `MemoryBytes`. Before its
   jail, the helper opens the memory counter of the cgroup of the sandbox:
   `memory.current` on cgroup v2, `memory.usage_in_bytes` on cgroup v1. It
@@ -550,6 +629,11 @@ hello and health answers of a builder VM list it. A boot step reports a
 partial feature with `a.limited.add(name)`. A guest agent with no such
 feature answers "<op> is not supported by this guest agent". An older
 guest agent answers "unknown operation".
+
+The hello and health answers also have the CPU time of the guest since its
+boot (`cpu_nanos`, from `/proc/stat`). The daemon uses it for the idle
+timeout and the automatic removal when the helper cannot measure the CPU
+time on the host (the vz and openvmm backends).
 
 The daemon uses an optional call only when hello lists its feature. It
 also treats "unknown operation" as an old guest. For an old guest, the hint
@@ -1507,8 +1591,10 @@ the `Check` differ.
   `Image.BaseDisk`.
 - A `backend.DeviceDiskLimit` driver gets no `diskLoop` and no disk check
   at start. The guest gets `ENOSPC` at the limit, and the manager sends no
-  `disk-limit` alert. The manager measures the disk use on demand and
-  keeps it for up to 60 seconds (`usageTTL`).
+  `disk-limit` or `disk-usage` alert: the disk file does not get smaller
+  when the guest removes files, so its size does not show how full the disk
+  is. The manager measures the disk use on demand and keeps it for up to 60
+  seconds (`usageTTL`).
 - With Docker on, a create of a new microVM sandbox refuses a mount or a
   shadow folder at or over `/var/lib/docker` (`invalid_argument`),
   because stage 0 binds the Docker folder of the read-write disk there.
@@ -2619,9 +2705,23 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
   buffer, and a new attach gets the buffer first.
 - An exec with `detach: false` starts at its first attach.
 - The attach bridge of the daemon writes to the WebSocket with no time
-  limit: a slow client slows the guest stream down (flow control), and the
-  guest agent drops a client after 2 minutes with no progress or 8 MiB of
-  queued output.
+  limit: a slow client slows the guest stream down (flow control). The
+  guest agent has three modes for a slow client:
+  - The first client of an exec with `foreground` (an exec with
+    `detach: false` and no TTY) holds the command. The guest agent reads no
+    more of the output pipe while 1 MiB waits for this client. Before this
+    client attaches, the output fills the ring buffer and then waits, for
+    at most 30 seconds. When the client goes away, the command does not
+    wait any more, and the next client gets its place.
+  - A client of a TTY session that is 8 MiB behind loses the queue and gets
+    the content of the ring buffer.
+  - The guest agent disconnects each other client after 2 minutes with no
+    progress or 8 MiB of queued output.
+- After the exit of a command, the guest agent waits up to 2 seconds for
+  the end of the output pipes, because a background process can keep them
+  open. It then waits until the client has the bytes that the pipes held at
+  the exit (`drainOutput`), also when the client is slow. The SSH server
+  does the same.
 
 ## Errors
 
@@ -2637,6 +2737,31 @@ A feature that this version does not have gives the API code
 "<feature> is not available in this version of Sandpit." The token
 middleware adds 401 `unauthenticated` and 403 `forbidden` with the reason
 `insufficient_scope` (see [The request order](#the-request-order)).
+
+## Sandbox logs
+
+`sandpit logs` reads `<state>/sandboxes/<id>/` (`internal/sandbox/logs.go`).
+
+- While a sandbox runs, the daemon is a client of the agent session, as
+  `sandpit attach` is, but it sends no input. So the logs work with each guest
+  agent. After a restart of the daemon, `state.json` tells which part of the
+  output that the guest agent kept is in the log already.
+- `internal/termlog` is a small terminal. A line goes to the log when it cannot
+  change any more: when it scrolls off the screen, or at once for a program that
+  only writes lines. When a program clears the screen and writes all its output
+  again, the log gets only the lines from the first difference. A spinner or a
+  menu gives no line for each picture. `sandpit logs` also shows the text that is
+  on the screen now. The alternate screen gives its last picture when the program
+  leaves it.
+- The daemon copies the new lines of `vmm.log` each 5 seconds, before each start
+  and after each stop, because a start makes a new `vmm.log`. The helper can
+  write in its runtime folder, so the daemon opens the file with `os.Root` and
+  accepts only a regular file. The logs are in the state folder, where the helper
+  has no access.
+- The recorder limits its share of the CPU. A guest that writes without end
+  loses output in the log, and does not slow down the daemon.
+- The API gives the logs as JSON lines. A slow reader misses entries, and gets one
+  entry that tells how many.
 
 ## Logs and secrets
 
@@ -2678,6 +2803,8 @@ The later features follow the same rule:
 - openvmm: the helper cleans each line of the guest console and of
   `openvmm.exe` before it writes the line to `vmm.log`, and the log has a
   size limit.
+- Sandbox logs: the log of the agent session has the text of its terminal, and so
+  what the user types. It never goes into the daemon log or an event.
 
 Kits, remote access, the MCP gateway and the other newer features follow
 the same rule:

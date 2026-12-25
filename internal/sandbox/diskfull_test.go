@@ -7,36 +7,16 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-)
 
-func TestIsDiskFull(t *testing.T) {
-	wrap := func(n syscall.Errno) error { return &fs.PathError{Op: "write", Path: "x", Err: n} }
-	for _, tc := range []struct {
-		name, goos string
-		err        error
-		want       bool
-	}{
-		{"ENOSPC on Linux", "linux", wrap(syscall.ENOSPC), true},
-		{"ENOSPC on Windows", "windows", wrap(syscall.ENOSPC), true},
-		{"ERROR_DISK_FULL", "windows", wrap(112), true},
-		{"ERROR_HANDLE_DISK_FULL", "windows", wrap(39), true},
-		{"112 on Linux", "linux", wrap(112), false},
-		{"39 on macOS", "darwin", wrap(39), false},
-		{"another Windows error", "windows", wrap(5), false},
-		{"no number", "windows", errors.New("the disk is full"), false},
-		{"no error", "windows", nil, false},
-	} {
-		if got := isDiskFullOn(tc.goos, tc.err); got != tc.want {
-			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
+	"github.com/itbm-labs/sandpit/internal/backend"
+	"github.com/itbm-labs/sandpit/internal/diskspace"
+)
 
 // TestDiskFullImports checks that each import gives the error of a full
 // disk for the Windows error number.
 func TestDiskFullImports(t *testing.T) {
 	setHostOS(t, "windows")
-	full := &fs.PathError{Op: "write", Path: "x", Err: windowsDiskFull}
+	full := &fs.PathError{Op: "write", Path: "x", Err: diskspace.WindowsDiskFull}
 	for name, xerr := range map[string]*Error{
 		"template import":        importError(context.Background(), "a:1", full),
 		"template of a move":     moveTemplateError(context.Background(), full),
@@ -46,5 +26,49 @@ func TestDiskFullImports(t *testing.T) {
 		if xerr == nil || xerr.Code != CodeUnavailable || !strings.Contains(xerr.Message, "not enough free disk space") {
 			t.Errorf("%s: %+v", name, xerr)
 		}
+	}
+}
+
+// TestDiskFullErrors checks that the errors of a create, a start and a save
+// name the full disk and not another cause.
+func TestDiskFullErrors(t *testing.T) {
+	te := newTestEnv(t)
+	sb := &Sandbox{ID: "0123456789ab", Name: "box"}
+	full := &fs.PathError{Op: "write", Path: "x", Err: syscall.ENOSPC}
+	// The error of a helper process has only the text.
+	text := errors.New("the helper failed: write x: " + syscall.ENOSPC.Error())
+	for name, err := range map[string]error{
+		"start":       te.mi.startError(sb, full, bg),
+		"pull":        pullError("a:1", full),
+		"pull helper": pullError("a:1", text),
+		"other":       asError(full, CodeInternal),
+		"save commit": saveResultError(bg, "box", nil, saveResult{commitErr: full}),
+		"save filter": saveResultError(bg, "box", nil, saveResult{filterErr: full}),
+	} {
+		var xerr *Error
+		if !errors.As(err, &xerr) || xerr.Code != CodeUnavailable || xerr.Hint != diskspace.Hint ||
+			!strings.Contains(xerr.Message, diskspace.Message) {
+			t.Errorf("%s: %+v", name, err)
+		}
+	}
+
+	// The text alone can be another limit of the host, so the free space
+	// decides.
+	te.mi.diskFree = func(string) (int64, error) { return 1 << 40, nil }
+	if xerr := te.mi.startError(sb, text, bg); xerr.Code != CodeInternal || strings.Contains(xerr.Message, diskspace.Message) {
+		t.Errorf("a helper error with free disk space: %+v", xerr)
+	}
+	te.mi.diskFree = func(string) (int64, error) { return 4096, nil }
+	if xerr := te.mi.startError(sb, text, bg); !strings.Contains(xerr.Message, diskspace.Message) {
+		t.Errorf("a helper error with no free disk space: %+v", xerr)
+	}
+
+	// The test of a backend writes files. With a full disk, the backend is
+	// not the problem.
+	te.setCheck(te.drv, backend.Check{Name: "gvisor", Reason: "cannot make a test file"})
+	_, err := te.m.Create(bg, CreateRequest{Name: "f-box", Agent: "shell", Workspace: workspaceDir(t, "f")})
+	var xerr *Error
+	if !errors.As(err, &xerr) || !strings.Contains(xerr.Message, diskspace.Message) || xerr.Hint != diskspace.Hint {
+		t.Errorf("a create with a full disk: %v", err)
 	}
 }

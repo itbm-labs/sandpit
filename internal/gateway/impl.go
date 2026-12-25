@@ -243,7 +243,11 @@ accept:
 			defer func() { <-live }()
 			defer open.remove(conn)
 			if !over {
-				g.serveStream(ctx, sb, h, conn)
+				guest := conn
+				if sb.Traffic != nil {
+					guest = &trafficConn{Conn: conn, t: sb.Traffic}
+				}
+				g.serveStream(ctx, sb, h, guest)
 				st.streams.Add(-1)
 			}
 			finish(conn)

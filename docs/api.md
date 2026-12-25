@@ -283,6 +283,7 @@ with an operation object:
 | `sandbox.create` | `POST /v1/sandboxes` | The sandbox ID. |
 | `sandbox.start` | `POST /v1/sandboxes/{id}/start` | The sandbox ID. |
 | `sandbox.stop` | `POST /v1/sandboxes/{id}/stop` | The sandbox ID. |
+| `sandbox.restart` | `POST /v1/sandboxes/{id}/restart` | The sandbox ID. |
 | `sandbox.remove` | `DELETE /v1/sandboxes/{id}` | The sandbox ID. |
 | `template.pull` | `POST /v1/templates/pull` | The template reference. |
 | `template.save` | `POST /v1/templates/save` | The full reference of the new template, for example `docker.io/library/my-template:1`. |
@@ -310,15 +311,17 @@ the event stream. The daemon keeps a finished operation for 1 hour.
   the `admin` scope. The `operation` events never have it. See
   [OAuth logins](#oauth-logins).
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
-  has not ended: `secret.login`, `mcp.login`, `template.pull`,
-  `template.save`, `template.import`, `kit.pull` and `sandbox.import`. A
-  cancel of a login needs the `admin` scope. The answer is `202` with the
-  operation. The operation then ends in the state `failed`, with the code
-  `conflict` and the message "the operation was cancelled". An operation of
-  another kind, or an operation that has ended, gives `409 conflict`.
-- To stop a `sandbox.create`, remove its sandbox with
-  `DELETE /v1/sandboxes/{id}?force=true`. This also stops the pull of the
-  template.
+  has not ended: `sandbox.create`, `secret.login`, `mcp.login`,
+  `template.pull`, `template.save`, `template.import`, `kit.pull` and
+  `sandbox.import`. A cancel of a login needs the `admin` scope. The answer
+  is `202` with the operation. The operation then ends in the state
+  `failed`, with the code `conflict` and the message "the operation was
+  cancelled". An operation of another kind, or an operation that has ended,
+  gives `409 conflict`.
+- The cancel of a `sandbox.create` removes the new sandbox. When the create
+  found a sandbox that exists, the sandbox stays, and only its start stops.
+  `DELETE /v1/sandboxes/{id}?force=true` also stops the create of the
+  sandbox, and the pull of its template.
 
 ## Sandboxes
 
@@ -335,8 +338,9 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`
-and `start` (default `true`). If a sandbox for the same workspace, agent
+`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`, `mcp`,
+`restart_policy`, `idle_timeout_seconds`, `auto_remove` and `start` (default
+`true`). If a sandbox for the same workspace, agent
 and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
@@ -382,6 +386,12 @@ and mode exists, the operation returns it.
   sandbox is made. A request with other `ssh_agent` settings for an
   existing sandbox gives `409 conflict`. See
   [SSH agent forwarding](credentials.md#ssh-agent-forwarding).
+- `restart_policy` is `no` (the default) or `unless-stopped`.
+  `idle_timeout_seconds` is 0 (off, the default) or 60 or more.
+  `auto_remove` removes the sandbox when it stops. It does not work with
+  `unless-stopped`. See [Restart policy](concepts.md#restart-policy),
+  [Idle timeout](concepts.md#idle-timeout) and
+  [Automatic removal](concepts.md#automatic-removal).
 - An official agent template that the host does not have gives
   `404 not_found` with a hint. The daemon does not build templates: the CLI
   builds them. See [Agent templates on first use](templates.md#agent-templates-on-first-use).
@@ -400,6 +410,9 @@ Other calls:
 | Get a sandbox | `GET /v1/sandboxes/{id}` (an ID or a name) |
 | Start | `POST /v1/sandboxes/{id}/start` |
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
+| Restart | `POST /v1/sandboxes/{id}/restart?timeout=10` |
+| Change the settings | `PATCH /v1/sandboxes/{id}`. See [Change a sandbox](#change-a-sandbox). |
+| Read the logs | `GET /v1/sandboxes/{id}/logs?tail=100&follow=true`. See [Logs of a sandbox](#logs-of-a-sandbox). |
 | Remove | `DELETE /v1/sandboxes/{id}?force=true` |
 | Make a kit sandbox again from its kits | `POST /v1/sandboxes/{id}/recreate`. See [Kits](#kits). |
 
@@ -425,6 +438,61 @@ The list accepts these query parameters:
 $ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes?label=io.sandpit.env.key=web&usage=true'
 ```
 
+The operation of a stop has no `sandbox` at its end when the daemon removed the
+sandbox because of its `auto_remove`.
+
+### Logs of a sandbox
+
+`GET /v1/sandboxes/{id}/logs` gives the output of the agent session and the log
+of the helper process. The daemon keeps the logs after a stop. The answer has
+the type `application/x-ndjson`, with one JSON object on each line:
+
+```console
+$ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes/claude-my-app/logs?tail=2'
+{"message":"All tests pass.","source":"agent","time":"2026-05-01T12:00:00.123Z"}
+{"message":"level=INFO msg=\"the guest agent is ready\"","source":"helper","time":"2026-05-01T12:00:01.456Z"}
+```
+
+| Parameter | Meaning |
+| --- | --- |
+| `source` | `agent` or `helper`. Without it, the answer has both. |
+| `tail` | The number of the last entries of each source. Without it, the answer has all entries. |
+| `follow` | With `true`, the answer stays open and gives the new entries. It ends when the sandbox stops, or when the daemon stops. |
+
+- `message` is one line of text with no control characters. It is untrusted data
+  of the sandbox. Escape it before you show it in a web page.
+- With `follow`, the daemon sends an empty line each 15 seconds when there is no
+  new entry. Skip the empty lines.
+- A client that reads too slowly misses entries. Then one entry tells how many.
+
+The scope is `run`, and not `read`, because the output of an agent can hold
+private data.
+
+### Change a sandbox
+
+`PATCH /v1/sandboxes/{id}` changes the settings in the body. The other settings
+stay. The answer is the sandbox:
+
+```console
+$ curl --unix-socket "$SOCK" -X PATCH \
+    -H 'Content-Type: application/json' \
+    -d '{"resources": {"memory_bytes": 8589934592}, "remove_env": ["DEBUG"], "idle_timeout_seconds": 7200}' \
+    http://sandpitd/v1/sandboxes/claude-my-app
+```
+
+The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
+`remove_mounts`, `add_shadows`, `remove_shadows`, `restart_policy`,
+`idle_timeout_seconds` and `auto_remove`.
+
+- `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at once. The
+  other settings apply at the next start. While the sandbox runs, `pending`
+  has the settings that wait, with only the names of the environment variables.
+- The disk limit of a microVM can only grow: a smaller `disk_bytes` gives
+  `400 invalid_argument`.
+- `add_mounts` replaces the extra mount with the same `destination`.
+  `remove_mounts` lists guest paths. Neither can change the workspace.
+- The mounts and the shadow folders of a sandbox with kits cannot change.
+
 ### The sandbox object
 
 A sandbox object has these fields, and others:
@@ -442,7 +510,12 @@ A sandbox object has these fields, and others:
 | `mounts` | The folders of the host in the sandbox. Each `source` is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. In review mode, the workspace mount has `review: true`: it is the read-only lower layer of the overlay. The daemon ignores `review` in a request. |
 | `review` | Only in review mode. `pending` is the number of changes that are not applied, at the last check. `files` is the number of these changes without the folders that only hold other changes. `checked_at` is the time of that check. `applied_at` is the time of the last apply or discard. |
 | `labels` | The labels of the sandbox. The field is not there when the sandbox has no labels. |
+| `pending` | The settings of an update that wait for the next start: `resources`, `mounts`, `shadows` and `env` (only names). |
+| `restart_policy`, `idle_timeout_seconds`, `auto_remove` | See [Restart policy](concepts.md#restart-policy), [Idle timeout](concepts.md#idle-timeout) and [Automatic removal](concepts.md#automatic-removal). |
+| `last_used_at` | The last use of the sandbox. The daemon measures it about each 30 seconds. |
+| `network_received_bytes`, `network_sent_bytes` | The network data of the sandbox since the daemon connected to this run. |
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
+| `memory_kill` | Only on gVisor, for a running sandbox: the processes that the kernel of the host stopped because of the memory, since the sandbox started. `count` is their number, `at` is the time of the last one, and `reason` is `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). The sandbox continues to run. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when there is no such process. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
@@ -653,12 +726,20 @@ binary message is one frame. The first byte is the frame type:
 
 For a TTY session, all output is stdout.
 
-A client that reads slowly, for example a pager, slows the command output
-down: the daemon waits for the client, with no time limit. The guest drops
-a client that reads nothing for 2 minutes, or that is more than 8 MiB of
-output behind. Then the daemon closes the WebSocket with no exit frame.
-`GET /v1/execs/{id}` then gives the exit code, but the client did not get
-all the output.
+A client that reads slowly, for example a pager, never makes the daemon
+lose output: the daemon waits for the client, with no time limit. What the
+command does depends on the session:
+
+| Session | A client that reads slowly |
+| --- | --- |
+| `"detach": false` and no TTY | The command waits for the client, as with a pipe. The first client gets all the output. |
+| TTY, also the agent session | The command does not wait. A client that is more than 8 MiB behind misses old output, and goes on with the last 256 KiB. |
+| `"detach": true` and no TTY, and each extra client | The command does not wait. The guest disconnects a client that is more than 8 MiB behind, or that reads nothing for 2 minutes. |
+
+After such a disconnect, the daemon closes the WebSocket with no exit
+frame. `GET /v1/execs/{id}` then gives the exit code, but the client did
+not get all the output. A sandbox that an older version of Sandpit started
+disconnects a slow client of each session.
 
 ## Files
 
@@ -1030,6 +1111,7 @@ An approval has a `kind`:
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
 | Import a template from a tar stream | `POST /v1/templates/import?format=docker-archive&tag=my-template:1` with an `application/x-tar` body |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
+| Remove the templates that no sandbox uses | `POST /v1/templates/prune` with `{"all": true, "dry_run": true}` |
 | Daemon and host information | `GET /v1/system/info` |
 | Health | `GET /v1/system/health` |
 | Disk use | `GET /v1/system/df` |
@@ -1046,6 +1128,13 @@ An approval has a `kind`:
 files of the gVisor backend, and `base_disk_bytes`, the disk space of the
 base disk of the microVM backends. A template with no base disk has no
 `base_disk_bytes`. A template with only a base disk has `size_bytes` 0.
+
+`POST /v1/templates/prune` with `{}` removes the templates that lost their
+reference, and the files that a pull left when it stopped. With `"all": true`,
+it also removes each template that no sandbox uses. Kits stay. The answer has
+`templates`, `freed_bytes` and `leftover_bytes`, the part of `freed_bytes` that
+no template used. With `"dry_run": true`, the daemon removes nothing. While a
+pull, a create or a recreate runs, the answer is `409 conflict`.
 
 `GET /v1/system/info` gives `backends` and `default_backend`:
 
@@ -1093,7 +1182,16 @@ base disk of the microVM backends. A template with no base disk has no
 
 `GET /v1/system/df` gives `templates_bytes`, `sandboxes` (the disk use of
 each sandbox) and `total_bytes`. `mirror_bytes` is the size of the cache of
-the registry mirror. `total_bytes` includes it.
+the registry mirror. `total_bytes` includes it. The answer also has these
+details:
+
+- `templates` has the templates, as in `GET /v1/templates`.
+- `leftover_bytes` is the size of the files that a pull left when it stopped.
+  `templates_bytes` includes them. The field is not there while a pull runs.
+- `volumes` has the `name`, the `sandbox` and the `bytes` of each volume of a
+  kit. `total_bytes` includes them.
+- Each item of `sandboxes` has its `state`, `last_used_at` and `limit_bytes`,
+  the disk limit.
 
 ### Save a sandbox as a template
 
@@ -1509,12 +1607,15 @@ These are the alert kinds:
 | `git-config` | The Git guard found a dangerous Git setting, or it cannot watch a Git folder. |
 | `hard-link` | A file in the workspace has more than one hard link. |
 | `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
-| `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. |
+| `disk-usage` | The disk of a sandbox uses 80 or 90 percent of its limit, or a sandbox above its limit starts. `details` has `sandbox`, `bytes`, `limit` and `percent`. |
+| `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. `details` has the same fields as for `disk-usage`. |
+| `memory-limit` | The kernel of the host stopped a sandbox, or processes in it, because of the memory. `details` has `sandbox`, `limit` and `reason`: `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). With `processes` in `details`, the kernel stopped this number of processes since the start of the sandbox, and the sandbox continues to run. |
 | `oauth-needs-login` | The tokens of an OAuth login do not work any more. Sign in again. |
 | `org-policy` | The organisation policy is not valid or has expired, or it expires in less than 7 days. |
 | `event-sink` | An event sink failed for 5 minutes. |
 | `credential-helper` | A credential helper failed or did not answer in time. |
 | `driver-plugin` | A driver plug-in stopped or failed its health check. |
+| `auto-remove` | The daemon did not remove a sandbox with `auto_remove` after its stop, because of changes of review mode that are not applied, or because of an error. |
 | `auth-blocked` | The daemon blocks a source after 20 failed authentications in one minute. |
 | `credential-rate` | A credential binding of a sandbox is over its rate limit. See [Rate limits](credentials.md#rate-limits). |
 
@@ -1665,7 +1766,7 @@ endpoints:
 | Apply or discard changes | `ApplySandboxChanges(ctx, sandbox, api.ReviewApply{...})` |
 | Start an OAuth login | `StartSecretLogin(ctx, scope, name, api.SecretLoginRequest{Method: api.SecretLoginMethodManual})` |
 | Give the code of a manual login | `SubmitOperationCode(ctx, operationID, code)` |
-| Cancel a login, a template save, an import or a kit pull | `CancelOperation(ctx, operationID)` |
+| Cancel a create, a login, a template save, an import or a kit pull | `CancelOperation(ctx, operationID)` |
 | Save a sandbox as a template | `SaveTemplate(ctx, api.TemplateSave{...})` |
 | Empty the cache of the registry mirror | `ClearMirror(ctx)`, which returns the freed bytes |
 | Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |

@@ -54,6 +54,13 @@ func TestStrictCreate(t *testing.T) {
 	if op.Reused == nil || *op.Reused || again.Reused == nil || !*again.Reused {
 		t.Errorf("reused %v and %v, want false and true", op.Reused, again.Reused)
 	}
+	// The cancel of a create that uses this sandbox does not remove it.
+	if _, err := c.CancelOperation(ctx, again.Id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.GetSandbox(ctx, *op.Target); err != nil {
+		t.Errorf("the sandbox after the cancel of its second create: %v", err)
+	}
 	other := t.TempDir()
 	name := "claude-sandbox-2"
 	srv.Lock()

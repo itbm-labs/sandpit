@@ -98,6 +98,7 @@ func (s *Server) reuseOp(sb *api.Sandbox, start bool) *api.Operation {
 		c := *sb
 		op.Sandbox = &c
 	})
+	s.opReuses[op.Id] = true
 	if !s.NoReused {
 		op.Reused = ptr(true)
 	}

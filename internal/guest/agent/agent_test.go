@@ -856,6 +856,32 @@ func TestShutdownStopsExecs(t *testing.T) {
 	}
 }
 
+// An interactive shell ignores SIGTERM. A shutdown must not wait for it
+// until the timeout: a session with a terminal also gets SIGHUP. Its
+// stopped job continues, so that it can stop.
+func TestShutdownStopsInteractiveShell(t *testing.T) {
+	g := startGuest(t, guestproto.Config{}, nil)
+	g.start(guestproto.Request{ExecID: "shell", Argv: []string{"/bin/sh", "-i"}, TTY: true, User: execUser()})
+	s := g.attach("shell")
+	s.send(guestproto.FrameStdin, []byte("echo rea\"dy\"\n"))
+	s.waitFor("ready")
+	// A stopped process that leads a session with a terminal.
+	g.start(guestproto.Request{ExecID: "stopped", TTY: true, User: execUser(),
+		Argv: []string{"/bin/sh", "-c", "trap 'exit 7' TERM; echo ok; while :; do sleep 0.05; done"}})
+	p := g.attach("stopped")
+	p.waitFor("ok")
+	g.call(guestproto.Request{Op: guestproto.OpExecSignal, ExecID: "stopped", Signal: "SIGSTOP"})
+	begin := time.Now()
+	g.call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: 8000})
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Errorf("the shutdown took %v; an interactive shell must end at once", took)
+	}
+	if code := s.wait(); code != 129 {
+		t.Errorf("exit code of the shell %d, want 129 (SIGHUP)", code)
+	}
+	p.wait()
+}
+
 // runAsPID1 runs the test name again as PID 1 of a new PID namespace, as
 // sandpit-init runs in the guest, so that the test can turn on the work of
 // PID 1 without a risk for the processes of the host.
@@ -933,6 +959,59 @@ func TestShutdownStopsAllProcessesAsPID1(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join(d, n)); err != nil || string(b) != "done\n" {
 			t.Errorf("the %s process did not stop after SIGTERM: %q, %v", n, b, err)
 		}
+	}
+}
+
+// An interactive shell on a terminal of its own, as in tmux, is not the
+// leader of an exec. It ignores SIGTERM and gets SIGHUP. A daemon with no
+// terminal gets no SIGHUP.
+func TestShutdownHangsUpTerminalsAsPID1(t *testing.T) {
+	if os.Getpid() != 1 {
+		runAsPID1(t, "TestShutdownHangsUpTerminalsAsPID1")
+		return
+	}
+	g := startGuest(t, guestproto.Config{Hostname: "pid1-test"}, func(o *options) { o.pid1 = true })
+	d := t.TempDir()
+	master, slave, err := openPTY()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer master.Close()
+	// The guest process of the test starts the shell, as tmux does.
+	fd := slave.Fd()
+	if _, err := g.agent.reaper.forkExec("/bin/sh", []string{"sh", "-i"}, &syscall.ProcAttr{
+		Dir: "/", Env: []string{"PATH=/usr/bin:/bin", "PS1=ready"}, Files: []uintptr{fd, fd, fd},
+		Sys: &syscall.SysProcAttr{Setsid: true, Setctty: true},
+	}, nil); err != nil {
+		t.Fatal(err)
+	}
+	slave.Close()
+	var out []byte
+	for buf := make([]byte, 256); !bytes.Contains(out, []byte("ready")); {
+		n, err := master.Read(buf)
+		if err != nil {
+			t.Fatalf("no prompt: %q, %v", out, err)
+		}
+		out = append(out, buf[:n]...)
+	}
+	hup := filepath.Join(d, "hup")
+	g.start(guestproto.Request{ExecID: "daemon", User: execUser(), Argv: []string{"/bin/sh", "-c",
+		`setsid /bin/sh -c 'trap "touch '"$1"'" HUP; trap "exit 0" TERM; touch "$0.up"; while :; do sleep 0.05; done' "$1" >/dev/null 2>&1 &`, "sh", hup}})
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if _, err := os.Stat(hup + ".up"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the daemon process did not start")
+		}
+	}
+	begin := time.Now()
+	g.call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: 8000})
+	if took := time.Since(begin); took > 5*time.Second {
+		t.Errorf("the shutdown took %v; the shell must end on SIGHUP", took)
+	}
+	if _, err := os.Stat(hup); err == nil {
+		t.Error("a process with no terminal got SIGHUP")
 	}
 }
 

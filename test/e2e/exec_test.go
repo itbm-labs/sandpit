@@ -10,6 +10,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -110,6 +112,55 @@ func TestExecStdin(t *testing.T) {
 	r = d.RunWith(t, RunOptions{Stdin: bytes.NewReader(data)}, "exec", "-i", sb.Name, "--", "cat")
 	if r.Code != 0 || r.Stdout != string(data) {
 		t.Errorf("4 MiB through cat: got %d bytes, exit code %d, stderr %q", len(r.Stdout), r.Code, r.Stderr)
+	}
+}
+
+// TestExecLargeOutputToSlowReader checks that a reader that is much slower
+// than the command gets all the output, as with a pipe. The output is much
+// larger than all the queues between them, and the first pause is longer
+// than the time that the command needs to fill them.
+func TestExecLargeOutputToSlowReader(t *testing.T) {
+	d := Shared(t)
+	sb := d.CreateShell(t, NewWorkspace(t))
+	const lines = 5_000_000 // 39 MB
+	want := sha256.New()
+	size := 0
+	buf := make([]byte, 0, 1<<20)
+	for i := int64(1); i <= lines; i++ {
+		buf = append(strconv.AppendInt(buf, i, 10), '\n')
+		if len(buf) > 1<<20-32 || i == lines {
+			want.Write(buf)
+			size += len(buf)
+			buf = buf[:0]
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	cmd := d.Command(ctx, "exec", sb.Name, "--", "seq", "1", strconv.Itoa(lines))
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Second)
+	got := sha256.New()
+	var n int64
+	for {
+		k, err := io.CopyN(got, out, 4<<20)
+		n += k
+		if err != nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	err = cmd.Wait()
+	if err != nil || n != int64(size) || !bytes.Equal(got.Sum(nil), want.Sum(nil)) {
+		t.Fatalf("got %d bytes, want %d; %v; stderr: %s", n, size, err, stderr.String())
 	}
 }
 

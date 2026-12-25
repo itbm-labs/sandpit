@@ -69,7 +69,7 @@ func TestLifecycle(t *testing.T) {
 
 	// ls shows the running sandbox in the table, with -q and in JSON.
 	r = d.MustRun(t, "ls")
-	if !regexp.MustCompile(`(?m)^NAME\s+AGENT\s+STATE\s+MODE\s+WORKSPACE\s+BACKEND\s+CREATED$`).MatchString(r.Stdout) {
+	if !regexp.MustCompile(`(?m)^NAME\s+AGENT\s+STATE\s+MODE\s+WORKSPACE\s+BACKEND\s+PORTS\s+LAST USED\s+CREATED$`).MatchString(r.Stdout) {
 		t.Errorf("ls has no header:\n%s", r.Stdout)
 	}
 	row := tableRow(r.Stdout, name)
@@ -165,9 +165,9 @@ func TestLifecycle(t *testing.T) {
 	if left := waitNoProcesses(d.Paths.SandboxRuntimeDir(id)+"/", processTimeout); len(left) > 0 {
 		t.Errorf("processes of the stopped sandbox are left:\n%s", formatProcs(left))
 	}
-	r = d.Exec(t, name, "true")
+	r = d.Run(t, "exec", "--no-start", name, "--", "true")
 	if r.Code != 125 || !strings.Contains(r.Stderr, "is not running") || !strings.Contains(r.Stderr, "sandpit start "+name) {
-		t.Errorf("exec in a stopped sandbox: %s", r)
+		t.Errorf("exec --no-start in a stopped sandbox: %s", r)
 	}
 
 	// Start: it runs again, and exec works.
@@ -180,6 +180,17 @@ func TestLifecycle(t *testing.T) {
 	}
 	if out := d.Sh(t, name, "echo started"); out != "started\n" {
 		t.Errorf("exec after start: %q", out)
+	}
+
+	// With no --no-start, exec starts the sandbox. It tells so on stderr,
+	// so stdout has only the output of the command.
+	d.MustRun(t, "stop", "-t", "1", name)
+	d.WaitState(t, name, api.SandboxStateStopped, stateTimeout)
+	if r := d.Exec(t, name, "echo", "again"); r.Code != 0 || r.Stdout != "again\n" || r.Stderr == "" {
+		t.Errorf("exec that starts the sandbox: %s", r)
+	}
+	if sb := d.Inspect(t, name); sb.State != api.SandboxStateRunning {
+		t.Errorf("state after exec: %s", sb.State)
 	}
 
 	// rm -f removes a running sandbox, its processes and its disk.

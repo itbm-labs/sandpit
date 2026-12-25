@@ -24,7 +24,7 @@ import (
 // each change of state sends an operation event, and Close cancels it.
 //
 // CancelOperation cancels an operation that has not ended, when its kind
-// is in cancelKinds: all host kinds except OpRecreate, and
+// is in cancelKinds: all host kinds except OpRecreate, OpCreate and
 // OpTemplatePull. The context of the operation then ends with the cause
 // errOpCancelled. When the work returns an error, the operation ends in the
 // state failed, with the code CodeConflict and the message "the operation
@@ -32,12 +32,21 @@ import (
 // example a login that saves its record at that moment, the operation
 // succeeds.
 //
+// A cancelled create removes the new sandbox (runCreate). When the create
+// found a sandbox that exists, the cancel stops only the start (runReuse).
+//
 // After an OAuth login on the host, PushOAuthFiles sends the new agent
 // files to the sandboxes that use the login.
 
 // errOpCancelled is the cause of the context of a cancelled operation. Its
 // text is the error message of the operation.
 var errOpCancelled = errors.New("the operation was cancelled")
+
+// opCancelled tells if CancelOperation cancelled the operation with the
+// context ctx.
+func opCancelled(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), errOpCancelled)
+}
 
 // cancelledError returns the error of a cancelled operation.
 func cancelledError() *Error {
@@ -60,6 +69,7 @@ var hostKinds = map[string]bool{
 // before it makes the new one. The cancel of a template pull stops the
 // download, unless another operation pulls the same template.
 var cancelKinds = map[string]bool{
+	OpCreate:         true,
 	OpSecretLogin:    true,
 	OpTemplatePull:   true,
 	OpTemplateSave:   true,
@@ -71,7 +81,7 @@ var cancelKinds = map[string]bool{
 
 // cancelHint is the hint of the error for an operation that cannot be
 // cancelled.
-const cancelHint = "Only an OAuth login (secret.login or mcp.login), a template pull (template.pull), " +
+const cancelHint = "Only a create (" + OpCreate + "), an OAuth login (secret.login or mcp.login), a template pull (template.pull), " +
 	"a template save (template.save), an import (sandbox.import or template.import) or a kit pull (kit.pull) can be cancelled."
 
 // loginKinds are the kinds of the operations that SetOperationLogin
@@ -103,10 +113,11 @@ func (m *Manager) RunHostOp(kind, target string, fn func(ctx context.Context, op
 
 // CancelOperation cancels an operation that has not ended, and returns its
 // state. The operation ends soon after: see RunHostOp. Only an operation
-// of a kind of cancelKinds can be cancelled: OpSecretLogin, OpMCPLogin,
-// OpTemplatePull, OpTemplateSave, OpSandboxImport, OpTemplateImport or
-// OpKitPull. A cancelled template save stops the export, and the template
-// store removes the part of the layer that it wrote.
+// of a kind of cancelKinds can be cancelled: OpCreate, OpSecretLogin,
+// OpMCPLogin, OpTemplatePull, OpTemplateSave, OpSandboxImport,
+// OpTemplateImport or OpKitPull. A cancelled create removes the new sandbox.
+// A cancelled template save stops the export, and the template store removes
+// the part of the layer that it wrote.
 //
 // The error codes: CodeNotFound for an unknown operation; CodeConflict for
 // an operation that has ended, and for an operation of another kind.

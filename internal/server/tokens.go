@@ -451,6 +451,20 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 	return nil
 }
 
+// authorizeUpdate checks the update of a sandbox with a token below admin:
+// the sources of the new mounts must be in the roots of the token.
+func (s *server) authorizeUpdate(r *http.Request, body *api.SandboxUpdate) *apiError {
+	if tokens.Scope(scopeOf(r)).Allows(tokens.ScopeAdmin) {
+		return nil
+	}
+	for i, mt := range deref(body.AddMounts) {
+		if !rootsAllow(r, mt.Source) {
+			return errOutsideRoots(r, fmt.Sprintf("add_mounts[%d].source", i))
+		}
+	}
+	return nil
+}
+
 // gitCommonDirInRoots tells if the principal of r can use the main Git
 // directory of the workspace ws. When ws is in a linked Git worktree, the
 // manager also gives the sandbox the main Git directory of the worktree

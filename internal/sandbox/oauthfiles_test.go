@@ -479,7 +479,7 @@ func TestPushAgentFiles(t *testing.T) {
 	d.fail = "~/.claude/.credentials.json: the file is a symbolic link\x1b[2J"
 	d.mu.Unlock()
 	e := wantCode(t, te.m.PushAgentFiles(bg, sb.Name), CodeUnavailable)
-	if !strings.Contains(e.Message, "symbolic link") || strings.Contains(e.Message, "\x1b") || !strings.Contains(e.Hint, "vmm.log") {
+	if !strings.Contains(e.Message, "symbolic link") || strings.Contains(e.Message, "\x1b") || !strings.Contains(e.Hint, "sandpit logs "+sb.Name) {
 		t.Errorf("error %q, hint %q", e.Message, e.Hint)
 	}
 	d.mu.Lock()

@@ -293,6 +293,8 @@ type kitHookProc struct {
 	read   chan struct{} // closed when the output pipe is read to the end
 	out    *tailBuffer
 	pipe   *os.File
+	// drainTimeout limits the wait for the rest of the output (drain).
+	drainTimeout time.Duration
 }
 
 // startKitHook starts the process of a hook. The guest agent keeps the
@@ -322,7 +324,7 @@ func (a *agent) startKitHook(h guestproto.KitHook, keep int) (*kitHookProc, erro
 		w.Close()
 		return nil, err
 	}
-	p := &kitHookProc{exited: make(chan int, 1), read: make(chan struct{}), out: newTailBuffer(keep), pipe: r}
+	p := &kitHookProc{exited: make(chan int, 1), read: make(chan struct{}), out: newTailBuffer(keep), pipe: r, drainTimeout: a.drainTimeout()}
 	attr := &syscall.ProcAttr{
 		Dir:   dir,
 		Env:   env,
@@ -382,7 +384,7 @@ func (p *kitHookProc) wait(r *reaper, limit time.Duration) (int, bool) {
 func (p *kitHookProc) drain() {
 	select {
 	case <-p.read:
-	case <-time.After(drainTimeout):
+	case <-time.After(p.drainTimeout):
 	}
 	_ = p.pipe.Close()
 	<-p.read

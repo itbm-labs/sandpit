@@ -77,6 +77,50 @@ func (m *manager) removeTemplate(key string) error {
 	return asError(err, CodeInternal)
 }
 
+// pruneTemplatesNow is Manager.PruneTemplates.
+func (m *manager) pruneTemplatesNow(ctx context.Context, req TemplatePrune) (*TemplatePruneResult, error) {
+	if m.tpl == nil {
+		return nil, newError(CodeUnavailable, "", "the template store is not available")
+	}
+	if !req.DryRun {
+		// As in pruneTemplatesAfter: a create or a recreate can use a
+		// template before its sandbox records the digest.
+		if name := m.creating(); name != "" {
+			return nil, newError(CodeConflict, "Wait until the sandbox is ready, then try again.", "the sandbox %s is being made", name)
+		}
+		if m.recreating("") {
+			return nil, newError(CodeConflict, "Wait until the recreate ends, then try again.", "a recreate runs")
+		}
+	}
+	res, err := m.tpl.Prune(ctx, templates.PruneOptions{InUse: m.digestInUse, All: req.All, DryRun: req.DryRun})
+	if res == nil {
+		return nil, asError(err, CodeInternal)
+	}
+	out := &TemplatePruneResult{LeftoverBytes: res.LeftoverBytes, FreedBytes: res.FreedBytes}
+	for _, t := range res.Templates {
+		out.Templates = append(out.Templates, TemplateInfo{Template: t, Agent: t.Config.Labels[templates.LabelAgentName]})
+	}
+	if !req.DryRun {
+		m.log.Info("removed templates that no sandbox uses", "templates", len(out.Templates), "bytes", out.FreedBytes)
+	}
+	if err != nil {
+		return out, asError(err, CodeInternal)
+	}
+	return out, nil
+}
+
+// creating returns the name of a sandbox that is being made, or "".
+func (m *manager) creating() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, e := range m.byID {
+		if !e.gone && e.sb.State == StateCreating {
+			return e.sb.Name
+		}
+	}
+	return ""
+}
+
 // usersOf returns the names of the sandboxes that use a template.
 func (m *manager) usersOf(key string) []string {
 	t, err := m.tpl.Get(key)

@@ -139,6 +139,11 @@ func (s *store) run(ctx context.Context, src source, key string, opts PullOption
 		delete(s.inflight, key)
 	}
 	s.mu.Unlock()
+	if err != nil {
+		// Before the waiters go on: during the sweep, the store looks busy
+		// (LeftoverBytes).
+		s.sweep()
+	}
 	c.tmpl, c.err = t, err
 	close(c.done)
 	c.cancel()
