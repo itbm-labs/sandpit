@@ -9,7 +9,7 @@ toolchain go1.27.5
 ignore ./frontend/node_modules
 
 require (
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/itbm-labs/sandpit v0.0.0-00010101000000-000000000000
 	github.com/wailsapp/wails/v3 v3.1.0
 	go.yaml.in/yaml/v3 v3.0.6
