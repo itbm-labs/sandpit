@@ -81,6 +81,12 @@ func TestCloneTags(t *testing.T) {
 	if got := remoteRefs(t, d.repo); !slices.Equal(got, want) {
 		t.Errorf("refs on the host after a merge %q, want %q", got, want)
 	}
+	// The list still has the tags of the first fetch, so that a git fetch
+	// --prune does not delete them.
+	c = te.get("cl").Clone
+	if len(c.Branches) != 3 || c.Branches[1].Name != "tags/outer" || c.Branches[2].Name != "tags/rel/v2" || c.Unknown() || c.Lost() != "" {
+		t.Errorf("clone after a merge %+v", c)
+	}
 }
 
 // TestCloneTagsFetchOff checks that a remove asks about the commits of a tag.

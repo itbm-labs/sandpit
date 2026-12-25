@@ -54,8 +54,10 @@ printf '\0'
 g rev-list --ignore-missing "$@"`
 
 // addTags adds a branch for each new tag with commits that nothing else has,
-// and the number of these commits. tips are commits that the host has.
-func (r *cloneRun) addTags(ctx context.Context, res *cloneCheckResult, tips []string) *Error {
+// and the number of these commits. tips are commits that the host has. They do
+// not have the commits of the remote of the sandbox: a tag that an earlier fetch
+// got stays in the list of the branches.
+func (r *cloneRun) addTags(ctx context.Context, store *workspace.ObjectStore, res *cloneCheckResult, tips []string) *Error {
 	if len(res.tags) == 0 {
 		return nil
 	}
@@ -86,7 +88,14 @@ func (r *cloneRun) addTags(ctx context.Context, res *cloneCheckResult, tips []st
 			res.tagCommits = append(res.tagCommits, id)
 		}
 	}
-	res.commits += p.count
+	// The number is for a host that does not have the commits.
+	have, err := store.HasCommits(ctx, res.tagCommits)
+	if err != nil {
+		return newError(CodeInternal, "", "cannot read the commits in %s: %s", r.clone.Source, cleanText(err.Error(), maxErrText))
+	}
+	if slices.ContainsFunc(res.tagCommits, func(id string) bool { return !have[id] }) {
+		res.commits += p.count
+	}
 	if res.moreTags {
 		res.partial = true
 		res.setNote(fmt.Sprintf("The clone has more than %d tags that the host does not have. Sandpit looked at the first %d of them.", maxCloneTags, maxCloneTags))

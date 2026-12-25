@@ -322,7 +322,8 @@ func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 		return nil, xerr
 	}
 	res := &cloneCheckResult{cloneProbe: *probe}
-	if xerr := r.addTags(ctx, res, tips); xerr != nil {
+	_, others := workspace.SplitRefs(refs, c.Remote)
+	if xerr := r.addTags(ctx, store, res, cloneTips(others, c.Remote)); xerr != nil {
 		if ctx.Err() != nil {
 			return nil, asError(ctx.Err(), CodeUnavailable)
 		}
@@ -366,7 +367,6 @@ func (r *cloneRun) check(ctx context.Context) (*cloneCheckResult, *Error) {
 		}
 	}
 	if !lack {
-		_, others := workspace.SplitRefs(refs, c.Remote)
 		if err := res.dropHead(ctx, store, others); err != nil {
 			return nil, hostErr("count the commits", err)
 		}
