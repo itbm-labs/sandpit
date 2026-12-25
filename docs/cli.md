@@ -1526,7 +1526,9 @@ on stderr that tells how many there are:
 
 Diff puts a path that has a special character in double quotes, as Git
 does. A change in conflict with the host, and a change that apply refuses,
-get a warning on stderr.
+get a warning on stderr. Diff names the first 20 changes of each kind, and
+then gives the number of the others. --name-status and --format json show
+all of them.
 
 In review mode, diff needs a running sandbox. For the gvisor backend, diff
 also works on a stopped sandbox.

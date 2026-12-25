@@ -212,6 +212,41 @@ func TestDiffColorAlwaysToPipe(t *testing.T) {
 	}
 }
 
+// TestDiffWarningLimit checks that a diff with many conflicts and many refused
+// changes names only the first ones on stderr, and that JSON has all of them.
+func TestDiffWarningLimit(t *testing.T) {
+	h, _ := newReviewHarness(t)
+	list := func(conflicts, refused int) {
+		var changes []api.ReviewChange
+		for i := range max(conflicts, refused) {
+			if i < conflicts {
+				changes = append(changes, api.ReviewChange{Path: fmt.Sprintf("c%04d", i), Kind: api.ReviewChangeKindModified, Old: fileSide(1), New: fileSide(1), Conflict: ptr("the host file changed after the sandbox read it")})
+			}
+			if i < refused {
+				changes = append(changes, api.ReviewChange{Path: fmt.Sprintf("r%04d", i), Kind: api.ReviewChangeKindAdded, New: fileSide(1), Refused: ptr("no")})
+			}
+		}
+		setChanges(h, changes...)
+	}
+	list(4000, 21)
+	h.mustRun(0, "diff", "box", "--name-only")
+	if n := strings.Count(h.errs(), "Warning: "); n != 42 {
+		t.Errorf("%d warnings:\n%s", n, h.errs())
+	}
+	wantTexts(t, "stderr", h.errs(), "Warning: c0019 is in conflict with the host: the host file changed", "Warning: apply refuses r0019: no\n",
+		"Warning: 3980 other changes are in conflict with the host. To see all of them, run: sandpit diff --name-status box\n",
+		"Warning: apply refuses 1 other change. To see all of them, run: sandpit diff --name-status box\n")
+	h.mustRun(0, "--format", "json", "diff", "box")
+	if n := strings.Count(h.out(), `"conflict"`); n != 4000 || strings.Contains(h.errs(), "Warning: ") {
+		t.Errorf("%d conflicts in the JSON output, stderr %q", n, h.errs())
+	}
+	list(20, 20)
+	h.mustRun(0, "diff", "box", "--name-only")
+	if n := strings.Count(h.errs(), "Warning: "); n != 40 || strings.Contains(h.errs(), "other change") {
+		t.Errorf("%d warnings at the limit:\n%s", n, h.errs())
+	}
+}
+
 // TestDiffForms checks --stat, --name-only, -q, --name-status and
 // --format json, and the quoted path of a guest name with special
 // characters.

@@ -548,7 +548,7 @@ Apply checks each change again before it writes:
   refuses a name that the host cannot tell from another name.
 
 Apply never copies a refused change. `sandpit diff` shows a warning for
-each refused change. Apply refuses:
+the first 20 refused changes, and then the number of the others. Apply refuses:
 
 - a symbolic link with an absolute target, or with a target out of the
   workspace,
@@ -604,6 +604,9 @@ When the sandbox version has your host change, add `--overwrite`.
 A sandbox of an earlier version of Sandpit has no bases. The daemon records
 them when it looks at the sandbox for the first time. A host file that
 changed after the create is then in conflict.
+
+`sandpit diff` shows a warning for the first 20 conflicts, and then the number
+of the others. To see all of them, use `--name-status` or `--format json`.
 
 When a selected change is in conflict, apply writes nothing. To continue:
 
