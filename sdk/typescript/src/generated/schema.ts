@@ -384,12 +384,18 @@ export interface paths {
         /**
          * Cancel a long operation.
          * @description Cancels an operation that has not ended. These kinds can be
-         *     cancelled: `secret.login`, `template.save`, `template.import`,
-         *     `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
-         *     operation then ends in the state `failed`, with the error code
-         *     `conflict` and the message "the operation was cancelled". An
-         *     operation of another kind, or an operation that has ended, gives
-         *     `conflict`. To cancel a `secret.login`, an `mcp.login` or an
+         *     cancelled: `secret.login`, `template.pull`, `template.save`,
+         *     `template.import`, `sandbox.import`, `kit.pull`, `mcp.login`,
+         *     `agent.update` and `sandbox.create`. The operation then ends in the
+         *     state `failed`, with the error code `conflict` and the message "the
+         *     operation was cancelled". An operation of another kind, or an
+         *     operation that has ended, gives `conflict`.
+         *
+         *     The cancel of a `sandbox.create` removes the new sandbox. It works
+         *     while the daemon downloads or makes the template. When the sandbox
+         *     is complete and starts, it gives `conflict`.
+         *
+         *     To cancel a `secret.login`, an `mcp.login` or an
          *     `agent.update` operation, a token needs the scope `admin`.
          */
         delete: operations["cancelOperation"];
@@ -699,6 +705,12 @@ export interface paths {
          *
          *     The short names `slim`, `docker` and `full` are the base templates
          *     of Sandpit, when the daemon has the function `base-templates`.
+         *
+         *     With `agent`, the daemon makes the official template of that agent
+         *     again, on the newest base image. The template has the version of the
+         *     agent that the settings select, so a new sandbox uses it. When the
+         *     settings select another version than the pinned one, the daemon can
+         *     ask the vendor of the agent for it first.
          */
         post: operations["pullTemplate"];
         delete?: never;
@@ -2184,6 +2196,13 @@ export interface components {
             backend: string;
             template: components["schemas"]["TemplateRef"];
             state: components["schemas"]["SandboxState"];
+            /**
+             * @description The ID of the operation that works on the sandbox now, for
+             *     example the create of another client. Only `GET
+             *     /v1/sandboxes/{id}` gives it, and only in the states `creating`,
+             *     `starting`, `stopping` and `removing`.
+             */
+            operation?: string;
             error?: string;
             resources: components["schemas"]["Resources"];
             /** @description The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. */
@@ -2261,7 +2280,8 @@ export interface components {
             /** @enum {string} */
             kind: "sandbox.create" | "sandbox.start" | "sandbox.stop" | "sandbox.remove" | "template.pull" | "secret.login" | "template.save" | "sandbox.import" | "template.import" | "kit.pull" | "sandbox.recreate" | "mcp.login" | "agent.update";
             /**
-             * @description Sandbox ID, template reference or kit reference. For
+             * @description Sandbox ID, template reference or kit reference. For a
+             *     `template.pull` of an agent, it can be the name of the agent. For
              *     `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
              *     the MCP server as `<scope>/<name>`. For `agent.update`, the
              *     name of the agent.
@@ -2269,6 +2289,12 @@ export interface components {
             target?: string;
             state: components["schemas"]["OperationState"];
             progress?: string;
+            /**
+             * @description What is special in the result, for example the reason for
+             *     another base image. The warnings of a new sandbox are in
+             *     `sandbox.warnings`.
+             */
+            warnings?: string[];
             error?: components["schemas"]["Error"];
             sandbox?: components["schemas"]["Sandbox"];
             template?: components["schemas"]["Template"];
@@ -2725,6 +2751,14 @@ export interface components {
             template_ready: boolean;
             /** @description The ID of the template. Set only when `template_ready` is true. */
             template_id?: string;
+            /**
+             * @description The base templates (`slim`, `docker`, `full`) on which the host
+             *     has the template with this version of the agent. A sandbox that
+             *     selects one of them needs no download. When the registry has
+             *     only `full`, a new sandbox uses the template on `full`, and
+             *     `template_ready` stays false. Not set for a custom template.
+             */
+            template_bases?: string[];
         };
         AgentUpdate: {
             /**
@@ -2737,8 +2771,20 @@ export interface components {
             version?: string;
         };
         TemplatePull: {
-            /** @description An image reference, `oci-layout:/path[:tag]`, `docker-archive:/path.tar`, or `slim`, `docker` or `full`. */
+            /**
+             * @description An image reference, `oci-layout:/path[:tag]`,
+             *     `docker-archive:/path.tar`, or `slim`, `docker` or `full`. With
+             *     `agent`, the base image of the template: `slim`, `docker`,
+             *     `full` or the base image of the settings. An empty text selects
+             *     the base image of a new sandbox.
+             */
             ref: string;
+            /**
+             * @description The name of an agent, for example `claude`. The daemon then
+             *     makes the official template of the agent. A daemon with no
+             *     function `official-templates` refuses this field.
+             */
+            agent?: string;
         };
         Event: {
             /** Format: int64 */

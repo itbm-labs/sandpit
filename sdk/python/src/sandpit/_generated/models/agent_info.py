@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -38,6 +38,11 @@ class AgentInfo:
         template (str | Unset): The reference of the template of a new sandbox. Not set when
             the daemon must ask the vendor first.
         template_id (str | Unset): The ID of the template. Set only when `template_ready` is true.
+        template_bases (list[str] | Unset): The base templates (`slim`, `docker`, `full`) on which the host
+            has the template with this version of the agent. A sandbox that
+            selects one of them needs no download. When the registry has
+            only `full`, a new sandbox uses the template on `full`, and
+            `template_ready` stays false. Not set for a custom template.
     """
 
     name: str
@@ -52,6 +57,7 @@ class AgentInfo:
     check_error: str | Unset = UNSET
     template: str | Unset = UNSET
     template_id: str | Unset = UNSET
+    template_bases: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -81,6 +87,10 @@ class AgentInfo:
 
         template_id = self.template_id
 
+        template_bases: list[str] | Unset = UNSET
+        if not isinstance(self.template_bases, Unset):
+            template_bases = self.template_bases
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -107,6 +117,8 @@ class AgentInfo:
             field_dict["template"] = template
         if template_id is not UNSET:
             field_dict["template_id"] = template_id
+        if template_bases is not UNSET:
+            field_dict["template_bases"] = template_bases
 
         return field_dict
 
@@ -142,6 +154,8 @@ class AgentInfo:
 
         template_id = d.pop("template_id", UNSET)
 
+        template_bases = cast(list[str], d.pop("template_bases", UNSET))
+
         agent_info = cls(
             name=name,
             description=description,
@@ -155,6 +169,7 @@ class AgentInfo:
             check_error=check_error,
             template=template,
             template_id=template_id,
+            template_bases=template_bases,
         )
 
         agent_info.additional_properties = d

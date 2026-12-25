@@ -75,6 +75,12 @@ def sync_detailed(
     The short names `slim`, `docker` and `full` are the base templates
     of Sandpit, when the daemon has the function `base-templates`.
 
+    With `agent`, the daemon makes the official template of that agent
+    again, on the newest base image. The template has the version of the
+    agent that the settings select, so a new sandbox uses it. When the
+    settings select another version than the pinned one, the daemon can
+    ask the vendor of the agent for it first.
+
     Args:
         idempotency_key (str | Unset):
         body (TemplatePull):
@@ -122,6 +128,12 @@ def sync(
     The short names `slim`, `docker` and `full` are the base templates
     of Sandpit, when the daemon has the function `base-templates`.
 
+    With `agent`, the daemon makes the official template of that agent
+    again, on the newest base image. The template has the version of the
+    agent that the settings select, so a new sandbox uses it. When the
+    settings select another version than the pinned one, the daemon can
+    ask the vendor of the agent for it first.
+
     Args:
         idempotency_key (str | Unset):
         body (TemplatePull):
@@ -163,6 +175,12 @@ async def asyncio_detailed(
 
     The short names `slim`, `docker` and `full` are the base templates
     of Sandpit, when the daemon has the function `base-templates`.
+
+    With `agent`, the daemon makes the official template of that agent
+    again, on the newest base image. The template has the version of the
+    agent that the settings select, so a new sandbox uses it. When the
+    settings select another version than the pinned one, the daemon can
+    ask the vendor of the agent for it first.
 
     Args:
         idempotency_key (str | Unset):
@@ -208,6 +226,12 @@ async def asyncio(
 
     The short names `slim`, `docker` and `full` are the base templates
     of Sandpit, when the daemon has the function `base-templates`.
+
+    With `agent`, the daemon makes the official template of that agent
+    again, on the newest base image. The template has the version of the
+    agent that the settings select, so a new sandbox uses it. When the
+    settings select another version than the pinned one, the daemon can
+    ask the vendor of the agent for it first.
 
     Args:
         idempotency_key (str | Unset):

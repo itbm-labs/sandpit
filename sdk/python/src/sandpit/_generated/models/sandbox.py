@@ -66,6 +66,10 @@ class Sandbox:
             the sandbox has a workspace, the first mount is the workspace.
         created_at (datetime.datetime):
         workspace (str | Unset): Empty for a mountless sandbox.
+        operation (str | Unset): The ID of the operation that works on the sandbox now, for
+            example the create of another client. Only `GET
+            /v1/sandboxes/{id}` gives it, and only in the states `creating`,
+            `starting`, `stopping` and `removing`.
         error (str | Unset):
         shadows (list[str] | Unset):
         workdir (str | Unset): The folder where the agent starts.
@@ -114,6 +118,7 @@ class Sandbox:
     mounts: list[Mount]
     created_at: datetime.datetime
     workspace: str | Unset = UNSET
+    operation: str | Unset = UNSET
     error: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
@@ -160,6 +165,8 @@ class Sandbox:
         created_at = self.created_at.isoformat()
 
         workspace = self.workspace
+
+        operation = self.operation
 
         error = self.error
 
@@ -252,6 +259,8 @@ class Sandbox:
         )
         if workspace is not UNSET:
             field_dict["workspace"] = workspace
+        if operation is not UNSET:
+            field_dict["operation"] = operation
         if error is not UNSET:
             field_dict["error"] = error
         if shadows is not UNSET:
@@ -335,6 +344,8 @@ class Sandbox:
         created_at = datetime.datetime.fromisoformat(d.pop("created_at"))
 
         workspace = d.pop("workspace", UNSET)
+
+        operation = d.pop("operation", UNSET)
 
         error = d.pop("error", UNSET)
 
@@ -448,6 +459,7 @@ class Sandbox:
             mounts=mounts,
             created_at=created_at,
             workspace=workspace,
+            operation=operation,
             error=error,
             shadows=shadows,
             workdir=workdir,

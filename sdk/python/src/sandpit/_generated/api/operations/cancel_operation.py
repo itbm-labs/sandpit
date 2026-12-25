@@ -52,12 +52,18 @@ def sync_detailed(
     """Cancel a long operation.
 
      Cancels an operation that has not ended. These kinds can be
-    cancelled: `secret.login`, `template.save`, `template.import`,
-    `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
-    operation then ends in the state `failed`, with the error code
-    `conflict` and the message "the operation was cancelled". An
-    operation of another kind, or an operation that has ended, gives
-    `conflict`. To cancel a `secret.login`, an `mcp.login` or an
+    cancelled: `secret.login`, `template.pull`, `template.save`,
+    `template.import`, `sandbox.import`, `kit.pull`, `mcp.login`,
+    `agent.update` and `sandbox.create`. The operation then ends in the
+    state `failed`, with the error code `conflict` and the message "the
+    operation was cancelled". An operation of another kind, or an
+    operation that has ended, gives `conflict`.
+
+    The cancel of a `sandbox.create` removes the new sandbox. It works
+    while the daemon downloads or makes the template. When the sandbox
+    is complete and starts, it gives `conflict`.
+
+    To cancel a `secret.login`, an `mcp.login` or an
     `agent.update` operation, a token needs the scope `admin`.
 
     Args:
@@ -90,12 +96,18 @@ def sync(
     """Cancel a long operation.
 
      Cancels an operation that has not ended. These kinds can be
-    cancelled: `secret.login`, `template.save`, `template.import`,
-    `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
-    operation then ends in the state `failed`, with the error code
-    `conflict` and the message "the operation was cancelled". An
-    operation of another kind, or an operation that has ended, gives
-    `conflict`. To cancel a `secret.login`, an `mcp.login` or an
+    cancelled: `secret.login`, `template.pull`, `template.save`,
+    `template.import`, `sandbox.import`, `kit.pull`, `mcp.login`,
+    `agent.update` and `sandbox.create`. The operation then ends in the
+    state `failed`, with the error code `conflict` and the message "the
+    operation was cancelled". An operation of another kind, or an
+    operation that has ended, gives `conflict`.
+
+    The cancel of a `sandbox.create` removes the new sandbox. It works
+    while the daemon downloads or makes the template. When the sandbox
+    is complete and starts, it gives `conflict`.
+
+    To cancel a `secret.login`, an `mcp.login` or an
     `agent.update` operation, a token needs the scope `admin`.
 
     Args:
@@ -123,12 +135,18 @@ async def asyncio_detailed(
     """Cancel a long operation.
 
      Cancels an operation that has not ended. These kinds can be
-    cancelled: `secret.login`, `template.save`, `template.import`,
-    `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
-    operation then ends in the state `failed`, with the error code
-    `conflict` and the message "the operation was cancelled". An
-    operation of another kind, or an operation that has ended, gives
-    `conflict`. To cancel a `secret.login`, an `mcp.login` or an
+    cancelled: `secret.login`, `template.pull`, `template.save`,
+    `template.import`, `sandbox.import`, `kit.pull`, `mcp.login`,
+    `agent.update` and `sandbox.create`. The operation then ends in the
+    state `failed`, with the error code `conflict` and the message "the
+    operation was cancelled". An operation of another kind, or an
+    operation that has ended, gives `conflict`.
+
+    The cancel of a `sandbox.create` removes the new sandbox. It works
+    while the daemon downloads or makes the template. When the sandbox
+    is complete and starts, it gives `conflict`.
+
+    To cancel a `secret.login`, an `mcp.login` or an
     `agent.update` operation, a token needs the scope `admin`.
 
     Args:
@@ -159,12 +177,18 @@ async def asyncio(
     """Cancel a long operation.
 
      Cancels an operation that has not ended. These kinds can be
-    cancelled: `secret.login`, `template.save`, `template.import`,
-    `sandbox.import`, `kit.pull`, `mcp.login` and `agent.update`. The
-    operation then ends in the state `failed`, with the error code
-    `conflict` and the message "the operation was cancelled". An
-    operation of another kind, or an operation that has ended, gives
-    `conflict`. To cancel a `secret.login`, an `mcp.login` or an
+    cancelled: `secret.login`, `template.pull`, `template.save`,
+    `template.import`, `sandbox.import`, `kit.pull`, `mcp.login`,
+    `agent.update` and `sandbox.create`. The operation then ends in the
+    state `failed`, with the error code `conflict` and the message "the
+    operation was cancelled". An operation of another kind, or an
+    operation that has ended, gives `conflict`.
+
+    The cancel of a `sandbox.create` removes the new sandbox. It works
+    while the daemon downloads or makes the template. When the sandbox
+    is complete and starts, it gives `conflict`.
+
+    To cancel a `secret.login`, an `mcp.login` or an
     `agent.update` operation, a token needs the scope `admin`.
 
     Args:

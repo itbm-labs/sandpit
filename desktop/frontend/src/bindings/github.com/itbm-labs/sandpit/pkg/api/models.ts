@@ -1067,13 +1067,21 @@ export interface Operation {
     "state": OperationState;
 
     /**
-     * Target Sandbox ID, template reference or kit reference. For
+     * Target Sandbox ID, template reference or kit reference. For a
+     * `template.pull` of an agent, it can be the name of the agent. For
      * `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
      * the MCP server as `<scope>/<name>`. For `agent.update`, the
      * name of the agent.
      */
     "target"?: string | null;
     "template"?: Template | null;
+
+    /**
+     * Warnings What is special in the result, for example the reason for
+     * another base image. The warnings of a new sandbox are in
+     * `sandbox.warnings`.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -2251,6 +2259,14 @@ export interface Sandbox {
      */
     "mounts": Mount[] | null;
     "name": string;
+
+    /**
+     * Operation The ID of the operation that works on the sandbox now, for
+     * example the create of another client. Only `GET
+     * /v1/sandboxes/{id}` gives it, and only in the states `creating`,
+     * `starting`, `stopping` and `removing`.
+     */
+    "operation"?: string | null;
 
     /**
      * Ports The published ports of the sandbox, with their live state.
