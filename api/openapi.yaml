@@ -8057,6 +8057,12 @@ components:
             conversation can open this one. It is false for a conversation
             of another folder of the sandbox, and for one that Claude Code
             made with no terminal.
+        can_continue_prompt:
+          type: boolean
+          description: |
+            True when the agent can open this conversation as its last one
+            in a run with a task and no terminal (`prompt` and `resume` of
+            `ExecCreate`). An earlier daemon does not give it.
         transcript: {type: boolean, description: True when `getHistoryTranscript` can show the conversation.}
     HistoryList:
       type: object

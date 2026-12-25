@@ -91,6 +91,13 @@ func TestParseLimits(t *testing.T) {
 	if !info.Headless || info.Messages != 2 {
 		t.Errorf("info = %+v", info)
 	}
+	if e := (Entry{Info: info}); e.CanContinue() || !e.CanContinuePrompt() {
+		t.Error("a conversation with no terminal opens in a terminal, or not with a task")
+	}
+	info.Workdir = "/elsewhere"
+	if (Entry{Workdir: "/src/app", Info: info}).CanContinuePrompt() {
+		t.Error("the agent opens a conversation of another folder")
+	}
 	if _, err := Parse("claude", strings.NewReader(in), func(Item) error { return io.ErrShortWrite }); err != io.ErrShortWrite {
 		t.Errorf("the error of emit = %v", err)
 	}

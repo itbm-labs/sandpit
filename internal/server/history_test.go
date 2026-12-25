@@ -87,7 +87,7 @@ func TestHistory(t *testing.T) {
 	if len(list.Items) != 1 {
 		t.Fatalf("list = %+v", list)
 	}
-	if e := list.Items[0]; e.Id != "0123456789ab" || *e.Title != "fix it" || *e.Messages != 3 || e.SizeBytes != 11 || !e.CanContinue || !e.Transcript || !e.StartedAt.Equal(at) {
+	if e := list.Items[0]; e.Id != "0123456789ab" || *e.Title != "fix it" || *e.Messages != 3 || e.SizeBytes != 11 || !e.CanContinue || !*e.CanContinuePrompt || !e.Transcript || !e.StartedAt.Equal(at) {
 		t.Errorf("entry = %+v", e)
 	}
 

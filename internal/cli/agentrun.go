@@ -265,7 +265,7 @@ func (a *app) runAgent(cmd *cobra.Command, f *createFlags, args []string) error 
 	}
 	if !exists && r.resume {
 		// Before the agent session, so that the session finds it.
-		if err := a.continueFromHistory(ctx, c, sb); err != nil {
+		if err := a.continueFromHistory(ctx, c, sb, r.prompt != nil); err != nil {
 			return err
 		}
 	}

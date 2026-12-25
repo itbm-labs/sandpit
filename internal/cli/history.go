@@ -86,9 +86,10 @@ func (a *app) historyLsCmd() *cobra.Command {
 		Long: `Ls lists the conversations that Sandpit keeps, the last one first.
 
 CONTINUE is "yes" when "sandpit run AGENT --continue" can open the
-conversation in a new sandbox. It is "no" for a conversation of another
-folder in the sandbox, and for one that Claude Code made with no terminal
-(claude -p).`,
+conversation in a new sandbox. It is "with --prompt" when only "sandpit run
+AGENT --prompt TASK --continue" can do it: Claude Code does not open the
+conversation of a task in a terminal. It is "no" for a conversation of
+another folder in the sandbox.`,
 		Example: `  sandpit history ls
   sandpit history ls --workspace . --agent claude`,
 		Args: noArgs,
@@ -117,8 +118,11 @@ folder in the sandbox, and for one that Claude Code made with no terminal
 			t := newTable(a.out, "ID", "AGENT", "TITLE", "WORKSPACE", "SANDBOX", "CHANGED", "SIZE", "CONTINUE")
 			for _, e := range list {
 				can := "no"
-				if e.CanContinue {
+				switch {
+				case e.CanContinue:
 					can = "yes"
+				case canContinue(e, true):
+					can = "with --prompt"
 				}
 				t.row(e.Id, e.Agent, termtext.OneLine(str(e.Title), historyTitleLen), str(e.Workspace), e.Sandbox, ago(e.UpdatedAt), humanSize(e.SizeBytes), can)
 			}
@@ -402,11 +406,21 @@ func parseAge(s string) (time.Duration, error) {
 	return 0, errors.New("use a time such as 7d or 12h")
 }
 
+// canContinue tells if the agent can go on with the conversation e as the
+// last one. With prompt, the agent gets a task and has no terminal.
+func canContinue(e api.HistoryEntry, prompt bool) bool {
+	if prompt && e.CanContinuePrompt != nil {
+		return *e.CanContinuePrompt
+	}
+	return e.CanContinue
+}
+
 // continueFromHistory copies the last conversation of the folder and the
 // agent of sb, a new sandbox, from the history to sb. The agent session of
 // sandpit run --continue then finds it in the sandbox, as in a sandbox that
 // has a conversation of its own. It does nothing when the history has none.
-func (a *app) continueFromHistory(ctx context.Context, c *client.Client, sb *api.Sandbox) error {
+// prompt tells that the session gets a task and has no terminal.
+func (a *app) continueFromHistory(ctx context.Context, c *client.Client, sb *api.Sandbox, prompt bool) error {
 	if sb.Workspace == nil || sb.Kit != nil {
 		return nil
 	}
@@ -417,7 +431,7 @@ func (a *app) continueFromHistory(ctx context.Context, c *client.Client, sb *api
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(list, func(e api.HistoryEntry) bool { return e.CanContinue })
+	i := slices.IndexFunc(list, func(e api.HistoryEntry) bool { return canContinue(e, prompt) })
 	if i < 0 {
 		return nil
 	}

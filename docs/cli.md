@@ -1344,9 +1344,10 @@ Aliases: `list`.
 Ls lists the conversations that Sandpit keeps, the last one first.
 
 CONTINUE is "yes" when "sandpit run AGENT --continue" can open the
-conversation in a new sandbox. It is "no" for a conversation of another
-folder in the sandbox, and for one that Claude Code made with no terminal
-(claude -p).
+conversation in a new sandbox. It is "with --prompt" when only "sandpit run
+AGENT --prompt TASK --continue" can do it: Claude Code does not open the
+conversation of a task in a terminal. It is "no" for a conversation of
+another folder in the sandbox.
 
 Options:
 

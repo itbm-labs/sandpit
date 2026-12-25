@@ -180,7 +180,13 @@ func (e Entry) main() File {
 // its working folder. That is not so for a conversation of another folder,
 // and for one that the agent made with no terminal.
 func (e Entry) CanContinue() bool {
-	return !e.Info.Headless && (e.Info.Workdir == "" || e.Info.Workdir == e.Workdir)
+	return !e.Info.Headless && e.CanContinuePrompt()
+}
+
+// CanContinuePrompt is CanContinue for an agent that gets a task and has no
+// terminal. Such an agent also opens a conversation of an earlier task.
+func (e Entry) CanContinuePrompt() bool {
+	return e.Info.Workdir == "" || e.Info.Workdir == e.Workdir
 }
 
 // HasTranscript tells if Markdown can write the conversation.
