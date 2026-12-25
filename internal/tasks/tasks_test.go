@@ -39,6 +39,8 @@ type fakeBoxes struct {
 	// for end.
 	code func(argv []string, name string) (int, bool)
 	next int
+	// stopping runs at the start of each stop of a sandbox.
+	stopping func(key string)
 }
 
 type fakeExec struct {
@@ -98,6 +100,9 @@ func (f *fakeBoxes) Start(context.Context, string) (*sandbox.Operation, error) {
 }
 
 func (f *fakeBoxes) Stop(_ context.Context, key string, _ time.Duration) (*sandbox.Operation, error) {
+	if f.stopping != nil {
+		f.stopping(key)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.log = append(f.log, "stop "+key)
@@ -556,6 +561,56 @@ func TestTaskEnded(t *testing.T) {
 	}
 	if want := []string{"news succeeded failed succeeded"}; !slices.Equal(got, want) {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestTaskEndedInStop ends an attempt while the user stops another one. The
+// end is news only when it comes after the stop started.
+func TestTaskEndedInStop(t *testing.T) {
+	f := newBoxes()
+	f.code = func([]string, string) (int, bool) { return 0, false }
+	hold, stopping := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(hold) })
+	f.stopping = func(key string) {
+		if key == "id-job-1" {
+			close(stopping)
+			<-hold
+		}
+	}
+	news := make(chan *Task, 10)
+	s, err := New(bg, Options{Sandboxes: f, Dir: t.TempDir(), Ended: func(t *Task) { news <- t }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { release(); s.Close() })
+	if _, err := s.Create(bg, Spec{Name: "job", Prompt: "x", Agents: []string{"claude"}, Count: 2, Parallel: 2, Sandbox: SandboxSpec{Workspace: testRepo(t)}}); err != nil {
+		t.Fatal(err)
+	}
+	task := waitFor(t, s, "job", func(t *Task) bool {
+		return t.Attempts[0].State == StateRunning && t.Attempts[1].State == StateRunning
+	})
+	stopped := make(chan error, 1)
+	go func() {
+		_, err := s.Stop(bg, "job", 1)
+		stopped <- err
+	}()
+	<-stopping
+	f.mu.Lock()
+	f.execs[task.Attempts[1].Exec].end <- 0
+	f.mu.Unlock()
+	waitFor(t, s, "job", func(t *Task) bool { return t.Attempts[1].State.Final() })
+	release()
+	if err := <-stopped; err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	close(news)
+	var got []State
+	for task := range news {
+		got = append(got, task.Attempts[0].State, task.Attempts[1].State)
+	}
+	if want := []State{StateStopped, StateSucceeded}; !slices.Equal(got, want) {
+		t.Errorf("the ended tasks have the attempts %q, want %q", got, want)
 	}
 }
 

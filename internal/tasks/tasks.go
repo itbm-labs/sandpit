@@ -189,6 +189,8 @@ type Task struct {
 	Folder    string     `json:"folder,omitempty"`
 	CreatedAt time.Time  `json:"created_at"`
 	Attempts  []*Attempt `json:"attempts"`
+	// news tells that an attempt ended by itself after the last stop.
+	news bool
 }
 
 // Active tells that an attempt has not ended.
@@ -813,6 +815,7 @@ func (s *Service) Stop(ctx context.Context, key string, n int) (*Task, error) {
 		if a.State.Final() || n != 0 && a.Number != n {
 			continue
 		}
+		t.news = false
 		if r := s.runs[a]; r != nil {
 			r.cancel(errStopped)
 			wait = append(wait, r)

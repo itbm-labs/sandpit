@@ -83,7 +83,9 @@ func (s *Service) run(ctx context.Context, t *Task, a *Attempt) {
 			return
 		}
 	}
-	var last *Task // the task, when this attempt was the last one to end
+	// The task, when this attempt was the last one to end, and an attempt
+	// ended by itself after the last stop by the user.
+	var last *Task
 	s.update(t, a, func(a *Attempt) {
 		a.FinishedAt = time.Now().UTC()
 		switch {
@@ -98,7 +100,8 @@ func (s *Service) run(ctx context.Context, t *Task, a *Attempt) {
 		default:
 			a.State = StateSucceeded
 		}
-		if !stopped && !t.Active() {
+		t.news = t.news || !stopped
+		if t.news && !t.Active() {
 			last = t.clone()
 		}
 	})
