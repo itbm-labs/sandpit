@@ -26,6 +26,8 @@ The [examples](../examples/README.md) are small projects that you can copy:
 an environment file, a template, a program with an SDK and a CI job.
 
 When something does not work, read [Troubleshooting](troubleshooting.md).
+To find the cause of a message, search the page
+[Error messages](error-messages.md).
 
 ## Guides
 

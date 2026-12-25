@@ -31,6 +31,9 @@ ASD-STE100 Simplified Technical English:
   runs images that you build with Docker". Do not use Docker logos.
 - Do not put real secrets, API keys or tokens in examples.
 - An error message tells what happened and what to do next.
+- [Error messages](../error-messages.md) lists messages of the code. When you
+  change one of them, change the page too. `go test ./test/errorindex`
+  compares the page with the code.
 
 ## Add or move a page
 
