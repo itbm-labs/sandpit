@@ -48,6 +48,18 @@ export function splitTemplates(list: readonly api.Template[]): { pulled: api.Tem
   };
 }
 
+/**
+ * spaceOf returns the disk space of a template, and the part of it that
+ * other templates also use. A removal frees the difference. An older daemon
+ * gives only the sizes of the root file system and the base disk.
+ */
+export function spaceOf(t: api.Template): { disk: number; shared: number } {
+  if (typeof t.disk_bytes !== "number") {
+    return { disk: t.size_bytes + (t.base_disk_bytes ?? 0), shared: 0 };
+  }
+  return { disk: t.disk_bytes, shared: Math.min(t.shared_bytes ?? 0, t.disk_bytes) };
+}
+
 /** shortDigest returns the first 12 hex characters of a digest. */
 export function shortDigest(digest: string | null | undefined): string {
   if (!digest) {

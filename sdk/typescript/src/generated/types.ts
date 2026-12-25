@@ -425,6 +425,9 @@ export type TemplateRef = components["schemas"]["TemplateRef"];
 /** The schema TemplateSave of the API. */
 export type TemplateSave = components["schemas"]["TemplateSave"];
 
+/** The schema TemplateShare of the API. */
+export type TemplateShare = components["schemas"]["TemplateShare"];
+
 /** The schema Token of the API. */
 export type Token = components["schemas"]["Token"];
 

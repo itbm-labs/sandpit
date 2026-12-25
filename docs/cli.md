@@ -2162,6 +2162,16 @@ sandpit template ls
 
 Aliases: `list`.
 
+Ls lists the templates on the host.
+
+SIZE is all the disk space of a template: the downloaded layers and the
+unpacked files or disks. SHARED is the part of it that other templates or
+kits also use, for example the layers of the base image. A removal of the
+template frees SIZE minus SHARED.
+
+The last line is the disk space of all the templates together. It counts
+the shared layers one time, so it is less than the sum of the sizes.
+
 ### sandpit template pull
 
 Pull a template image.

@@ -1710,7 +1710,9 @@ service("SystemService", {
   DiskUsage: () => {
     needDaemon();
     const sandboxes = state.sandboxes.map((s, i) => ({ id: s.id, name: s.name, bytes: (i + 1) * 700 * 1024 * 1024 }));
-    const templates = state.templates.reduce((n, t) => n + t.size_bytes, 0);
+    const shares = new Map(state.templates.flatMap((t) => t.shares ?? []).map((s) => [s.id, s.bytes]));
+    const own = state.templates.reduce((n, t) => n + (t.disk_bytes ?? t.size_bytes) - (t.shared_bytes ?? 0), 0);
+    const templates = [...shares.values()].reduce((n, b) => n + b, own);
     const total = templates + sandboxes.reduce((n, s) => n + s.bytes, 0);
     return { sandboxes, templates_bytes: templates, mirror_bytes: 0, total_bytes: total };
   },

@@ -94,6 +94,20 @@ func TestTemplates(t *testing.T) {
 	}
 }
 
+// TestTemplateSharedSize checks the texts for a template that shares disk
+// space with other templates: a removal frees only its own part.
+func TestTemplateSharedSize(t *testing.T) {
+	const mib = int64(1) << 20
+	tp := api.Template{Id: "0123456789ab", Ref: "example.com/a:1", DiskBytes: ptr(800 * mib), SharedBytes: ptr(700 * mib)}
+	tab := &templatesTab{e: &env{}}
+	if got, want := strings.Join(tab.removePrompt(tp).lines, " "), "frees 100.0 MiB. It keeps 700.0 MiB that other templates also use."; !strings.Contains(got, want) {
+		t.Errorf("the question %q, want %q", got, want)
+	}
+	if got, want := strings.Join(tab.detailLines(tp, 100), "\n"), "800.0 MiB, of which other templates share 700.0 MiB"; !strings.Contains(got, want) {
+		t.Errorf("the details %q, want %q", got, want)
+	}
+}
+
 // TestTemplateOps checks the operations of other clients: the progress
 // of a pull from an operation event, and a new list at its end.
 func TestTemplateOps(t *testing.T) {

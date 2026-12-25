@@ -3168,7 +3168,33 @@ components:
         id: {type: string}
         ref: {type: string}
         digest: {type: string}
-        size_bytes: {type: integer, format: int64}
+        size_bytes:
+          type: integer
+          format: int64
+          description: |
+            The size of the unpacked root file system, also of the parts that
+            other templates share. It is 0 when the template has only a base
+            disk.
+        disk_bytes:
+          type: integer
+          format: int64
+          description: |
+            All the disk space that the template uses: the downloaded layers,
+            the unpacked root file system and the base disk. It includes
+            `shared_bytes`. A removal of the template frees `disk_bytes`
+            minus `shared_bytes`.
+        shared_bytes:
+          type: integer
+          format: int64
+          description: The part of `disk_bytes` that other templates or kits also use.
+        shares:
+          type: array
+          description: |
+            The parts of `shared_bytes`. Not set when the template shares
+            nothing. For the disk space of several templates, add
+            `disk_bytes` minus `shared_bytes` of each one, and add the share
+            of each `id` one time.
+          items: {$ref: "#/components/schemas/TemplateShare"}
         pulled_at: {type: string, format: date-time}
         agent: {type: string}
         agent_version:
@@ -3182,7 +3208,19 @@ components:
         base_disk_bytes:
           type: integer
           format: int64
-          description: The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+          description: |
+            The disk space of the disks that the microVM sandboxes of the
+            template start from, also of the disk that other templates share.
+            Not set when the template has no base disk.
+    TemplateShare:
+      type: object
+      description: Disk space that several templates use together.
+      required: [id, bytes]
+      properties:
+        id:
+          type: string
+          description: The same for all templates that use this space. It is valid only in one answer.
+        bytes: {type: integer, format: int64}
     AgentInfo:
       type: object
       description: An agent, and the version that a new sandbox gets.

@@ -38,7 +38,7 @@ func (m *manager) templates() []TemplateInfo {
 	if m.tpl == nil {
 		return []TemplateInfo{}
 	}
-	list := m.tpl.List()
+	list, space := m.tpl.List(), m.tpl.Space()
 	m.mu.Lock()
 	used := map[string]bool{}
 	for _, e := range m.byID {
@@ -53,6 +53,7 @@ func (m *manager) templates() []TemplateInfo {
 			Template: t,
 			InUse:    used[t.Digest],
 			Agent:    t.Config.Labels[templates.LabelAgentName],
+			Space:    space[t.Digest],
 		})
 	}
 	return out

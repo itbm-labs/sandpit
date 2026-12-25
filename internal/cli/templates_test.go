@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
@@ -280,6 +281,45 @@ func TestTemplatePullLsRm(t *testing.T) {
 	}
 	if _, err := url.ParseQuery(reqs[0].Query); err != nil {
 		t.Error(err)
+	}
+}
+
+// TestTemplateLsShared checks that the sizes of ls add up: SHARED is the part
+// of SIZE that other templates use, and the last line counts it one time.
+func TestTemplateLsShared(t *testing.T) {
+	h := newHarness(t)
+	const mib = int64(1) << 20
+	tpl := func(id string, disk int64, shares ...api.TemplateShare) api.Template {
+		tp := api.Template{Id: id, Ref: "example.com/" + id + ":1", Digest: "sha256:" + id, PulledAt: time.Now(), DiskBytes: &disk}
+		var n int64
+		for _, s := range shares {
+			n += s.Bytes
+		}
+		tp.SharedBytes, tp.Shares = &n, &shares
+		return tp
+	}
+	base := api.TemplateShare{Id: "s1", Bytes: 700 * mib}
+	h.srv.Lock()
+	h.srv.Templates = []api.Template{tpl("one", 800*mib, base), tpl("two", 750*mib, base), tpl("three", 10*mib)}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "ls")
+	var got []string
+	for l := range strings.Lines(h.out()) {
+		got = append(got, strings.Join(strings.Fields(l), " "))
+	}
+	want := []string{
+		"ID REFERENCE AGENT VERSION SIZE SHARED PULLED IN USE",
+		"one example.com/one:1 - - 800.0 MiB 700.0 MiB",
+		"two example.com/two:1 - - 750.0 MiB 700.0 MiB",
+		"three example.com/three:1 - - 10.0 MiB 0 B",
+		"total - - - 860.0 MiB 700.0 MiB",
+	}
+	if !slices.EqualFunc(got, want, strings.HasPrefix) {
+		t.Errorf("ls = %q, want lines that start with %q", got, want)
+	}
+	h.mustRun(0, "template", "ls", "-q")
+	if strings.Contains(h.out(), "total") {
+		t.Errorf("ls -q = %q", h.out())
 	}
 }
 

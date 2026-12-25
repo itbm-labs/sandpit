@@ -198,6 +198,7 @@ from .template_labels import TemplateLabels
 from .template_pull import TemplatePull
 from .template_ref import TemplateRef
 from .template_save import TemplateSave
+from .template_share import TemplateShare
 from .tls_client_bundle import TLSClientBundle
 from .tls_client_bundle_format import TLSClientBundleFormat
 from .tls_client_create import TLSClientCreate
@@ -410,6 +411,7 @@ __all__ = (
     "TemplatePull",
     "TemplateRef",
     "TemplateSave",
+    "TemplateShare",
     "TLSClientBundle",
     "TLSClientBundleFormat",
     "TLSClientCreate",

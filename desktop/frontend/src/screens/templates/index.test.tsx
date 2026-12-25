@@ -58,6 +58,16 @@ describe("Templates screen", () => {
     expect(mockCalls("TemplateService.Builds").length).toBe(1);
   });
 
+  it("shows the shared disk space, also before a removal", async () => {
+    addSaved();
+    renderScreen();
+    await loaded();
+    expect(within(templateRow(shell)).getByTestId("template-size").textContent).toBe("922 MiB500 MiB shared");
+    expect(within(screen.getByTestId("saved-row")).getByTestId("template-size").textContent).toBe("900 MiB");
+    fireEvent.click(within(templateRow(shell)).getByRole("button", { name: `Remove ${shell}` }));
+    expect(screen.getByTestId("remove-space").textContent).toBe("This frees 422 MiB. Other templates use the other 500 MiB.");
+  });
+
   it("shows an empty saved list", async () => {
     renderScreen();
     await loaded();

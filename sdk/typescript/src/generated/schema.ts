@@ -2629,8 +2629,33 @@ export interface components {
             id: string;
             ref: string;
             digest: string;
-            /** Format: int64 */
+            /**
+             * Format: int64
+             * @description The size of the unpacked root file system, also of the parts that
+             *     other templates share. It is 0 when the template has only a base
+             *     disk.
+             */
             size_bytes: number;
+            /**
+             * Format: int64
+             * @description All the disk space that the template uses: the downloaded layers,
+             *     the unpacked root file system and the base disk. It includes
+             *     `shared_bytes`. A removal of the template frees `disk_bytes`
+             *     minus `shared_bytes`.
+             */
+            disk_bytes?: number;
+            /**
+             * Format: int64
+             * @description The part of `disk_bytes` that other templates or kits also use.
+             */
+            shared_bytes?: number;
+            /**
+             * @description The parts of `shared_bytes`. Not set when the template shares
+             *     nothing. For the disk space of several templates, add
+             *     `disk_bytes` minus `shared_bytes` of each one, and add the share
+             *     of each `id` one time.
+             */
+            shares?: components["schemas"]["TemplateShare"][];
             /** Format: date-time */
             pulled_at: string;
             agent?: string;
@@ -2643,9 +2668,18 @@ export interface components {
             in_use: boolean;
             /**
              * Format: int64
-             * @description The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+             * @description The disk space of the disks that the microVM sandboxes of the
+             *     template start from, also of the disk that other templates share.
+             *     Not set when the template has no base disk.
              */
             base_disk_bytes?: number;
+        };
+        /** @description Disk space that several templates use together. */
+        TemplateShare: {
+            /** @description The same for all templates that use this space. It is valid only in one answer. */
+            id: string;
+            /** Format: int64 */
+            bytes: number;
         };
         /** @description An agent, and the version that a new sandbox gets. */
         AgentInfo: {

@@ -124,6 +124,7 @@ export type {
     Template,
     TemplateRef,
     TemplateSave,
+    TemplateShare,
     Token,
     Volume
 } from "./models.js";

@@ -710,6 +710,8 @@ type TemplateInfo struct {
 	InUse bool
 	// Agent is the agent label of the template.
 	Agent string
+	// Space is the disk space of the template.
+	Space templates.Space
 }
 
 // Usage is the disk usage of one sandbox.

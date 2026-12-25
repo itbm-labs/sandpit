@@ -249,9 +249,14 @@ func (a *app) warnArchiveSpace(ctx context.Context, c *client.Client, dir, base 
 	if t == nil {
 		return
 	}
-	if free, err := a.d.DiskFree(dir); err == nil && free-archiveMargin < t.SizeBytes {
+	// A template of a microVM backend can have only a base disk.
+	size := t.SizeBytes
+	if t.BaseDiskBytes != nil {
+		size = max(size, *t.BaseDiskBytes)
+	}
+	if free, err := a.d.DiskFree(dir); err == nil && free-archiveMargin < size {
 		a.warnf("%s has %s of free disk space. The archive of an image that starts from %s can need %s there.",
-			filepath.Dir(dir), humanSize(free), clean(base), humanSize(t.SizeBytes))
+			filepath.Dir(dir), humanSize(free), clean(base), humanSize(size))
 	}
 }
 

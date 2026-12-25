@@ -53,7 +53,16 @@ func (a *app) templateLsCmd() *cobra.Command {
 		Use:     "ls",
 		Aliases: []string{"list"},
 		Short:   "List the templates on the host",
-		Args:    noArgs,
+		Long: `Ls lists the templates on the host.
+
+SIZE is all the disk space of a template: the downloaded layers and the
+unpacked files or disks. SHARED is the part of it that other templates or
+kits also use, for example the layers of the base image. A removal of the
+template frees SIZE minus SHARED.
+
+The last line is the disk space of all the templates together. It counts
+the shared layers one time, so it is less than the sum of the sizes.`,
+		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
 			if err != nil {
@@ -72,13 +81,18 @@ func (a *app) templateLsCmd() *cobra.Command {
 				}
 				return nil
 			}
-			t := newTable(a.out, "ID", "REFERENCE", "AGENT", "VERSION", "SIZE", "PULLED", "IN USE")
+			t := newTable(a.out, "ID", "REFERENCE", "AGENT", "VERSION", "SIZE", "SHARED", "PULLED", "IN USE")
 			for _, tp := range list {
 				use := "no"
 				if tp.InUse {
 					use = "yes"
 				}
-				t.row(tp.Id, tp.Ref, str(tp.Agent), str(tp.AgentVersion), humanSize(tp.SizeBytes), ago(tp.PulledAt), use)
+				disk, shared := tp.Space()
+				t.row(tp.Id, tp.Ref, str(tp.Agent), str(tp.AgentVersion), humanSize(disk), humanSize(shared), ago(tp.PulledAt), use)
+			}
+			if len(list) > 1 {
+				disk, shared := api.TemplatesSpace(list)
+				t.row("total", "", "", "", humanSize(disk), humanSize(shared), "", "")
 			}
 			return t.flush()
 		},
@@ -444,7 +458,7 @@ func (a *app) printPulled(op *api.Operation, ref string) error {
 		return err
 	}
 	if t := op.Template; t != nil {
-		_, err := fmt.Fprintf(a.out, "Pulled %s (%s, %s).\n", clean(t.Ref), clean(t.Digest), humanSize(t.SizeBytes))
+		_, err := fmt.Fprintf(a.out, "Pulled %s (%s, %s).\n", clean(t.Ref), clean(t.Digest), templateSize(t))
 		return err
 	}
 	_, err := fmt.Fprintf(a.out, "Pulled %s.\n", clean(ref))
@@ -679,8 +693,18 @@ func (a *app) printSaved(op *api.Operation, ref string) error {
 		_, err := fmt.Fprintf(a.out, "Saved %s.\n", clean(ref))
 		return err
 	}
-	_, err := fmt.Fprintf(a.out, "Saved %s (template %s, %s, %s).\n", clean(ref), clean(t.Id), clean(t.Digest), humanSize(t.SizeBytes))
+	_, err := fmt.Fprintf(a.out, "Saved %s (template %s, %s, %s).\n", clean(ref), clean(t.Id), clean(t.Digest), templateSize(t))
 	return err
+}
+
+// templateSize is the text for the disk space of a template, with the part
+// that other templates also use.
+func templateSize(t *api.Template) string {
+	disk, shared := t.Space()
+	if shared == 0 {
+		return humanSize(disk)
+	}
+	return humanSize(disk) + ", of which other templates share " + humanSize(shared)
 }
 
 // buildOpts are the options of template build.

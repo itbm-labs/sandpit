@@ -1077,10 +1077,21 @@ makes the template first, and then changes the setting. See
 requests has `agent-versions` in the `features` of `GET /v1/system/info`.
 
 `GET /v1/templates` gives `agent_version`, the version of the agent, when
-the template tells it. It also gives `size_bytes`, the disk space of the unpacked
-files of the gVisor backend, and `base_disk_bytes`, the disk space of the
-base disk of the microVM backends. A template with no base disk has no
-`base_disk_bytes`. A template with only a base disk has `size_bytes` 0.
+the template tells it. It also gives these sizes:
+
+- `disk_bytes` is all the disk space of the template: the downloaded layers,
+  the unpacked files and the base disks.
+- `shared_bytes` is the part of `disk_bytes` that other templates or kits
+  also use. A removal of the template frees `disk_bytes` minus
+  `shared_bytes`.
+- `shares` lists the parts of `shared_bytes`. The templates that use the same
+  part have it with the same `id`. For the disk space of all templates, add
+  `disk_bytes` minus `shared_bytes` of each template, and the `bytes` of each
+  `id` one time.
+- `size_bytes` is the disk space of the unpacked files of the gVisor backend.
+  It is 0 for a template with only a base disk.
+- `base_disk_bytes` is the disk space of the base disks of the microVM
+  backends. A template with no base disk does not have it.
 
 `GET /v1/system/info` gives `backends` and `default_backend`:
 

@@ -11,6 +11,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.template_labels import TemplateLabels
+    from ..models.template_share import TemplateShare
 
 
 T = TypeVar("T", bound="Template")
@@ -23,15 +24,27 @@ class Template:
         id (str):
         ref (str):
         digest (str):
-        size_bytes (int):
+        size_bytes (int): The size of the unpacked root file system, also of the parts that
+            other templates share. It is 0 when the template has only a base
+            disk.
         pulled_at (datetime.datetime):
         in_use (bool):
+        disk_bytes (int | Unset): All the disk space that the template uses: the downloaded layers,
+            the unpacked root file system and the base disk. It includes
+            `shared_bytes`. A removal of the template frees `disk_bytes`
+            minus `shared_bytes`.
+        shared_bytes (int | Unset): The part of `disk_bytes` that other templates or kits also use.
+        shares (list[TemplateShare] | Unset): The parts of `shared_bytes`. Not set when the template shares
+            nothing. For the disk space of several templates, add
+            `disk_bytes` minus `shared_bytes` of each one, and add the share
+            of each `id` one time.
         agent (str | Unset):
         agent_version (str | Unset): The version of the agent. Not set when the template does not tell it.
         workdir (str | Unset):
         labels (TemplateLabels | Unset):
-        base_disk_bytes (int | Unset): The size of the base disk that the microVM sandboxes of the template share. Not
-            set when the template has no base disk.
+        base_disk_bytes (int | Unset): The disk space of the disks that the microVM sandboxes of the
+            template start from, also of the disk that other templates share.
+            Not set when the template has no base disk.
     """
 
     id: str
@@ -40,6 +53,9 @@ class Template:
     size_bytes: int
     pulled_at: datetime.datetime
     in_use: bool
+    disk_bytes: int | Unset = UNSET
+    shared_bytes: int | Unset = UNSET
+    shares: list[TemplateShare] | Unset = UNSET
     agent: str | Unset = UNSET
     agent_version: str | Unset = UNSET
     workdir: str | Unset = UNSET
@@ -59,6 +75,17 @@ class Template:
         pulled_at = self.pulled_at.isoformat()
 
         in_use = self.in_use
+
+        disk_bytes = self.disk_bytes
+
+        shared_bytes = self.shared_bytes
+
+        shares: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.shares, Unset):
+            shares = []
+            for shares_item_data in self.shares:
+                shares_item = shares_item_data.to_dict()
+                shares.append(shares_item)
 
         agent = self.agent
 
@@ -84,6 +111,12 @@ class Template:
                 "in_use": in_use,
             }
         )
+        if disk_bytes is not UNSET:
+            field_dict["disk_bytes"] = disk_bytes
+        if shared_bytes is not UNSET:
+            field_dict["shared_bytes"] = shared_bytes
+        if shares is not UNSET:
+            field_dict["shares"] = shares
         if agent is not UNSET:
             field_dict["agent"] = agent
         if agent_version is not UNSET:
@@ -100,6 +133,7 @@ class Template:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.template_labels import TemplateLabels  # noqa: PLC0415
+        from ..models.template_share import TemplateShare  # noqa: PLC0415
 
         d = dict(src_dict)
         id = d.pop("id")
@@ -113,6 +147,19 @@ class Template:
         pulled_at = datetime.datetime.fromisoformat(d.pop("pulled_at"))
 
         in_use = d.pop("in_use")
+
+        disk_bytes = d.pop("disk_bytes", UNSET)
+
+        shared_bytes = d.pop("shared_bytes", UNSET)
+
+        _shares = d.pop("shares", UNSET)
+        shares: list[TemplateShare] | Unset = UNSET
+        if _shares is not UNSET:
+            shares = []
+            for shares_item_data in _shares:
+                shares_item = TemplateShare.from_dict(shares_item_data)
+
+                shares.append(shares_item)
 
         agent = d.pop("agent", UNSET)
 
@@ -136,6 +183,9 @@ class Template:
             size_bytes=size_bytes,
             pulled_at=pulled_at,
             in_use=in_use,
+            disk_bytes=disk_bytes,
+            shared_bytes=shared_bytes,
+            shares=shares,
             agent=agent,
             agent_version=agent_version,
             workdir=workdir,

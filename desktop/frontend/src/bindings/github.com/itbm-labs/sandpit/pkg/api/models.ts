@@ -2915,15 +2915,44 @@ export interface Template {
     "agent_version"?: string | null;
 
     /**
-     * BaseDiskBytes The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+     * BaseDiskBytes The disk space of the disks that the microVM sandboxes of the
+     * template start from, also of the disk that other templates share.
+     * Not set when the template has no base disk.
      */
     "base_disk_bytes"?: number | null;
     "digest": string;
+
+    /**
+     * DiskBytes All the disk space that the template uses: the downloaded layers,
+     * the unpacked root file system and the base disk. It includes
+     * `shared_bytes`. A removal of the template frees `disk_bytes`
+     * minus `shared_bytes`.
+     */
+    "disk_bytes"?: number | null;
     "id": string;
     "in_use": boolean;
     "labels"?: { [_ in string]?: string } | null;
     "pulled_at": string;
     "ref": string;
+
+    /**
+     * SharedBytes The part of `disk_bytes` that other templates or kits also use.
+     */
+    "shared_bytes"?: number | null;
+
+    /**
+     * Shares The parts of `shared_bytes`. Not set when the template shares
+     * nothing. For the disk space of several templates, add
+     * `disk_bytes` minus `shared_bytes` of each one, and add the share
+     * of each `id` one time.
+     */
+    "shares"?: TemplateShare[] | null;
+
+    /**
+     * SizeBytes The size of the unpacked root file system, also of the parts that
+     * other templates share. It is 0 when the template has only a base
+     * disk.
+     */
     "size_bytes": number;
     "workdir"?: string | null;
 }
@@ -2970,6 +2999,18 @@ export interface TemplateSave {
      * Stop Stop a running sandbox first, and start it again after the save.
      */
     "stop"?: boolean | null;
+}
+
+/**
+ * TemplateShare Disk space that several templates use together.
+ */
+export interface TemplateShare {
+    "bytes": number;
+
+    /**
+     * Id The same for all templates that use this space. It is valid only in one answer.
+     */
+    "id": string;
 }
 
 /**

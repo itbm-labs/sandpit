@@ -328,7 +328,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		if s.mgr != nil {
 			for _, ti := range s.mgr.Templates() {
 				if ti.Template != nil && ti.ID == t.ID {
-					info.InUse, info.Agent = ti.InUse, ti.Agent
+					info.InUse, info.Agent, info.Space = ti.InUse, ti.Agent, ti.Space
 					break
 				}
 			}
@@ -427,6 +427,18 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 	if t.BaseDisk != "" {
 		n := t.BaseDiskBytes
 		out.BaseDiskBytes = &n
+	}
+	// The space is zero for a template that a removal took since the list.
+	if n := ti.Space.Bytes; n > 0 {
+		shared := ti.Space.Shared()
+		out.DiskBytes, out.SharedBytes = &n, &shared
+		if len(ti.Space.Shares) > 0 {
+			shares := make([]api.TemplateShare, 0, len(ti.Space.Shares))
+			for _, sh := range ti.Space.Shares {
+				shares = append(shares, api.TemplateShare{Id: sh.ID, Bytes: sh.Bytes})
+			}
+			out.Shares = &shares
+		}
 	}
 	return out
 }
