@@ -93,6 +93,10 @@ type entry struct {
 	// terminal is the terminal of the agent session (terminal.go), or nil.
 	// It is guarded by manager.mu, and nobody changes the map.
 	terminal map[string]string
+	// agentCmd is the command of the last start of the agent session with
+	// the arguments of one run (agentrun.go), or nil. It is guarded by
+	// manager.mu, and nobody changes the slice.
+	agentCmd []string
 
 	usage   int64
 	usageAt time.Time
@@ -872,7 +876,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	sb, ag := m.snapshot(e)
+	sb, _ := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
@@ -886,7 +890,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 			mem, cpu := m.helperUsage(ctx, e)
 			u <- usage{mem, cpu}
 		}()
-		sb.AgentSession = m.agentStatus(ctx, e, sb, ag)
+		sb.AgentSession = m.agentStatus(ctx, e, sb)
 		got := <-u
 		sb.MemoryUsage, sb.CPUUsage = got.mem, got.cpu
 	}

@@ -74,6 +74,9 @@ func guestCallError(name string, resp guestproto.Response, err error) *Error {
 }
 
 func checkExecRequest(req ExecRequest) (map[string]string, *Error) {
+	if xerr := checkAgentRequest(req); xerr != nil {
+		return nil, xerr
+	}
 	if !req.Agent {
 		if len(req.Cmd) == 0 || req.Cmd[0] == "" {
 			return nil, errInvalid("Give the command after --.", "no command")
@@ -118,28 +121,24 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 		return nil, xerr
 	}
 	sb, ag := m.snapshot(e)
+	var plan agentPlan
 	if req.Agent {
-		m.noteTerminal(ctx, e)
-		resp, err := rt.call(ctx, guestproto.Request{
-			Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID,
-			TTY: true, Stdin: true, Rows: req.Rows, Cols: req.Cols,
-			Terminal: m.agentTerminal(e),
-		})
-		if err != nil {
-			return nil, guestCallError(sb.Name, resp, err)
+		if !req.Headless && req.Prompt == "" {
+			x, xerr := m.agentSession(ctx, e, rt, req)
+			if xerr != nil {
+				return nil, xerr
+			}
+			return x, nil
 		}
-		return &Exec{
-			ID:        sb.ID + "." + guestproto.AgentExecID,
-			SandboxID: sb.ID,
-			Cmd:       append(slices.Clone(ag.Command), sb.AgentArgs...),
-			TTY:       true,
-			Running:   resp.Running,
-			ExitCode:  resp.ExitCode,
-			CreatedAt: sb.StartedAt,
-		}, nil
+		if plan, xerr = m.planAgent(ctx, e, rt, sb, ag, req); xerr != nil {
+			return nil, xerr
+		}
 	}
 	r := req
 	r.Cmd = slices.Clone(req.Cmd)
+	if req.Agent {
+		r.Cmd = plan.argv
+	}
 	r.Env = env
 	if r.Workdir != "" {
 		r.Workdir = path.Clean(r.Workdir)
@@ -170,6 +169,11 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 		TTY:       r.TTY,
 		Running:   running,
 		CreatedAt: x.created,
+
+		Agent:        req.Agent,
+		Started:      req.Agent,
+		Resumed:      plan.resumed,
+		Conversation: plan.conversation,
 	}, nil
 }
 
@@ -230,11 +234,11 @@ func (m *manager) getExec(ctx context.Context, id string) (*Exec, error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	sb, ag := m.snapshot(e)
+	sb, _ := m.snapshot(e)
 	out := &Exec{ID: sb.ID + "." + gid, SandboxID: sb.ID, Cmd: []string{}}
 	switch {
 	case gid == guestproto.AgentExecID:
-		out.Cmd = append(slices.Clone(ag.Command), sb.AgentArgs...)
+		out.Cmd = m.agentCommand(e)
 		out.TTY = true
 		out.CreatedAt = sb.StartedAt
 	case x != nil:
@@ -299,7 +303,7 @@ func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 
 // agentStatus returns the agent session of a running sandbox for Get, or
 // nil when the guest does not answer.
-func (m *manager) agentStatus(ctx context.Context, e *entry, sb *Sandbox, ag agentState) *Exec {
+func (m *manager) agentStatus(ctx context.Context, e *entry, sb *Sandbox) *Exec {
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
 		return nil
@@ -313,7 +317,7 @@ func (m *manager) agentStatus(ctx context.Context, e *entry, sb *Sandbox, ag age
 	x := &Exec{
 		ID:        sb.ID + "." + guestproto.AgentExecID,
 		SandboxID: sb.ID,
-		Cmd:       append(slices.Clone(ag.Command), sb.AgentArgs...),
+		Cmd:       m.agentCommand(e),
 		TTY:       true,
 		Running:   resp.Running,
 		CreatedAt: sb.StartedAt,

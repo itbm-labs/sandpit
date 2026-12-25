@@ -467,7 +467,7 @@ func (s *server) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	s.fillSystemInfoKits(&info)
 	s.fillSystemInfoMCP(&info)
 	s.fillSystemInfoOrg(&info)
-	info.Features = ptr([]string{api.FeatureSensitiveFolders})
+	info.Features = ptr([]string{api.FeatureAgentRun, api.FeatureSensitiveFolders})
 	writeJSON(w, http.StatusOK, info)
 }
 

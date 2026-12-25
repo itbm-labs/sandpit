@@ -40,7 +40,9 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 		return nil, newError(CodeConflict, "", "sandbox %s is being removed", sb.Name)
 	}
 	m.noteTerminal(ctx, e)
+	from := ctx
 	return m.runOp(OpStart, sb.ID, sb.Name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		ctx = keepWithoutAgent(from, ctx)
 		if err := lockEntry(ctx, e); err != nil {
 			return nil, nil, err
 		}
@@ -139,6 +141,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 		return xerr
 	}
 	m.setState(e, StateStarting, "")
+	m.mu.Lock()
+	e.agentCmd = nil
+	m.mu.Unlock()
 	fail := func(err error) error {
 		xerr := asError(err, CodeInternal)
 		m.setState(e, StateError, xerr.Message)
@@ -459,7 +464,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	// In clone mode, the agent starts after the clone (finishClone). A
 	// helper sandbox has no agent session. In a kit sandbox, the agent
 	// starts after the kits (runKitPhases).
-	autostart := !needsClone(sb) && sb.Helper == nil && sb.Kit == nil
+	autostart := !needsClone(sb) && sb.Helper == nil && sb.Kit == nil && !IsWithoutAgent(ctx)
 	registryMirror := m.registryMirror()
 	if sb.Helper != nil {
 		// A helper sandbox has no Docker Engine, so it needs no mirror.

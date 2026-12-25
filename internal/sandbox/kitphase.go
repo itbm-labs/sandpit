@@ -281,7 +281,7 @@ func (m *manager) runKitPhases(ctx context.Context, e *entry, kr *kitRun, progre
 		return xerr
 	}
 	cur, _ := m.snapshot(e)
-	if !needsClone(cur) {
+	if !needsClone(cur) && !IsWithoutAgent(ctx) {
 		resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID, TTY: true, Stdin: true})
 		if err != nil {
 			m.log.Warn("cannot start the agent session after the kits", "sandbox", sb.Name, "err", guestCallError(sb.Name, resp, err).Message)

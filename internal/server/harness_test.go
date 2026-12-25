@@ -231,8 +231,10 @@ type fakeManager struct {
 	creates   int
 	lastReq   sandbox.CreateRequest
 	lastExec  sandbox.ExecRequest
-	stopT     time.Duration
-	force     bool
+	// noAgent is IsWithoutAgent of the last create or start.
+	noAgent bool
+	stopT   time.Duration
+	force   bool
 	// terminal is the terminal of the last Create, Start or Exec.
 	terminal map[string]string
 	// createGate, when set, holds Create until it is closed.
@@ -329,6 +331,7 @@ func (m *fakeManager) Create(ctx context.Context, req sandbox.CreateRequest) (*s
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.noAgent = sandbox.IsWithoutAgent(ctx)
 	m.creates++
 	m.lastReq = req
 	m.terminal = sandbox.TerminalOf(ctx)
@@ -356,7 +359,7 @@ func (m *fakeManager) lifecycle(method, kind, key string) (*sandbox.Operation, e
 
 func (m *fakeManager) Start(ctx context.Context, key string) (*sandbox.Operation, error) {
 	m.mu.Lock()
-	m.terminal = sandbox.TerminalOf(ctx)
+	m.terminal, m.noAgent = sandbox.TerminalOf(ctx), sandbox.IsWithoutAgent(ctx)
 	m.mu.Unlock()
 	return m.lifecycle("Start", sandbox.OpStart, key)
 }
@@ -447,7 +450,8 @@ func (m *fakeManager) Exec(ctx context.Context, key string, req sandbox.ExecRequ
 	if req.Agent {
 		id = sb.ID + ".agent"
 	}
-	x := &sandbox.Exec{ID: id, SandboxID: sb.ID, Cmd: req.Cmd, TTY: req.TTY, Running: req.Detach, CreatedAt: time.Now().UTC()}
+	x := &sandbox.Exec{ID: id, SandboxID: sb.ID, Cmd: req.Cmd, TTY: req.TTY, Running: req.Detach, CreatedAt: time.Now().UTC(),
+		Agent: req.Agent, Started: req.Agent, Resumed: req.Resume, Conversation: req.Resume}
 	m.execs[id] = x
 	c := *x
 	return &c, nil

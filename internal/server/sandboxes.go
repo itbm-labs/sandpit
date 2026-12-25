@@ -117,7 +117,11 @@ func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, params ap
 	if req.Worktree != "" {
 		req.WorktreeAllowed = worktreeCheck(r)
 	}
-	op, err := m.Create(withTerminal(background(r), params.SandpitTerminal), req)
+	ctx := withTerminal(background(r), params.SandpitTerminal)
+	if body.StartAgent != nil && !*body.StartAgent {
+		ctx = sandbox.WithoutAgent(ctx)
+	}
+	op, err := m.Create(ctx, req)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -289,7 +293,11 @@ func (s *server) StartSandbox(w http.ResponseWriter, r *http.Request, id api.San
 	if !ok {
 		return
 	}
-	op, err := m.Start(withTerminal(background(r), params.SandpitTerminal), id)
+	ctx := withTerminal(background(r), params.SandpitTerminal)
+	if params.StartAgent != nil && !*params.StartAgent {
+		ctx = sandbox.WithoutAgent(ctx)
+	}
+	op, err := m.Start(ctx, id)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -363,8 +371,16 @@ func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.Sandb
 		Rows:    deref(body.Rows),
 		Cols:    deref(body.Cols),
 		Detach:  deref(body.Detach),
+
+		AgentArgs: body.AgentArgs,
+		Resume:    deref(body.Resume),
+		Headless:  deref(body.Headless),
+		Prompt:    deref(body.Prompt),
 	}
 	switch {
+	case body.Prompt != nil && req.Prompt == "":
+		s.writeError(w, r, invalid("the prompt is empty").withHint("Give the task for the agent."))
+		return
 	case !req.Agent && len(req.Cmd) == 0:
 		s.writeError(w, r, invalid("cmd is required unless agent is true").withHint(`For example {"cmd": ["bash"], "tty": true, "stdin": true}.`))
 		return

@@ -41,6 +41,7 @@ func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 		Limited:   slicePtr(sb.Limited),
 		Warnings:  slicePtr(sb.Warnings),
 		Services:  slicePtr(sb.Services),
+		AgentArgs: slicePtr(sb.AgentArgs),
 	}
 	du := sb.DiskUsage
 	out.DiskUsageBytes = &du
@@ -282,7 +283,7 @@ func copyInt(p *int) *int {
 }
 
 func apiExec(x *sandbox.Exec) api.Exec {
-	return api.Exec{
+	out := api.Exec{
 		Id:        x.ID,
 		SandboxId: x.SandboxID,
 		Cmd:       nonNil(append([]string(nil), x.Cmd...)),
@@ -291,6 +292,11 @@ func apiExec(x *sandbox.Exec) api.Exec {
 		ExitCode:  copyInt(x.ExitCode),
 		CreatedAt: x.CreatedAt,
 	}
+	if x.Agent {
+		started, resumed, conversation := x.Started, x.Resumed, x.Conversation
+		out.Started, out.Resumed, out.Conversation = &started, &resumed, &conversation
+	}
+	return out
 }
 
 func apiSandboxError(e *sandbox.Error) api.Error {

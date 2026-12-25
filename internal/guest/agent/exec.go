@@ -293,7 +293,7 @@ func (a *agent) resolveExec(req guestproto.Request, agentSession bool) (execSpec
 	}
 	// A session verb of the kits (kitsessions.go).
 	var verbEnv map[string]string
-	if !agentSession && argv[0] == guestproto.KitSessionCommand {
+	if argv[0] == guestproto.KitSessionCommand && (!agentSession || len(req.Argv) > 0) {
 		if a.cfg.Kit != nil && !a.kit.started.Load() {
 			return execSpec{}, errors.New("the kits of the sandbox did not start yet; a session verb runs after them")
 		}

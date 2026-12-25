@@ -383,6 +383,8 @@ type fakeGuest struct {
 	// OpPortForward call needs guestproto.FeaturePortForward, as in an old
 	// guest agent.
 	features []string
+	// conversation is the answer of each OpAgentConversation call.
+	conversation bool
 	// forward, when it is not nil, serves the forward stream of an
 	// OpPortForward call. Nil echoes the data (echoForward).
 	forward func(port uint16, fc *guestproto.ForwardConn)
@@ -600,11 +602,21 @@ func (g *fakeGuest) Serve(req guestproto.Request, st net.Conn) {
 		fwd(req.GuestPort, fc)
 	case guestproto.OpExecStart:
 		g.mu.Lock()
+		if _, exited := g.exited[req.ExecID]; req.New && g.execs[req.ExecID] != nil && !exited {
+			g.mu.Unlock()
+			fail("%s", guestproto.ErrAgentRunning)
+			return
+		}
 		r := req
 		g.execs[req.ExecID] = &r
 		delete(g.exited, req.ExecID)
 		g.mu.Unlock()
 		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Running: true, PID: 100})
+	case guestproto.OpAgentConversation:
+		g.mu.Lock()
+		found := g.conversation
+		g.mu.Unlock()
+		_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Found: found})
 	case guestproto.OpExecStatus:
 		g.mu.Lock()
 		_, found := g.execs[req.ExecID]

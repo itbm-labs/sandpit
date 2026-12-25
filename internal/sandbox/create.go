@@ -84,6 +84,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 // mv.e and mv.plan. The caller then holds the operation lock of mv.e, and
 // runs runCreate.
 func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCreate) (*Operation, error) {
+	from := ctx
 	m.mu.Lock()
 	closed := m.closed
 	m.mu.Unlock()
@@ -339,7 +340,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		start := req.Start
 		m.noteTerminal(ctx, reuse)
 		return m.runOp(OpCreate, id, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runReuse(ctx, reuse, start, opID)
+			return m.runReuse(keepWithoutAgent(from, ctx), reuse, start, opID)
 		}))
 	}
 	if sensitive != nil {
@@ -423,7 +424,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 
 	m.noteTerminal(ctx, e)
 	op, err := m.runOp(OpCreate, id, name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-		return m.runCreate(ctx, e, plan, opID)
+		return m.runCreate(keepWithoutAgent(from, ctx), e, plan, opID)
 	}))
 	if err != nil {
 		m.mu.Lock()

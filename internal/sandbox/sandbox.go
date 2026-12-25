@@ -681,7 +681,20 @@ type Operation struct {
 // ExecRequest is the input of Exec.
 type ExecRequest struct {
 	// Agent returns the agent session, and starts the agent if it does not run.
-	Agent   bool
+	Agent bool
+	// AgentArgs are the arguments of the agent for this run, in the place
+	// of those that the sandbox keeps (CreateRequest.AgentArgs). Nil means
+	// the arguments of the sandbox. Only with Agent.
+	AgentArgs *[]string
+	// Resume goes on with the last conversation of the agent. An agent
+	// with no conversation starts a new one. Only with Agent.
+	Resume bool
+	// Headless runs the command of the agent as a command of its own, with
+	// no terminal, beside the agent session. Only with Agent.
+	Headless bool
+	// Prompt is one task that the agent does with no terminal. It includes
+	// Headless. Only with Agent.
+	Prompt  string
 	Cmd     []string
 	Env     map[string]string
 	Workdir string
@@ -703,6 +716,18 @@ type Exec struct {
 	Running   bool      `json:"running"`
 	ExitCode  *int      `json:"exit_code,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
+
+	// Agent tells that this is the answer to a request with
+	// ExecRequest.Agent. Only then the next fields have a value.
+	Agent bool `json:"-"`
+	// Started tells that the request started the agent. It is false when
+	// the agent session ran already.
+	Started bool `json:"-"`
+	// Resumed tells that the agent goes on with its last conversation.
+	Resumed bool `json:"-"`
+	// Conversation tells that the agent had a conversation before this
+	// start.
+	Conversation bool `json:"-"`
 }
 
 // TemplateInfo is a template and its use.

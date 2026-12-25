@@ -448,19 +448,12 @@ func (a *agent) startBackgroundHook(i int, h guestproto.KitHook) error {
 
 // kitLaunch returns the command of the workload for the agent session:
 // Launch with the Interactive tail, because the agent session is a TTY
-// session. With sbx@1, bash starts the command, so that bash reads the file
-// of BASH_ENV first. It returns nil when the kits have no workload.
+// session. It returns nil when the kits have no workload.
 func kitLaunch(kc *guestproto.KitConfig) []string {
 	if kc == nil || len(kc.Launch) == 0 {
 		return nil
 	}
-	argv := append(slices.Clone(kc.Launch), kc.Interactive...)
-	if kc.ImageUser {
-		// bash -c with no terminal is not interactive, so it reads
-		// BASH_ENV. Then exec gives the process to the workload.
-		argv = append([]string{"/bin/bash", "-c", `exec "$@"`, "bash"}, argv...)
-	}
-	return argv
+	return kc.WorkloadCommand(append(slices.Clone(kc.Launch), kc.Interactive...))
 }
 
 // sbxEnvNames are the variables of sbx@1 that only the runtime sets.
