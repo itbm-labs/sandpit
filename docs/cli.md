@@ -129,7 +129,7 @@ Options:
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
-| `--template STRING` | Template image (default from the agent). |
+| `--template STRING` | Base template slim, docker or full (see sandpit template), or a template image (default from the agent and the settings). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
 
 Examples:
@@ -368,7 +368,7 @@ Options:
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
-| `--template STRING` | Template image (default from the agent). |
+| `--template STRING` | Base template slim, docker or full (see sandpit template), or a template image (default from the agent and the settings). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
 
 Examples:
@@ -1808,7 +1808,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--arg STRING` | Build argument of the kit NAME=VALUE (repeatable). |
-| `--base STRING` | Template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default. The default is `ghcr.io/itbm-labs/sandpit/base:1`. |
+| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, or docker when that is slim). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
 | `--layout STRING` | Also write the kit as an OCI layout to the folder OUT on this computer. |
 | `--no-cache` | Build again, also when the kit store has the kit of an earlier build. |
@@ -2075,8 +2075,19 @@ Aliases: `templates`.
 A template is an OCI image with an agent and tools. The daemon pulls
 templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1.
 
+Sandpit has three base templates. Each one has all that the ones before it
+have:
+
+  slim    Git, GitHub CLI, Python and Node.js (the default)
+  docker  slim, and Docker Engine
+  full    docker, and more languages, databases, a browser and a display
+
+To select one for a new sandbox, use --template, for example:
+sandpit run claude --template docker. To change the default for all new
+sandboxes, set templates.base_image in the settings.
+
 The official agent templates are not published. The daemon makes each one
-from the base image and the packages of the vendor, the first time that a
+from the base template and the packages of the vendor, the first time that a
 sandbox needs it, or with template build --official NAME. To use another
 version of an agent, see sandpit agent update.
 
@@ -2089,8 +2100,8 @@ sandpit template build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME [flags
 ```
 
 Build builds a template image from a Dockerfile, so that the host needs no
-Docker. It makes a builder sandbox (mountless, from the base template, with
-Docker), copies CONTEXT into it, runs docker build there, copies the image
+Docker. It makes a builder sandbox (mountless, from the base template
+docker), copies CONTEXT into it, runs docker build there, copies the image
 out to this computer and sends it to the daemon (a template import). At
 the end it removes the builder sandbox. The builder sandbox uses the
 network policy of the host, so the policy must allow the registries of the
@@ -2108,16 +2119,21 @@ update). The image gets the name of the official template, for example
 sandpit.invalid/claude-code:<hash>, and an older image with that name loses
 it.
 
-With --official and -t, --build-arg, --keep or another --base, build builds
-the official Dockerfile in a builder sandbox. The image then has the pinned
-version of the agent, or the version of --build-arg. -t and --build-arg make
-a custom template, and --base sets the base image of the build.
+--base slim, --base docker and --base full make the template on that base
+template, with the pinned version of the agent. A sandbox with --template
+docker uses the template of --base docker.
+
+With --official and -t, --build-arg, --keep or a --base image of your own,
+build builds the official Dockerfile in a builder sandbox. The image then has
+the pinned version of the agent, or the version of --build-arg. -t and
+--build-arg make a custom template, and --base sets the base image of the
+build.
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--base STRING` | Template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default. The default is `ghcr.io/itbm-labs/sandpit/base:1`. |
+| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, or docker when that is slim). With --official, the base image of the new template: slim, docker, full or another image (default templates.base_image). |
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
@@ -2130,6 +2146,7 @@ Examples:
 $ sandpit template build -t my-template:1 .
 $ sandpit template build -t my-tools -f docker/Dockerfile.agent .
 $ sandpit template build --official claude-code
+$ sandpit template build --official claude-code --base docker
 $ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
 ```
 
@@ -2151,9 +2168,9 @@ Pull a template image.
 sandpit template pull [--tag NAME] REF [flags]
 ```
 
-Pull pulls a template image on the host. REF is an image reference, an OCI
-layout (oci-layout:/path[:tag]) or a docker save archive
-(docker-archive:/path.tar).
+Pull pulls a template image on the host. REF is an image reference, a base
+template (slim, docker or full), an OCI layout (oci-layout:/path[:tag]) or a
+docker save archive (docker-archive:/path.tar).
 
 The local daemon reads an OCI layout or an archive itself. For a remote
 host, the CLI reads the OCI layout or the archive on this computer and
@@ -2172,6 +2189,7 @@ Options:
 Examples:
 
 ```console
+$ sandpit template pull docker
 $ sandpit template pull registry.example.com/team/codex:1
 $ sandpit template pull docker-archive:/tmp/my-template.tar
 $ sandpit --host build template pull --tag my-template:1 oci-layout:./out:1

@@ -35,13 +35,14 @@ import (
 // internal/sandbox/official.go), so run and create do nothing special.
 // template build --official asks the daemon to make the template again.
 //
-// With a change that the daemon cannot make (a build argument, a name,
-// another base image) or with --keep, template build --official builds the
-// Dockerfile of the template with the machinery of template build: a
-// builder sandbox from the base image, BuildKit in the sandbox, the archive
-// check and the import. The builder runs the target of the template in the
-// embedded bake file, as CI does, and gives the copy of the base image in
-// the template store to the build as the build context "sandpit-base".
+// With a change that the daemon cannot make (a build argument, a name, a
+// base image of the user) or with --keep, template build --official builds
+// the Dockerfile of the template with the machinery of template build: a
+// builder sandbox from the base image, or from the base template docker when
+// the base image is slim, BuildKit in the sandbox, the archive check and the
+// import. The builder runs the target of the template in the embedded bake
+// file, as CI does, and gives the copy of the base image in the template
+// store to the build as the build context "sandpit-base".
 
 // bakeScript builds one target of the embedded bake file and saves the
 // image. The values go as arguments of sh, not into the script, so that no
@@ -89,6 +90,9 @@ type daemonView struct {
 	noOfficial bool
 	// agentVersions tells that the daemon knows the versions of the agents.
 	agentVersions bool
+	// baseTemplates tells that the daemon makes the official templates on
+	// each base template.
+	baseTemplates bool
 }
 
 // daemonView asks the daemon for its system information and for the base
@@ -110,6 +114,7 @@ func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 		v.version = info.Version
 		v.noOfficial = !slices.Contains(strs(info.Features), api.FeatureOfficialTemplates)
 		v.agentVersions = slices.Contains(strs(info.Features), api.FeatureAgentVersions)
+		v.baseTemplates = slices.Contains(strs(info.Features), api.FeatureBaseTemplates)
 	}
 	ds, err := c.DaemonSettings(ctx)
 	if err != nil {
@@ -208,11 +213,10 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	defer cancel()
 	v := a.daemonView(ctx, c)
 	base := v.settings.BaseImage()
-	if flagChanged(cmd.Flags(), "base") {
-		base = o.base
-	}
-	if _, err := officialtemplates.NormaliseBase(base); err != nil {
-		return usagef(cmd, "bad --base %q: %v", base, err)
+	if o.base != "" {
+		if base, err = officialtemplates.NormaliseBase(o.base); err != nil {
+			return usagef(cmd, "bad --base %q: %v", o.base, err)
+		}
 	}
 	tag := o.tag
 	if tag == "" {
@@ -222,8 +226,12 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	} else if err := checkTag(cmd, tag); err != nil {
 		return err
 	}
-	if !o.keep && officialtemplates.IsCurrent(tag, v.settings.BaseImage()) {
-		if v.agentVersions {
+	makes := officialtemplates.IsCurrent(tag, v.settings.BaseImage())
+	if _, ok := officialtemplates.BaseByRef(base); ok && v.baseTemplates {
+		makes = makes || officialtemplates.IsCurrent(tag, base)
+	}
+	if !o.keep && makes {
+		if v.agentVersions && o.base == "" {
 			ref, err := a.agentTemplate(ctx, c, tp)
 			if err != nil {
 				return err
@@ -253,14 +261,7 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 // the name ref, on the newest base image.
 func (a *app) makeOfficial(ctx context.Context, c *client.Client, v daemonView, tp officialtemplates.Template, ref string) error {
 	otherVersion := func() error {
-		e := &cmdError{
-			msg:  fmt.Sprintf("the daemon has version %s, which cannot make the official templates of this CLI (version %s)", clean(v.version), version.Version),
-			hint: "Start the daemon again, so that it has the version of the CLI: sandpit daemon stop, then sandpit daemon start",
-		}
-		if c.Remote() {
-			e.hint = "Install the Sandpit version of this CLI on the server, and start its daemon again."
-		}
-		return e
+		return oldDaemonError(c, v.version, "cannot make the official templates of this CLI")
 	}
 	if v.noOfficial {
 		return otherVersion()
@@ -314,8 +315,9 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 	if err := tp.WriteContext(tmp); err != nil {
 		return nil, fmt.Errorf("write the build files of the %s template: %w", tp.Name, err)
 	}
+	builder := officialtemplates.BuilderImage(base)
 	job := buildJob{
-		base: base,
+		base: builder,
 		tag:  tag,
 		want: want,
 		keep: keep,
@@ -326,6 +328,10 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 			a.infof("Copying the build files of the %s template...", tp.Name)
 			if err := a.sendTar(ctx, c, name, tmp, ".", "/work"); err != nil {
 				return nil, fmt.Errorf("copy the build files: %w", err)
+			}
+			if builder != base {
+				// The sandbox has another image than the base image.
+				sb = nil
 			}
 			baseCtx, err := a.sendBase(ctx, c, v, name, base, sb)
 			if err != nil {
@@ -386,11 +392,13 @@ func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, wh
 // sendBase gives the base image to the build. It copies the base image
 // from the template store into /work/sandpit-base of the builder sandbox,
 // as an OCI image layout, and returns the build context
-// "oci-layout://sandpit-base@<digest>". The builder sandbox runs from the
-// base image, so the store has it. When the CLI cannot read the store, for
-// example because the daemon is on another computer, the build downloads
-// the base image again: sendBase then checks the network policy for the
-// registry of the base image, and returns "docker-image://<base>".
+// "oci-layout://sandpit-base@<digest>". sb is the builder sandbox when it
+// runs from the base image: then the store has the image. If not, sb is nil,
+// and the daemon pulls the image when the store does not have it. When the
+// CLI cannot read the store, for example because the daemon is on another
+// computer, the build downloads the base image again: sendBase then checks
+// the network policy for the registry of the base image, and returns
+// "docker-image://<base>".
 func (a *app) sendBase(ctx context.Context, c *client.Client, v daemonView, name, base string, sb *api.Sandbox) (string, error) {
 	digest := ""
 	err := errors.New("the template store has no copy of the base image")
@@ -403,6 +411,18 @@ func (a *app) sendBase(ctx context.Context, c *client.Client, v daemonView, name
 		if digest == "" {
 			if t := a.findTemplate(ctx, c, base); t != nil {
 				digest = t.Digest
+			}
+		}
+		if digest == "" && sb == nil {
+			a.infof("Pulling the base image %s...", clean(base))
+			op, perr := a.pullTemplate(ctx, c, base)
+			switch {
+			case ctx.Err() != nil:
+				return "", ctx.Err()
+			case perr != nil:
+				err = perr
+			case op.Template != nil:
+				digest = op.Template.Digest
 			}
 		}
 	}

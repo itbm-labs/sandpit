@@ -65,7 +65,7 @@ Examples:
 
 Flags:
       --arg stringArray   build argument of the kit NAME=VALUE (repeatable)
-      --base string       template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default (default "ghcr.io/itbm-labs/sandpit/base:1")
+      --base string       template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, or docker when that is slim)
       --keep              keep the builder sandbox after the build, to look for errors
       --layout string     also write the kit as an OCI layout to the folder OUT on this computer
       --no-cache          build again, also when the kit store has the kit of an earlier build

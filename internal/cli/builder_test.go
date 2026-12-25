@@ -181,7 +181,7 @@ func TestBuilderDiskSpace(t *testing.T) {
 		"exact": {free: func(n int64) int64 { return archiveMargin + n }, builders: 1,
 			want: "Warning: "},
 		"less than the base template": {free: func(int64) int64 { return archiveMargin + 1<<30 }, builders: 1,
-			want: " has 1.2 GiB of free disk space. The archive of an image that starts from " + defaultBaseTemplate + " can need 4.0 GiB there.\n"},
+			want: " has 1.2 GiB of free disk space. The archive of an image that starts from " + officialtemplates.BuilderImage("") + " can need 4.0 GiB there.\n"},
 		"enough":    {free: func(int64) int64 { return 1 << 40 }, builders: 1, not: "disk space"},
 		"not known": {free: func(int64) int64 { return 0 }, err: errors.New("statfs failed"), builders: 1, not: "disk space"},
 	} {
@@ -191,7 +191,7 @@ func TestBuilderDiskSpace(t *testing.T) {
 			buildSetup(t, h)
 			setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`)
 			h.srv.Lock()
-			h.srv.Templates = []api.Template{{Id: "0ba5e0000001", Ref: defaultBaseTemplate, Digest: "sha256:" + strings.Repeat("cd", 32), SizeBytes: 4 << 30}}
+			h.srv.Templates = []api.Template{{Id: "0ba5e0000001", Ref: officialtemplates.BuilderImage(""), Digest: "sha256:" + strings.Repeat("cd", 32), SizeBytes: 4 << 30}}
 			h.srv.Unlock()
 			hdr, err := tar.NewReader(bytes.NewReader(builtArchive(t, h))).Next()
 			if err != nil {

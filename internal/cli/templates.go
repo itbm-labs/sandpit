@@ -19,14 +19,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
-	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
-
-// defaultBaseTemplate is the default template of the builder sandbox of
-// template build: the base image of the build (see package
-// officialtemplates). It has Docker Engine with Buildx. At run time, the
-// CLI uses templates.base_image of the settings instead, when it is set.
-var defaultBaseTemplate = officialtemplates.DefaultBaseImage()
 
 func (a *app) templateCmd() *cobra.Command {
 	cmd := groupCmd("template", "Manage templates")
@@ -34,8 +27,19 @@ func (a *app) templateCmd() *cobra.Command {
 	cmd.Long = `A template is an OCI image with an agent and tools. The daemon pulls
 templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1.
 
+Sandpit has three base templates. Each one has all that the ones before it
+have:
+
+  slim    Git, GitHub CLI, Python and Node.js (the default)
+  docker  slim, and Docker Engine
+  full    docker, and more languages, databases, a browser and a display
+
+To select one for a new sandbox, use --template, for example:
+sandpit run claude --template docker. To change the default for all new
+sandboxes, set templates.base_image in the settings.
+
 The official agent templates are not published. The daemon makes each one
-from the base image and the packages of the vendor, the first time that a
+from the base template and the packages of the vendor, the first time that a
 sandbox needs it, or with template build --official NAME. To use another
 version of an agent, see sandpit agent update.`
 	cmd.AddCommand(a.templateLsCmd(), a.templatePullCmd(), a.templateRmCmd(), a.templateBuildCmd(), a.templateSaveCmd())
@@ -97,9 +101,9 @@ func (a *app) templatePullCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "pull [--tag NAME] REF",
 		Short: "Pull a template image",
-		Long: `Pull pulls a template image on the host. REF is an image reference, an OCI
-layout (oci-layout:/path[:tag]) or a docker save archive
-(docker-archive:/path.tar).
+		Long: `Pull pulls a template image on the host. REF is an image reference, a base
+template (slim, docker or full), an OCI layout (oci-layout:/path[:tag]) or a
+docker save archive (docker-archive:/path.tar).
 
 The local daemon reads an OCI layout or an archive itself. For a remote
 host, the CLI reads the OCI layout or the archive on this computer and
@@ -108,7 +112,8 @@ sends it to the daemon (a template import). The CLI does the same with
 must have a name: a tag in the archive, or the annotation
 io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
 layout.`,
-		Example: `  sandpit template pull registry.example.com/team/codex:1
+		Example: `  sandpit template pull docker
+  sandpit template pull registry.example.com/team/codex:1
   sandpit template pull docker-archive:/tmp/my-template.tar
   sandpit --host build template pull --tag my-template:1 oci-layout:./out:1`,
 		Args: exactArgs(1, "one image reference"),
@@ -129,6 +134,9 @@ layout.`,
 			}
 			if file && (c.Remote() || o.tag != "") {
 				return a.uploadTemplate(cmd, c, ref, o.tag)
+			}
+			if err := a.checkBaseTemplate(cmd.Context(), c, ref); err != nil {
+				return err
 			}
 			a.infof("Pulling %s...", clean(args[0]))
 			op, err := a.pullTemplate(cmd.Context(), c, args[0])
@@ -689,8 +697,8 @@ func (a *app) templateBuildCmd() *cobra.Command {
 		Use:   "build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME",
 		Short: "Build a template in a builder sandbox",
 		Long: `Build builds a template image from a Dockerfile, so that the host needs no
-Docker. It makes a builder sandbox (mountless, from the base template, with
-Docker), copies CONTEXT into it, runs docker build there, copies the image
+Docker. It makes a builder sandbox (mountless, from the base template
+docker), copies CONTEXT into it, runs docker build there, copies the image
 out to this computer and sends it to the daemon (a template import). At
 the end it removes the builder sandbox. The builder sandbox uses the
 network policy of the host, so the policy must allow the registries of the
@@ -702,6 +710,7 @@ and back.`,
 		Example: `  sandpit template build -t my-template:1 .
   sandpit template build -t my-tools -f docker/Dockerfile.agent .
   sandpit template build --official claude-code
+  sandpit template build --official claude-code --base docker
   sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if o.official != "" {
@@ -726,14 +735,19 @@ update). The image gets the name of the official template, for example
 sandpit.invalid/claude-code:<hash>, and an older image with that name loses
 it.
 
-With --official and -t, --build-arg, --keep or another --base, build builds
-the official Dockerfile in a builder sandbox. The image then has the pinned
-version of the agent, or the version of --build-arg. -t and --build-arg make
-a custom template, and --base sets the base image of the build.`
+--base slim, --base docker and --base full make the template on that base
+template, with the pinned version of the agent. A sandbox with --template
+docker uses the template of --base docker.
+
+With --official and -t, --build-arg, --keep or a --base image of your own,
+build builds the official Dockerfile in a builder sandbox. The image then has
+the pinned version of the agent, or the version of --build-arg. -t and
+--build-arg make a custom template, and --base sets the base image of the
+build.`
 	fs := cmd.Flags()
 	fs.StringVarP(&o.tag, "tag", "t", "", "name and tag of the image, for example my-template:1")
 	fs.StringVarP(&o.dockerfile, "file", "f", "", "path of the Dockerfile (default CONTEXT/Dockerfile)")
-	fs.StringVar(&o.base, "base", defaultBaseTemplate, "template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default")
+	fs.StringVar(&o.base, "base", "", baseFlagHelp+". With --official, the base image of the new template: slim, docker, full or another image (default templates.base_image)")
 	fs.StringArrayVar(&o.buildArgs, "build-arg", nil, "build argument K=V (repeatable)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the builder sandbox after the build, to look for errors")
 	fs.StringVar(&o.official, "official", "", "make the official agent template NAME ("+officialNames()+")")
@@ -785,8 +799,12 @@ func (a *app) buildTemplate(cmd *cobra.Command, contextDir string, o buildOpts) 
 	}
 	ctx, cancel := a.signalContext(cmd.Context())
 	defer cancel()
-	if !flagChanged(cmd.Flags(), "base") {
-		o.base = a.settingsFor(ctx, c).BaseImage()
+	setting := ""
+	if o.base == "" {
+		setting = a.settingsFor(ctx, c).BaseImage()
+	}
+	if o.base, err = builderTemplate(cmd, o.base, setting); err != nil {
+		return err
 	}
 
 	job := buildJob{

@@ -30,6 +30,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates/imageref"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // How NewPlan found a sandbox (Item.FoundBy).
@@ -945,7 +946,13 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	if req.Workspace != nil && !sameHostFolder(str(sb.Workspace), *req.Workspace) {
 		add("workspace", cleanText(*req.Workspace, 256), defaultString(str(sb.Workspace), "none"))
 	}
-	if s.Template != "" {
+	if b, ok := officialtemplates.LookupBase(s.Template); ok {
+		// The sandbox can start from a base template that has more. A daemon
+		// that does not tell the base template gives no drift.
+		if have := str(sb.Template.Base); !officialtemplates.BaseCovers(have, b.Name) {
+			add("template", b.Name, have)
+		}
+	} else if s.Template != "" {
 		want := s.Template
 		if n, err := imageref.Normalise(want); err == nil {
 			want = n

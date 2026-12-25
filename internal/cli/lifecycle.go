@@ -22,6 +22,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/workspace"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // createFlags are the flags of run and create.
@@ -60,7 +61,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless, clone or review")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
-	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
+	fs.StringVar(&f.template, "template", "", "base template slim, docker or full (see sandpit template), or a template image (default from the agent and the settings)")
 	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings)")
 	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
@@ -646,6 +647,9 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 // its kits need a kit approval, the wait shows the new permissions and asks
 // (see waitKitOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
+	if err := a.checkBaseTemplate(ctx, c, str(req.Template)); err != nil {
+		return nil, err
+	}
 	hasKits := req.Kits != nil && len(*req.Kits) > 0
 	what := "Creating the sandbox"
 	if req.Name != nil {
@@ -879,8 +883,16 @@ terminal closes. Run returns the exit code of the agent.`,
 				}
 			} else {
 				changed := len(agentArgs) > 0
+				_, short := officialtemplates.LookupBase(f.template)
 				for _, n := range specFlags {
-					changed = changed || flagChanged(cmd.Flags(), n)
+					// A base template that the sandbox has is no change, and
+					// another one has its own warning.
+					if n != "template" || !short || sb.Template.Base == nil {
+						changed = changed || flagChanged(cmd.Flags(), n)
+					}
+				}
+				if lacksBase(sb, f.template) {
+					a.warnf("%s", lacksBaseText(sb, f.template))
 				}
 				// The same kits with no arguments are no change.
 				kitsChanged := req.Kits != nil && (!sameKits(sb, *req.Kits) || kitArgsGiven(*req.Kits))

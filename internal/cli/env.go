@@ -172,6 +172,11 @@ func (a *app) envUp(cmd *cobra.Command, keys []string, o envUpFlags) error {
 	if err != nil {
 		return envError(err)
 	}
+	for _, it := range plan.Items {
+		if err := a.checkBaseTemplate(ctx, c, str(it.Request.Template)); err != nil {
+			return err
+		}
+	}
 	store, err := a.envTrustStore()
 	if err != nil {
 		return err

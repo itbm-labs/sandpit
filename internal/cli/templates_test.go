@@ -15,6 +15,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // builder is a fake builder sandbox: it records the commands, and "sh"
@@ -81,7 +82,7 @@ func TestTemplateBuild(t *testing.T) {
 
 	var create api.SandboxCreate
 	h.body("POST", "/v1/sandboxes", &create)
-	if create.Agent != "shell" || create.Mode == nil || *create.Mode != api.Mountless || create.Template == nil || *create.Template != defaultBaseTemplate ||
+	if create.Agent != "shell" || create.Mode == nil || *create.Mode != api.Mountless || create.Template == nil || *create.Template != officialtemplates.BuilderImage("") ||
 		create.Name == nil || !strings.HasPrefix(*create.Name, "sandpit-build-") || create.Workspace != nil {
 		t.Fatalf("builder body = %+v", create)
 	}

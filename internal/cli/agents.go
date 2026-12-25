@@ -560,9 +560,10 @@ func normalRef(ref string) string {
 }
 
 // agentTemplate returns the reference of the official template tp with the
-// version of the settings of the daemon, or an empty string for the pinned
-// version. When the daemon does not know the template of the version, the
-// daemon asks the vendor and makes the template first.
+// version and the base template of the settings of the daemon, or an empty
+// string for the pinned version on the base image of the settings. When the
+// daemon does not know the template of the version, the daemon asks the
+// vendor and makes the template first.
 func (a *app) agentTemplate(ctx context.Context, c *client.Client, tp officialtemplates.Template) (string, error) {
 	list, err := a.listAgents(ctx, c, false)
 	if err != nil {
@@ -575,6 +576,13 @@ func (a *app) agentTemplate(ctx context.Context, c *client.Client, tp officialte
 	setting := str(list[i].VersionSetting)
 	switch {
 	case setting == "" || setting == config.VersionPinned:
+		// The settings can select another base template for one agent.
+		ref := str(list[i].Template)
+		for _, b := range officialtemplates.Bases() {
+			if officialtemplates.IsCurrent(ref, b.Ref) {
+				return ref, nil
+			}
+		}
 		return "", nil
 	case list[i].Template != nil:
 		return *list[i].Template, nil
