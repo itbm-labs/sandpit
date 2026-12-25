@@ -258,7 +258,7 @@ func nearKeys(name string) []string {
 	}
 	if len(out) == 0 {
 		for _, k := range settingsKeys {
-			if len(name) <= 64 && editDistance(name, k.Name) <= 3 {
+			if len(name) <= 64 && EditDistance(name, k.Name) <= 3 {
 				out = append(out, k.Name)
 			}
 		}
@@ -266,8 +266,8 @@ func nearKeys(name string) []string {
 	return out[:min(len(out), maxNear)]
 }
 
-// editDistance is the Levenshtein distance of a and b.
-func editDistance(a, b string) int {
+// EditDistance is the Levenshtein distance of a and b.
+func EditDistance(a, b string) int {
 	row := make([]int, len(b)+1)
 	for j := range row {
 		row[j] = j
