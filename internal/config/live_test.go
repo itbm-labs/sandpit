@@ -637,6 +637,33 @@ func TestSetMCPGateway(t *testing.T) {
 	}
 }
 
+// SetAgentConfig writes agent_config, keeps the other keys, and refuses a
+// value that Load would refuse.
+func TestSetAgentConfig(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "settings.yaml")
+	if err := os.WriteFile(p, []byte("backend: gvisor # pinned\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l, err := NewLive(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []string{AgentConfigShare, AgentConfigOff} {
+		if err := l.SetAgentConfig(v); err != nil {
+			t.Fatal(err)
+		}
+		s, data := loadFile(t, p)
+		if l.Get().AgentConfig != v || s.AgentConfig != v || !strings.Contains(data, "# pinned") {
+			t.Errorf("%s: %q, the file has %q", v, l.Get().AgentConfig, data)
+		}
+	}
+	for _, v := range []string{"", "yes"} {
+		if err := l.SetAgentConfig(v); err == nil || l.Get().AgentConfig != AgentConfigOff {
+			t.Errorf("%q: %v, now %q", v, err, l.Get().AgentConfig)
+		}
+	}
+}
+
 // SetMCPGateway does not change a file with an error.
 func TestSetMCPGatewayBadFile(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "settings.yaml")

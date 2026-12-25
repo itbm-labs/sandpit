@@ -232,6 +232,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 	c.Warnings = slices.Clone(sb.Warnings)
 	c.Env = maps.Clone(sb.Env)
 	c.AgentArgs = slices.Clone(sb.AgentArgs)
+	c.AgentConfig = copyBool(sb.AgentConfig)
 	c.GitDirs = slices.Clone(sb.GitDirs)
 	c.Services = slices.Clone(sb.Services)
 	c.Ports = slices.Clone(sb.Ports)

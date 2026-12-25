@@ -15,6 +15,7 @@
 //	agent_setup:             # answer the first questions of an agent
 //	  "*": true
 //	  codex: false
+//	agent_config: off        # share | off: your skills and instructions
 //	runsc:
 //	  path: /usr/bin/runsc
 //	  platform: systrap
@@ -105,6 +106,12 @@ import (
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
+// The values of Settings.AgentConfig.
+const (
+	AgentConfigShare = "share"
+	AgentConfigOff   = "off"
+)
+
 // Settings are the daemon settings.
 type Settings struct {
 	// Backend is the default backend: "auto", "gvisor", "libkrun", "vz",
@@ -144,6 +151,11 @@ type Settings struct {
 	// agent. An agent with no value gets the answers. Use
 	// AgentSetupEnabled to read it.
 	AgentSetup map[string]bool `yaml:"agent_setup,omitempty" json:"agent_setup,omitempty"`
+	// AgentConfig tells if the sandboxes that start get the configuration
+	// of the user for the agent (agents.UserConfig): AgentConfigShare or
+	// AgentConfigOff. Empty means that the user made no choice, and has the
+	// effect of AgentConfigOff. Use AgentConfigShared to read it.
+	AgentConfig string `yaml:"agent_config,omitempty" json:"agent_config,omitempty"`
 	// MicroVM configures the microVM backends.
 	MicroVM MicroVM `yaml:"microvm" json:"microvm"`
 	// SSHAgent configures the host SSH agent that the daemon forwards to
@@ -792,6 +804,10 @@ func (s Settings) HostTimeZoneEnabled() bool {
 	return s.HostTimeZone == nil || *s.HostTimeZone
 }
 
+// AgentConfigShared tells if the sandboxes that start get the configuration
+// of the user for the agent.
+func (s Settings) AgentConfigShared() bool { return s.AgentConfig == AgentConfigShare }
+
 // AgentSetupEnabled tells if Sandpit answers the questions of the first
 // start of the agent in the sandboxes that start.
 func (s Settings) AgentSetupEnabled(agent string) bool {
@@ -1008,6 +1024,9 @@ func (s Settings) Validate() error {
 		}
 	}
 	if err := s.validateAgentSetup(); err != nil {
+		return err
+	}
+	if err := validateAgentConfig(s.AgentConfig); err != nil {
 		return err
 	}
 	if c := s.OAuth.OpenCommand; len(c) > 0 && !filepath.IsAbs(c[0]) {
@@ -1710,4 +1729,13 @@ func ParseByteSize(s string) (int64, error) {
 		return 0, fmt.Errorf("bad size %q", s)
 	}
 	return int64(v * float64(mult)), nil
+}
+
+// validateAgentConfig checks a value of Settings.AgentConfig.
+func validateAgentConfig(v string) error {
+	switch v {
+	case "", AgentConfigShare, AgentConfigOff:
+		return nil
+	}
+	return fmt.Errorf("agent_config must be %s or %s, not %q", AgentConfigShare, AgentConfigOff, v)
 }

@@ -2468,7 +2468,11 @@ components:
       required: [source, destination]
       properties:
         source: {type: string, description: Absolute host path.}
-        destination: {type: string, description: Absolute guest path.}
+        destination:
+          type: string
+          description: |
+            Absolute guest path. In a create request, a path that starts
+            with `~/` is in the home folder of the sandbox user.
         read_only: {type: boolean, default: false}
         review:
           type: boolean

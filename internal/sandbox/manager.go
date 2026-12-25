@@ -240,6 +240,9 @@ type manager struct {
 	// homeFolders returns the home folders of the check for sensitive
 	// folders (sensitive.go).
 	homeFolders func(p string) []string
+	// userHome returns the home folder with the configuration of the user
+	// for the agents (agentconfig.go).
+	userHome func() (string, error)
 	// protected are the real paths of the Sandpit folders. No mount may
 	// hold them or be in them.
 	protected []string
@@ -302,6 +305,7 @@ func newManagerWith(ctx context.Context, opts Options, setup func(*manager)) (*M
 		timeZone:       hosttz.Name,
 		createWorktree: workspace.CreateWorktree,
 		homeFolders:    workspace.HomeFolders,
+		userHome:       os.UserHomeDir,
 		saveTimeout:    defaultSaveTimeout,
 		diskFree:       diskFree,
 		helperLocks:    map[string]*keyLock{},
@@ -878,6 +882,7 @@ func (m *manager) get(ctx context.Context, key string) (*Sandbox, error) {
 	}
 	sb, _ := m.snapshot(e)
 	sb.DiskUsage = m.usageFor(ctx, e, true)
+	m.fillAgentConfig(sb)
 	if sb.Creds != nil && m.sec != nil {
 		sb.Services = sb.Creds.Services(m.sec)
 	}
@@ -1005,6 +1010,7 @@ func (m *manager) list(ctx context.Context, f ListFilter) []*Sandbox {
 	for _, e := range es {
 		sb, _ := m.snapshot(e)
 		sb.DiskUsage = m.usageFor(ctx, e, false)
+		m.fillAgentConfig(sb)
 		if sb.Creds != nil && m.sec != nil {
 			sb.Services = sb.Creds.Services(m.sec)
 		}

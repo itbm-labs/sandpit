@@ -319,7 +319,7 @@ func (m *manager) checkImport(ctx context.Context, man *move.Manifest, o ImportO
 			extra = append(extra, backend.Mount{Source: src, Destination: mt.Destination, ReadOnly: mt.ReadOnly})
 		}
 	}
-	if _, xerr := m.checkMounts(extra); xerr != nil {
+	if _, xerr := m.checkMounts(extra, ""); xerr != nil {
 		return nil, nil, xerr
 	}
 	if mode == ModeReview {

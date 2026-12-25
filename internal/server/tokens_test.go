@@ -263,6 +263,7 @@ func TestAuthorizeCreate(t *testing.T) {
 		{"ssh agent", run, api.SandboxCreate{SshAgent: &api.SSHAgentConfig{Enabled: &yes}}, 403, reasonInsufficientScope, "this request needs the admin scope; the token has the run scope"},
 		{"ssh agent off", run, api.SandboxCreate{SshAgent: &api.SSHAgentConfig{}}, 0, "", ""},
 		{"sensitive folder", run, api.SandboxCreate{Workspace: str(ws), AllowSensitiveFolders: &yes}, 403, reasonInsufficientScope, ""},
+		{"agent config", run, api.SandboxCreate{Workspace: str(ws), AgentConfig: &yes}, 403, reasonInsufficientScope, ""},
 		{"agent configuration", run, api.SandboxCreate{Workspace: str(ws), AgentConfig: &yes}, 403, reasonInsufficientScope, ""},
 		{"layout template", run, api.SandboxCreate{Template: str(" oci-layout:/srv/img")}, 403, reasonInsufficientScope, ""},
 		{"archive template", run, api.SandboxCreate{Template: str("docker-archive:/srv/img.tar")}, 403, reasonInsufficientScope, ""},

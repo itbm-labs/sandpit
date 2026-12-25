@@ -201,6 +201,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	var laterFiles []guestproto.AgentFile
 	spec.Guest.Files, laterFiles = pluginFiles(sb.Backend, m.startFiles(sb, launch, spec.Guest.Env))
 	spec.Guest.Terminal = m.agentTerminal(e)
+	// The configuration of the user for the agent (agentconfig.go).
+	m.addAgentConfig(e, spec)
 	setBaseDisk(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		m.kitStopped(e)
@@ -242,6 +244,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	})
 	m.startRuntime(e, guard)
 	m.warnPluginGuest(e, spec.Guest.Files, laterFiles)
+	m.warnAgentConfigGuest(e, spec.Guest.AgentConfig)
 	if kr != nil {
 		if err := m.runKitPhases(ctx, e, kr, progress); err != nil {
 			return err

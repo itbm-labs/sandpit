@@ -294,6 +294,15 @@ func TestDaemonSettingsSDK(t *testing.T) {
 		if again, err := c.DaemonSettings(ctx); err != nil || again.Backend != "gvisor" || deref(again.Resources.Cpus) != 3 {
 			t.Errorf("client %d: DaemonSettings after the change = %+v, %v", i, again, err)
 		}
+		// The configuration of the user for the agents has no value at
+		// first: then the command line offers it.
+		share, wrong := api.Share, api.DaemonSettingsUpdateAgentConfig("yes")
+		if before.AgentConfig != nil {
+			t.Errorf("client %d: agent_config is %q at first", i, *before.AgentConfig)
+		}
+		if got, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{AgentConfig: &share}); err != nil || deref(got.AgentConfig) != "share" || got.Backend != "gvisor" {
+			t.Errorf("client %d: agent_config: %+v, %v", i, got, err)
+		}
 		// Zero gives the default back.
 		zero := 0
 		if got, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{Resources: &api.Resources{Cpus: &zero}}); err != nil ||
@@ -311,6 +320,10 @@ func TestDaemonSettingsSDK(t *testing.T) {
 		if _, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{Resources: &api.Resources{DiskBytes: &huge}}); !errors.As(err, &e) ||
 			e.Code != client.CodeInvalid || !strings.Contains(e.Message, "resources.disk_bytes must be at most 1 PiB") {
 			t.Errorf("client %d: a disk size above 1 PiB gives %#v", i, err)
+		}
+		if _, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{AgentConfig: &wrong}); !errors.As(err, &e) || e.Code != client.CodeInvalid ||
+			!strings.Contains(e.Message, "share or off") {
+			t.Errorf("client %d: a bad agent_config gives %#v", i, err)
 		}
 		unknown := "qemu"
 		if _, err := c.UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{Backend: &unknown}); !errors.As(err, &e) || e.Code != client.CodeInvalid {

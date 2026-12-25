@@ -50,9 +50,9 @@ const (
 )
 
 // systemPaths are guest paths that a mount must not cover, because the
-// guest needs them. Sandpit makes the SSH agent, BROWSER, review and kit
-// folders in the guest.
-var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, guestproto.KitDir, "/etc/resolv.conf", "/etc/hosts"}
+// guest needs them. Sandpit makes the SSH agent, BROWSER, review, kit and
+// agent configuration folders in the guest.
+var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, guestproto.KitDir, guestproto.AgentConfigDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // createPlan is a checked create request.
 type createPlan struct {
@@ -127,6 +127,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr != nil {
 		return nil, xerr
 	}
+	if xerr := checkAgentConfigRequest(req, ag); xerr != nil {
+		return nil, xerr
+	}
 	sshCfg, xerr := checkSSHRequest(req.SSHAgent)
 	if xerr != nil {
 		return nil, xerr
@@ -188,7 +191,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 		tplRef = r
 	}
-	extra, xerr := m.checkMounts(req.Mounts)
+	extra, xerr := m.checkMounts(req.Mounts, m.guestHome(req, mode))
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -330,6 +333,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		if xerr := m.checkReuseAgentConfig(reuse.sb, req.AgentConfig); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		// The labels are also fixed at create.
 		if xerr := checkReuseLabels(reuse.sb, labels); xerr != nil {
 			m.mu.Unlock()
@@ -391,6 +398,8 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Display:   disp,
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
+
+		AgentConfig: copyBool(req.AgentConfig),
 	}
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
@@ -1592,9 +1601,27 @@ func checkDestination(dst string) *Error {
 	return nil
 }
 
+// guestHome returns the home folder of the user that runs the agent in the
+// sandbox of a create request (agentIdentity).
+func (m *manager) guestHome(req CreateRequest, mode Mode) string {
+	sb := &Sandbox{Mode: mode}
+	if hasWorkspace(mode) && req.Workspace != "" {
+		if req.Worktree != "" && m.uid == 0 {
+			// The new worktree belongs to the user of the daemon.
+			return "/root"
+		}
+		if real, err := realpath.Eval(filepath.Clean(req.Workspace)); err == nil {
+			sb.Mounts = []backend.Mount{{Source: real}}
+		}
+	}
+	_, home, _, _ := m.agentIdentity(sb)
+	return home
+}
+
 // checkMounts checks the extra mounts. The sources are host paths that
-// exist; they become real paths.
-func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
+// exist; they become real paths. A destination that starts with "~/" is in
+// the home folder home of the sandbox.
+func (m *manager) checkMounts(in []backend.Mount, home string) ([]backend.Mount, *Error) {
 	if len(in) > maxMounts {
 		return nil, errInvalid("", "too many mounts: %d (the limit is %d)", len(in), maxMounts)
 	}
@@ -1621,10 +1648,19 @@ func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
 		if xerr := m.checkProtected(real); xerr != nil {
 			return nil, xerr
 		}
-		if !path.IsAbs(mt.Destination) {
-			return nil, errInvalid("Give an absolute guest path.", "mount %d: the destination %q is not an absolute path", n, cleanText(mt.Destination, 256))
+		dst := mt.Destination
+		if rest, ok := strings.CutPrefix(dst, "~/"); ok && home != "" {
+			// "/" stops a path such as ~/../etc at the home folder.
+			if rest = path.Clean("/" + rest); rest == "/" {
+				return nil, errInvalid("Give a folder in the home folder, for example ~/data.", "mount %d: a mount cannot cover the home folder of the sandbox", n)
+			}
+			dst = home + rest
 		}
-		dst := path.Clean(mt.Destination)
+		if !path.IsAbs(dst) {
+			return nil, errInvalid("Give an absolute guest path, or a path that starts with ~/ for the home folder of the sandbox.",
+				"mount %d: the destination %q is not an absolute path", n, cleanText(mt.Destination, 256))
+		}
+		dst = path.Clean(dst)
 		if xerr := checkDestination(dst); xerr != nil {
 			xerr.Message = fmt.Sprintf("mount %d: %s", n, xerr.Message)
 			return nil, xerr

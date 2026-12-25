@@ -402,26 +402,30 @@ type TemplateRef struct {
 
 // Sandbox is the state of one sandbox.
 type Sandbox struct {
-	ID        string               `json:"id"`
-	Name      string               `json:"name"`
-	Agent     string               `json:"agent"`
-	Workspace string               `json:"workspace,omitempty"`
-	Mode      Mode                 `json:"mode"`
-	Backend   string               `json:"backend"`
-	Template  TemplateRef          `json:"template"`
-	State     State                `json:"state"`
-	Error     string               `json:"error,omitempty"`
-	Resources backend.Resources    `json:"resources"`
-	Mounts    []backend.Mount      `json:"mounts"`
-	Shadows   []string             `json:"shadows,omitempty"`
-	Workdir   string               `json:"workdir"`
-	CreatedAt time.Time            `json:"created_at"`
-	StartedAt time.Time            `json:"started_at,omitzero"`
-	Limited   []string             `json:"limited,omitempty"`
-	Warnings  []string             `json:"warnings,omitempty"`
-	Env       map[string]string    `json:"env,omitempty"`
-	AgentArgs []string             `json:"agent_args,omitempty"`
-	Creds     *credentials.Sandbox `json:"creds,omitempty"`
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Agent     string            `json:"agent"`
+	Workspace string            `json:"workspace,omitempty"`
+	Mode      Mode              `json:"mode"`
+	Backend   string            `json:"backend"`
+	Template  TemplateRef       `json:"template"`
+	State     State             `json:"state"`
+	Error     string            `json:"error,omitempty"`
+	Resources backend.Resources `json:"resources"`
+	Mounts    []backend.Mount   `json:"mounts"`
+	Shadows   []string          `json:"shadows,omitempty"`
+	Workdir   string            `json:"workdir"`
+	CreatedAt time.Time         `json:"created_at"`
+	StartedAt time.Time         `json:"started_at,omitzero"`
+	Limited   []string          `json:"limited,omitempty"`
+	Warnings  []string          `json:"warnings,omitempty"`
+	Env       map[string]string `json:"env,omitempty"`
+	AgentArgs []string          `json:"agent_args,omitempty"`
+	// AgentConfig tells if the sandbox gets the configuration of the user
+	// for the agent at each start (agentconfig.go). Nil means the setting
+	// agent_config. Get and List give the value for the next start.
+	AgentConfig *bool                `json:"agent_config,omitempty"`
+	Creds       *credentials.Sandbox `json:"creds,omitempty"`
 	// GitDirs are the Git directories that the GitGuard watches.
 	GitDirs []string `json:"git_dirs,omitempty"`
 	// Docker tells if the sandbox has the Docker Engine. The docker
@@ -575,6 +579,10 @@ type CreateRequest struct {
 	KitOptions *KitOptions
 	// NoMCP turns the MCP gateway off for the new sandbox (Sandbox.NoMCP).
 	NoMCP bool
+	// AgentConfig shares the configuration of the user for the agent with
+	// the sandbox, or not (agentconfig.go). Nil means the setting
+	// agent_config at each start.
+	AgentConfig *bool
 	// AllowSensitive accepts a workspace or a mount that is the home folder
 	// of the user, that holds it, or that has keys or logins
 	// (sensitive.go).

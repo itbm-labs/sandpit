@@ -684,6 +684,10 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		sb.Warnings = &[]string{"the workspace has a file with more than one hard link"}
 	}
 	*sb.Warnings = append(*sb.Warnings, s.CreateWarnings...)
+	sb.AgentConfig = ptr(deref(s.Settings.AgentConfig) == "share")
+	if req.AgentConfig != nil {
+		sb.AgentConfig = ptr(*req.AgentConfig)
+	}
 	// The kits are in sandboxkit.go, and the MCP gateway in mcp.go.
 	if e := s.createKitOptions(&req, &sb); e != nil {
 		writeAPIError(w, e)

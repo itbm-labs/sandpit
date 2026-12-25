@@ -180,6 +180,7 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		Start:     true,
 
 		AllowSensitive: deref(b.AllowSensitiveFolders),
+		AgentConfig:    b.AgentConfig,
 	}
 	if b.Start != nil {
 		req.Start = *b.Start
@@ -217,8 +218,8 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		if !filepath.IsAbs(mt.Source) {
 			return req, invalid("mounts[%d].source must be an absolute host path", i)
 		}
-		if !path.IsAbs(mt.Destination) {
-			return req, invalid("mounts[%d].destination must be an absolute guest path", i)
+		if !path.IsAbs(mt.Destination) && !strings.HasPrefix(mt.Destination, "~/") {
+			return req, invalid("mounts[%d].destination must be an absolute guest path, or start with ~/ for the home folder of the sandbox", i)
 		}
 		req.Mounts = append(req.Mounts, backend.Mount{Source: mt.Source, Destination: mt.Destination, ReadOnly: deref(mt.ReadOnly)})
 	}
