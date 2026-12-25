@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/hosttest"
+	"github.com/itbm-labs/sandpit/internal/shellquote"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
 )
@@ -617,6 +619,12 @@ func TestSettingsEdit(t *testing.T) {
 	h.mustRun(0, "settings", "edit")
 	has(t, h.errs(), "No change.")
 
+	// No change of a file with an error.
+	h.writeSettingsFile("backend: nope\n")
+	h.mustRun(125, "settings", "edit")
+	has(t, h.errs(), "No change.", "Error: the settings file "+h.paths.SettingsFile()+" still has an error: unknown backend", "Hint: Correct the file: sandpit settings edit")
+	h.writeSettingsFile("backend: gvisor # mine\n")
+
 	// The user stops: the text stays in the temporary file.
 	if err := os.Remove(filepath.Join(h.wd, "ed it", "count")); err != nil {
 		t.Fatal(err)
@@ -645,6 +653,50 @@ func TestSettingsEdit(t *testing.T) {
 	h.probes.lookPath = func(string) (string, error) { return "", os.ErrNotExist }
 	h.mustRun(125, "settings", "edit")
 	has(t, h.errs(), "no editor found", "EDITOR")
+}
+
+// A settings file that the user cannot read needs another owner or another
+// mode, and not a correction of its text.
+func TestSettingsNoAccess(t *testing.T) {
+	h := localHarness(t)
+	file := h.paths.SettingsFile()
+	h.writeSettingsFile("backend: auto\n")
+	want := "chmod u+rwX " + shellquote.Command(file)
+	if runtime.GOOS == "windows" {
+		want = "icacls " + shellquote.Command(file)
+	}
+	denied := &fs.PathError{Op: "open", Path: file, Err: fs.ErrPermission}
+	if _, _, hint := classify(settingsError(denied)); !strings.HasSuffix(hint, want) || strings.Contains(hint, "settings edit") {
+		t.Errorf("hint %q", hint)
+	}
+	// With no such file, the folder is the problem.
+	denied.Path = filepath.Join(filepath.Dir(file), "none")
+	if _, _, hint := classify(settingsError(denied)); runtime.GOOS != "windows" && !strings.HasSuffix(hint, "chmod u+rwX "+shellquote.Command(filepath.Dir(file))) {
+		t.Errorf("hint for the folder %q", hint)
+	}
+	h.srv.Lock()
+	h.srv.Info.SettingsError = ptr("open " + file + ": permission denied")
+	h.srv.Unlock()
+	h.mustRun(0, "daemon", "status")
+	has(t, h.errs(), "Warning: The settings file has an error: open ", want)
+	if strings.Contains(h.errs(), "settings edit") {
+		t.Errorf("stderr: %s", h.errs())
+	}
+
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		return // The mode does not stop these users.
+	}
+	if err := os.Chmod(file, 0); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"settings", "ls"}, {"settings", "edit"}, {"settings", "set", "backend", "auto"}} {
+		h.mustRun(125, args...)
+		has(t, h.errs(), "permission denied", "Hint: Your user has no access to the file.", want)
+	}
+	a := newApp(h.deps())
+	if c := a.checkSettings(); len(c) != 1 || c[0].Status != checkFail || !strings.Contains(c[0].Hint, want) {
+		t.Errorf("doctor: %+v", c)
+	}
 }
 
 // A new file starts with a header that shows the format.

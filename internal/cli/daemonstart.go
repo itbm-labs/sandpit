@@ -471,6 +471,9 @@ func (a *app) daemonStartError(msg string, s daemonStart) error {
 	if reason != "" {
 		if strings.Contains(reason, " the settings: ") {
 			hint = "Correct the file with: sandpit settings edit. Then run the command again."
+			if p, err := a.d.Paths(); err == nil && isAccessText(reason) {
+				hint = settingsAccessHint(p.SettingsFile())
+			}
 		}
 		return &sandpitError{msg: "sandpitd stopped at start: " + reason, hint: hint}
 	}

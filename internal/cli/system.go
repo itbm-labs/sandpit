@@ -343,8 +343,17 @@ func (a *app) daemonStatusCmd() *cobra.Command {
 			fmt.Fprintf(a.out, "Sandboxes: %d (%d running). Backend: %s. Preset: %s. Secret store: %s.\n",
 				info.SandboxesTotal, info.SandboxesRunning, clean(info.DefaultBackend), info.Preset, clean(info.SecretStore))
 			if info.SettingsError != nil {
-				a.warnf("The settings file has an error: %s. The daemon uses the settings from before the error. Correct the file: sandpit settings edit",
-					strings.TrimSuffix(oneLine(*info.SettingsError), "."))
+				fix := "Correct the file: sandpit settings edit"
+				if isAccessText(*info.SettingsError) {
+					fix = "The user of the daemon has no access to the file. Correct its owner and its mode on the computer of the daemon"
+					if a.isLocal(c) {
+						if f, err := a.localSettings(cmd.Context(), c); err == nil {
+							fix = settingsAccessHint(f.path)
+						}
+					}
+				}
+				a.warnf("The settings file has an error: %s. The daemon uses the settings from before the error. %s",
+					strings.TrimSuffix(oneLine(*info.SettingsError), "."), fix)
 			}
 			a.restartNote(strs(info.SettingsRestartKeys))
 			if a.isLocal(c) {

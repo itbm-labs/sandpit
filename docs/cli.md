@@ -6565,8 +6565,9 @@ makes the daemon read it.
 
 When the copy has an error, Sandpit shows the error and asks if you want to
 edit the copy again. The settings file does not change until the copy is
-good. An editor that runs in its own window must wait until you close the
-file, for example "code --wait".
+good. When you change nothing and the settings file has an error, edit shows
+the error and returns exit code 125. An editor that runs in its own window
+must wait until you close the file, for example "code --wait".
 
 Edit works only on the computer of the daemon, because the API does not give
 the passwords and the tokens of the file.
