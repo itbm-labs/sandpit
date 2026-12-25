@@ -330,12 +330,13 @@ func TestUnavailableAgent(t *testing.T) {
 	}
 }
 
-// TestPhaseTwoAgents checks that a sandbox can use the agents of phase 2,
-// with the services, rules and environment of their adapters.
+// TestPhaseTwoAgents checks that a sandbox can use the agents after phase
+// 1, with the services, rules and environment of their adapters.
 func TestPhaseTwoAgents(t *testing.T) {
 	te := newTestEnv(t)
 	ws := workspaceDir(t, "w")
-	for _, name := range []string{"copilot", "opencode", "kiro"} {
+	names := []string{"copilot", "opencode", "kiro", "antigravity", "cursor", "droid", "goose", "grok", "pi"}
+	for _, name := range names {
 		ag, _ := agents.Lookup(name)
 		sb := te.create(CreateRequest{Agent: name, Workspace: ws, Template: "oci-layout:" + te.layout + ":shell"})
 		te.mi.mu.Lock()
@@ -346,7 +347,7 @@ func TestPhaseTwoAgents(t *testing.T) {
 			t.Errorf("%s: agent %q, state %+v", name, sb.Agent, got)
 		}
 	}
-	if total, _ := te.m.Counts(); total != 3 {
+	if total, _ := te.m.Counts(); total != len(names) {
 		t.Fatalf("%d sandboxes", total)
 	}
 }
@@ -363,8 +364,8 @@ func TestValidationErrors(t *testing.T) {
 		code string
 		hint string
 	}{
-		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
-		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell"},
+		{"no agent", CreateRequest{Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
+		{"unknown agent", CreateRequest{Agent: "nope", Workspace: ws}, CodeInvalid, "antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell"},
 		{"relative workspace", CreateRequest{Agent: "claude", Workspace: "rel/path"}, CodeInvalid, ""},
 		{"missing workspace", CreateRequest{Agent: "claude", Workspace: filepath.Join(ws, "nope")}, CodeInvalid, ""},
 		{"file workspace", CreateRequest{Agent: "claude", Workspace: file}, CodeInvalid, ""},

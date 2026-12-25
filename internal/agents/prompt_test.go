@@ -16,7 +16,18 @@ func TestPromptTable(t *testing.T) {
 		"docker-agent": {
 			"docker-agent", "run", "--exec", "--yolo", "--last", "/etc/docker-agent/sandpit.yaml", PromptPlaceholder,
 		},
-		"shell": nil,
+		"antigravity": {"agy", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
+		"cursor":      {"cursor-agent", "--force", "--trust", "--approve-mcps", "-p", PromptPlaceholder},
+		"droid":       {"droid", "exec", "--skip-permissions-unsafe", PromptPlaceholder},
+		"goose":       {"goose", "run", "-t", PromptPlaceholder},
+		"grok":        {"grok", "--always-approve", "-p", PromptPlaceholder},
+		"pi":          {"pi", "--approve", "-p", PromptPlaceholder},
+		"shell":       nil,
+	}
+	// A permission flag that has another name in the prompt command. Droid
+	// does not accept --auto together with the flag that skips all checks.
+	other := map[string]map[string]string{
+		"droid": {"--auto": "--skip-permissions-unsafe"},
 	}
 	for _, a := range Builtin() {
 		w, ok := want[a.Name]
@@ -36,6 +47,9 @@ func TestPromptTable(t *testing.T) {
 			t.Errorf("%s: the prompt command runs %q, the start command %q", a.Name, a.Prompt[0], a.Command[0])
 		}
 		for _, f := range a.Command[1:] {
+			if o := other[a.Name][f]; o != "" {
+				f = o
+			}
 			if len(f) > 2 && f[:2] == "--" && !slices.Contains(a.Prompt, f) {
 				t.Errorf("%s: the prompt command does not have the flag %s of the start command", a.Name, f)
 			}

@@ -8,7 +8,7 @@ import (
 // TestAvailableAgents checks the agents that a sandbox can use. Change the
 // table only in the change that adds support for an agent.
 func TestAvailableAgents(t *testing.T) {
-	want := []string{"claude", "codex", "copilot", "docker-agent", "gemini", "kiro", "opencode", "shell"}
+	want := []string{"antigravity", "claude", "codex", "copilot", "cursor", "docker-agent", "droid", "gemini", "goose", "grok", "kiro", "opencode", "pi", "shell"}
 	if got := availableAgents(); !slices.Equal(got, want) {
 		t.Fatalf("availableAgents = %v, want %v", got, want)
 	}
@@ -34,7 +34,7 @@ func TestAvailableAgents(t *testing.T) {
 		case c.code != "" && (err == nil || err.Code != c.code || err.Message != c.msg):
 			t.Errorf("%s: err %+v, want %s %q", c.name, err, c.code, c.msg)
 		}
-		if err != nil && err.Code == CodeInvalid && err.Hint != "Use one of the agents: claude, codex, copilot, docker-agent, gemini, kiro, opencode, shell." {
+		if err != nil && err.Code == CodeInvalid && err.Hint != "Use one of the agents: antigravity, claude, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi, shell." {
 			t.Errorf("%s: hint %q", c.name, err.Hint)
 		}
 	}
@@ -50,8 +50,8 @@ func TestAvailableServices(t *testing.T) {
 		{nil, nil, nil},
 		{[]string{"anthropic", "github"}, []string{"anthropic", "github"}, nil},
 		{
-			[]string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"},
-			[]string{"anthropic", "aws", "copilot", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"},
+			[]string{"anthropic", "aws", "copilot", "cursor", "factory", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"},
+			[]string{"anthropic", "aws", "copilot", "cursor", "factory", "github", "google", "groq", "kiro", "mistral", "openai", "openrouter", "xai"},
 			nil,
 		},
 		{[]string{"github", "copilot", "copilot"}, []string{"github", "copilot"}, nil},

@@ -279,6 +279,178 @@ var builtins = []Agent{
 		StatePaths: []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
 		available:  true,
 	},
+	{
+		Name:        "antigravity",
+		Description: "Antigravity CLI, the coding agent of Google for personal accounts",
+		Template:    officialRef("antigravity"),
+		// The template makes the command agy: a script that trusts the
+		// workspace folder and selects the API key as the login.
+		Command:  []string{"agy", "--dangerously-skip-permissions"},
+		Prompt:   []string{"agy", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
+		Services: []string{"google", "github"},
+		// The OAuth login of the google service belongs to the client of
+		// Gemini CLI, and Google does not accept it from this client. The
+		// login of the CLI stays in the sandbox: with an OAuth binding, the
+		// proxy would refuse its token requests and put the tokens of the
+		// other login into its API requests.
+		KeyOnly: []string{"google"},
+		// The API host of an API key, then the token host and the API hosts
+		// of a login with a Google account. The user opens the login page
+		// in the browser of the host, so accounts.google.com is not in the
+		// rules.
+		Rules: []string{
+			"generativelanguage.googleapis.com:443", "oauth2.googleapis.com:443",
+			"cloudcode-pa.googleapis.com:443", "daily-cloudcode-pa.googleapis.com:443",
+		},
+		Env:   map[string]string{"AGY_CLI_DISABLE_AUTO_UPDATE": "1"},
+		Phase: 4,
+		MCP:   antigravityMCP,
+		// The login, the sessions with their files, the prompt history, the
+		// ID of the installation and the logs of the CLI.
+		StatePaths: []string{
+			"~/.gemini/antigravity-cli/antigravity-oauth-token", "~/.gemini/antigravity-cli/conversations",
+			"~/.gemini/antigravity-cli/conversation_summaries.db", "~/.gemini/antigravity-cli/brain",
+			"~/.gemini/antigravity-cli/media_cas", "~/.gemini/antigravity-cli/presence",
+			"~/.gemini/antigravity-cli/history.jsonl", "~/.gemini/antigravity-cli/jetski_state.pbtxt",
+			"~/.gemini/antigravity-cli/cache/agent_view_working_set.json",
+			"~/.gemini/antigravity-cli/cache/default_project_id.txt",
+			"~/.gemini/antigravity-cli/cache/last_conversations.json",
+			"~/.gemini/antigravity-cli/installation_id", "~/.gemini/antigravity-cli/cli.log",
+			"~/.gemini/antigravity-cli/log", "~/.gemini/antigravity-cli/crashes",
+		},
+		available: true,
+	},
+	{
+		Name:        "cursor",
+		Description: "Cursor CLI, the coding agent of Cursor",
+		Template:    officialRef("cursor"),
+		// The template makes the command cursor-agent: a script that sends
+		// all requests to the host of the cursor service. --force allows
+		// all tools, --trust trusts the workspace folder, and
+		// --approve-mcps approves the MCP servers.
+		Command:  []string{"cursor-agent", "--force", "--trust", "--approve-mcps"},
+		Prompt:   []string{"cursor-agent", "--force", "--trust", "--approve-mcps", "-p", PromptPlaceholder},
+		Services: []string{"cursor", "github"},
+		// The metrics host of Cursor is not in the rules.
+		Rules: []string{"api2.cursor.sh:443"},
+		Phase: 4,
+		MCP:   cursorMCP,
+		// The sessions, the configuration file, which has the name and the
+		// e-mail address of the account, and the login of a user with no
+		// API key. The command makes a new configuration file.
+		StatePaths: []string{"~/.cursor/chats", "~/.cursor/projects", "~/.cursor/cli-config.json", "~/.config/cursor/auth.json"},
+		available:  true,
+	},
+	{
+		Name:        "droid",
+		Description: "Factory Droid, the coding agent of Factory",
+		Template:    officialRef("droid"),
+		// The template makes the command droid: a script that trusts the
+		// workspace folder. "high" is the highest autonomy level of the
+		// terminal mode. Only droid exec, which runs one prompt and ends,
+		// can skip all permission checks.
+		Command:  []string{"droid", "--auto", "high"},
+		Prompt:   []string{"droid", "exec", "--skip-permissions-unsafe", PromptPlaceholder},
+		Services: []string{"factory", "github"},
+		// The telemetry host of Factory is not in the rules.
+		Rules: []string{"api.factory.ai:443"},
+		Env:   map[string]string{"FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"},
+		Phase: 4,
+		MCP:   droidMCP,
+		// The sessions with their index and their file copies, the prompt
+		// history, the logs, the IDs of the installation and the login of
+		// Droid.
+		StatePaths: []string{
+			"~/.factory/sessions", "~/.factory/cache", "~/.factory/snapshots", "~/.factory/state",
+			"~/.factory/logs", "~/.factory/exit-spool", "~/.factory/host.json", "~/.factory/telemetry",
+			"~/.factory/api-key-identity", "~/.factory/auth.v2.file", "~/.factory/auth.v2.key",
+		},
+		available: true,
+	},
+	{
+		Name:        "goose",
+		Description: "Goose, an open-source agent of the Agentic AI Foundation",
+		Template:    officialRef("goose"),
+		// The template makes the command goose: a script that selects the
+		// model provider of the credential.
+		Command: []string{"goose", "session"},
+		// goose run runs one prompt and ends.
+		Prompt: []string{"goose", "run", "-t", PromptPlaceholder},
+		// The model providers that Goose reads from the environment, and
+		// github for gh and Git.
+		Services: []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		// The API hosts of the model providers. As for claude, the Bedrock
+		// hosts come from the policy presets.
+		Rules: []string{
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+		},
+		// GOOSE_MODE=auto runs all tools with no approval prompts. The
+		// sandbox has no keyring, so Goose keeps its secrets in a file.
+		Env: map[string]string{
+			"GOOSE_MODE":            "auto",
+			"GOOSE_DISABLE_KEYRING": "1",
+			"GOOSE_TELEMETRY_OFF":   "1",
+		},
+		Phase: 4,
+		MCP:   gooseMCP,
+		// The sessions, the logs and the secrets of Goose.
+		StatePaths: []string{"~/.local/share/goose/sessions", "~/.local/state/goose", "~/.config/goose/secrets.yaml"},
+		available:  true,
+	},
+	{
+		Name:        "grok",
+		Description: "Grok Build, the coding agent of xAI",
+		Template:    officialRef("grok"),
+		Command:     []string{"grok", "--always-approve"},
+		Prompt:      []string{"grok", "--always-approve", "-p", PromptPlaceholder},
+		Services:    []string{"xai", "github"},
+		// The host of an API key. The hosts of a login with a Grok account
+		// and the telemetry hosts are not in the rules.
+		Rules: []string{"api.x.ai:443"},
+		Env: map[string]string{
+			"GROK_DISABLE_AUTOUPDATER": "1",
+			"GROK_TELEMETRY_ENABLED":   "0",
+			"DISABLE_TELEMETRY":        "1",
+		},
+		Phase: 4,
+		MCP:   grokMCP,
+		// The sessions and their database, the logs, the ID of the
+		// installation and the login of Grok Build.
+		StatePaths: []string{
+			"~/.grok/sessions", "~/.grok/agent-host", "~/.grok/active_sessions.json", "~/.grok/logs",
+			"~/.grok/memtrace", "~/.grok/agent_id", "~/.grok/auth.json",
+		},
+		available: true,
+	},
+	{
+		Name:        "pi",
+		Description: "Pi, a small open-source coding agent",
+		Template:    officialRef("pi"),
+		// Pi has no permission prompts. --approve trusts the files of the
+		// workspace, so that Pi does not ask about a project with a .pi
+		// folder.
+		Command: []string{"pi", "--approve"},
+		Prompt:  []string{"pi", "--approve", "-p", PromptPlaceholder},
+		// The model providers that Pi reads from the environment, and
+		// github for gh and Git.
+		Services: []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"},
+		// The model catalogue (pi.dev) and the API hosts of the model
+		// providers. As for claude, the Bedrock hosts come from the policy
+		// presets.
+		Rules: []string{
+			"pi.dev:443",
+			"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+			"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+		},
+		Env:   map[string]string{"PI_SKIP_VERSION_CHECK": "1"},
+		Phase: 4,
+		MCP:   piMCP,
+		// The sessions, the login of the user and the logins and the log of
+		// the MCP servers.
+		StatePaths: []string{"~/.pi/agent/sessions", "~/.pi/agent/auth.json", "~/.pi/agent/mcp-auth.json", "~/.pi/agent/mcp.log"},
+		available:  true,
+	},
 }
 
 // DockerAgentFile is the guest path of the agent file that the official
@@ -310,6 +482,7 @@ func lookup(name string) (Agent, bool) {
 func (a Agent) clone() Agent {
 	a.Command = slices.Clone(a.Command)
 	a.Services = slices.Clone(a.Services)
+	a.KeyOnly = slices.Clone(a.KeyOnly)
 	a.Rules = slices.Clone(a.Rules)
 	a.Env = maps.Clone(a.Env)
 	a.StatePaths = slices.Clone(a.StatePaths)

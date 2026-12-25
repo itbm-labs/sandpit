@@ -160,7 +160,11 @@ func TestFirstUseBuildsOnce(t *testing.T) {
 	if len(puts) != 2 || puts[0].Path != "/work" || puts[1].Path != "/work" {
 		t.Fatalf("puts = %+v", puts)
 	}
-	files, err := officialtemplates.All()[0].Files()
+	claude, ok := officialtemplates.Lookup("claude-code")
+	if !ok {
+		t.Fatal("no template claude-code")
+	}
+	files, err := claude.Files()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +535,7 @@ func TestTemplateBuildOfficial(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--official", "nope"}, `unknown official template "nope": use claude-code, codex, copilot, docker-agent, gemini, kiro, opencode`},
+		{[]string{"--official", "nope"}, `unknown official template "nope": use antigravity, claude-code, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi`},
 		{[]string{"--official", "kiro", "-f", "Dockerfile"}, "--file does not work with --official"},
 		{[]string{"--official", "kiro", "app"}, "sandpit template build takes no arguments"},
 		{[]string{"--official", "kiro", "--build-arg", "X=1"}, "give it a name with -t"},

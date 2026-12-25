@@ -36,7 +36,10 @@ func TestBuiltin(t *testing.T) {
 	if !sort.StringsAreSorted(names) {
 		t.Errorf("not sorted: %v", names)
 	}
-	want := map[string]int{"claude": 1, "codex": 1, "gemini": 1, "shell": 1, "copilot": 2, "opencode": 2, "kiro": 2, "docker-agent": 4}
+	want := map[string]int{
+		"claude": 1, "codex": 1, "gemini": 1, "shell": 1, "copilot": 2, "opencode": 2, "kiro": 2, "docker-agent": 4,
+		"antigravity": 4, "cursor": 4, "droid": 4, "goose": 4, "grok": 4, "pi": 4,
+	}
 	if len(all) != len(want) {
 		t.Errorf("got %v", names)
 	}
@@ -183,6 +186,82 @@ func TestBuiltin(t *testing.T) {
 	if !sameAgent(dockerAgent, wantDockerAgent) {
 		t.Errorf("docker-agent = %+v", dockerAgent)
 	}
+	providers := []string{"anthropic", "openai", "google", "aws", "openrouter", "groq", "mistral", "xai", "github"}
+	providerRules := []string{
+		"api.anthropic.com:443", "api.openai.com:443", "generativelanguage.googleapis.com:443",
+		"openrouter.ai:443", "api.groq.com:443", "api.mistral.ai:443", "api.x.ai:443",
+	}
+	for _, w := range []Agent{
+		{
+			Name:     "antigravity",
+			Command:  []string{"agy", "--dangerously-skip-permissions"},
+			Prompt:   []string{"agy", "--dangerously-skip-permissions", "-p", PromptPlaceholder},
+			Services: []string{"google", "github"},
+			KeyOnly:  []string{"google"},
+			Rules: []string{
+				"generativelanguage.googleapis.com:443", "oauth2.googleapis.com:443",
+				"cloudcode-pa.googleapis.com:443", "daily-cloudcode-pa.googleapis.com:443",
+			},
+			Env: map[string]string{"AGY_CLI_DISABLE_AUTO_UPDATE": "1"},
+			MCP: antigravityMCP,
+		},
+		{
+			Name:     "cursor",
+			Command:  []string{"cursor-agent", "--force", "--trust", "--approve-mcps"},
+			Prompt:   []string{"cursor-agent", "--force", "--trust", "--approve-mcps", "-p", PromptPlaceholder},
+			Services: []string{"cursor", "github"},
+			Rules:    []string{"api2.cursor.sh:443"},
+			MCP:      cursorMCP,
+		},
+		{
+			Name:     "droid",
+			Command:  []string{"droid", "--auto", "high"},
+			Prompt:   []string{"droid", "exec", "--skip-permissions-unsafe", PromptPlaceholder},
+			Services: []string{"factory", "github"},
+			Rules:    []string{"api.factory.ai:443"},
+			Env:      map[string]string{"FACTORY_DROID_AUTO_UPDATE_ENABLED": "false"},
+			MCP:      droidMCP,
+		},
+		{
+			Name:     "goose",
+			Command:  []string{"goose", "session"},
+			Prompt:   []string{"goose", "run", "-t", PromptPlaceholder},
+			Services: providers,
+			Rules:    providerRules,
+			Env:      map[string]string{"GOOSE_MODE": "auto", "GOOSE_DISABLE_KEYRING": "1", "GOOSE_TELEMETRY_OFF": "1"},
+			MCP:      gooseMCP,
+		},
+		{
+			Name:     "grok",
+			Command:  []string{"grok", "--always-approve"},
+			Prompt:   []string{"grok", "--always-approve", "-p", PromptPlaceholder},
+			Services: []string{"xai", "github"},
+			Rules:    []string{"api.x.ai:443"},
+			Env:      map[string]string{"GROK_DISABLE_AUTOUPDATER": "1", "GROK_TELEMETRY_ENABLED": "0", "DISABLE_TELEMETRY": "1"},
+			MCP:      grokMCP,
+		},
+		{
+			Name:     "pi",
+			Command:  []string{"pi", "--approve"},
+			Prompt:   []string{"pi", "--approve", "-p", PromptPlaceholder},
+			Services: providers,
+			Rules:    append([]string{"pi.dev:443"}, providerRules...),
+			Env:      map[string]string{"PI_SKIP_VERSION_CHECK": "1"},
+			MCP:      piMCP,
+		},
+	} {
+		got, _ := Lookup(w.Name)
+		// Each of these agents keeps a login or secrets in its own files, so
+		// it has state paths. TestStatePaths checks their form.
+		if len(got.StatePaths) == 0 {
+			t.Errorf("%s: no state paths", w.Name)
+		}
+		w.Description, w.Template, w.StatePaths = got.Description, mustRef(t, w.Name), got.StatePaths
+		w.Phase, w.available = 4, true
+		if !sameAgent(got, w) {
+			t.Errorf("%s = %+v", w.Name, got)
+		}
+	}
 	if b, _ := json.Marshal(shell); !strings.Contains(string(b), `"rules":[]`) {
 		t.Errorf("shell JSON = %s", b)
 	}
@@ -200,6 +279,11 @@ func TestBuiltin(t *testing.T) {
 	}
 	if Builtin()[0].Rules[0] == "x" {
 		t.Error("Builtin returns shared slices")
+	}
+	keyOnly, _ := Lookup("antigravity")
+	keyOnly.KeyOnly[0] = "x"
+	if again, _ := Lookup("antigravity"); again.KeyOnly[0] != "google" {
+		t.Error("Lookup returns a shared KeyOnly")
 	}
 	claude.OAuth.Service = "evil"
 	if again, _ := Lookup("claude"); again.OAuth.Service != "anthropic" {
@@ -370,7 +454,10 @@ func FuzzWithLabels(f *testing.F) {
 // of the settings, and keeps any other template.
 func TestTemplateFor(t *testing.T) {
 	base := "registry.example.com/sandpit/base:7"
-	for _, name := range []string{"claude", "codex", "gemini", "copilot", "opencode", "kiro", "docker-agent"} {
+	for _, name := range []string{
+		"claude", "codex", "gemini", "copilot", "opencode", "kiro", "docker-agent",
+		"antigravity", "cursor", "droid", "goose", "grok", "pi",
+	} {
 		a, _ := Lookup(name)
 		tmpl, _, ok := officialtemplates.ParseRef(a.Template)
 		if !ok {

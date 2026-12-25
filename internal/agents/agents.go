@@ -4,10 +4,12 @@
 // Phase 1 has Claude Code ("claude"), Codex ("codex") and Gemini CLI
 // ("gemini"), and a plain "shell". Phase 2 adds GitHub Copilot CLI
 // ("copilot"), OpenCode ("opencode") and Kiro CLI ("kiro"). Docker Agent
-// ("docker-agent") also has an adapter. Another agent
-// runs with the shell adapter and a template that sets the command label,
-// for example "sandpit run shell --template my-agent:1". A template can
-// override the values with OCI labels (see package templates).
+// ("docker-agent"), the Antigravity CLI ("antigravity"), Cursor CLI
+// ("cursor"), Factory Droid ("droid"), Goose ("goose"), Grok Build ("grok")
+// and Pi ("pi") also have an adapter. Another agent runs with the shell
+// adapter and a template that sets the command label, for example
+// "sandpit run shell --template my-agent:1". A template can override the
+// values with OCI labels (see package templates).
 //
 // The Dockerfile of each official template is in the folder templates/ of
 // the repository. Its labels have the same command, services and rules as
@@ -46,6 +48,13 @@ type Agent struct {
 	// Services are the credential services whose placeholders the agent
 	// gets.
 	Services []string `json:"services"`
+	// KeyOnly are the services of Services whose OAuth login the agent
+	// cannot use, because the login belongs to another program. The
+	// sandbox gets only an API key of such a service, and the gateway does
+	// not change the login of the agent itself (see
+	// credentials.Sandbox.SetKeyOnly). The template labels do not change
+	// it.
+	KeyOnly []string `json:"key_only,omitempty"`
 	// Rules are host patterns that the sandbox allows by default (template
 	// rules).
 	Rules []string `json:"rules"`
