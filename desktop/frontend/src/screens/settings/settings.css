@@ -255,6 +255,11 @@
   }
 }
 
+/* The end of the path tells which program it is, so the path is not cut. */
+.plugin-path {
+  min-width: 24ch;
+}
+
 .plugin-caps {
   display: flex;
   flex-wrap: wrap;

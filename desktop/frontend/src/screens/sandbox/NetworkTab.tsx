@@ -279,7 +279,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                     </span>
                   </td>
                   <td>
-                    <span className="cell-clip narrow mono">
+                    <span className="cell-clip mono">
                       <Untrusted value={r.rule_id} max={Limits.short} />
                     </span>
                   </td>
@@ -291,11 +291,11 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                   <td className="actions-cell">
                     <div className="actions">
                       {noRule ? (
-                        <span className="muted" title={noRule}>
+                        <span className="muted nowrap" title={noRule}>
                           No rule
                         </span>
                       ) : rule === "deny" ? (
-                        <span className="muted" title={DenyWins}>
+                        <span className="muted nowrap" title={DenyWins}>
                           Denied by a rule
                         </span>
                       ) : (

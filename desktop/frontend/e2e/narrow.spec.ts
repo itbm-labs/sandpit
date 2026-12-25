@@ -122,6 +122,40 @@ for (const width of [800, 1000]) {
   });
 }
 
+for (const width of [800, 1000, 1200]) {
+  test(`the program of a plug-in and the rule of a decision are not cut at ${width} pixels`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    const fits = (testId: string) =>
+      page.getByTestId(testId).evaluate((t) => {
+        const wrap = t.closest(".table-wrap")!;
+        return wrap.scrollWidth <= wrap.clientWidth;
+      });
+    const whole = (text: string) =>
+      page.getByText(text, { exact: true }).evaluateAll((all) =>
+        all.every((x) => {
+          const cell = x.closest(".cell-wrap, .cell-clip")!;
+          return cell.scrollWidth <= cell.clientWidth && cell.scrollHeight <= cell.clientHeight;
+        }),
+      );
+    await page.goto("/#/settings/plugins");
+    const path = "/usr/local/lib/sandpit/plugins/sandpit-firecracker";
+    await expect(page.getByTestId("plugins-table").getByText(path, { exact: true })).toBeVisible();
+    expect(await whole(path)).toBe(true);
+    expect(await fits("plugins-table")).toBe(true);
+    // The rule of each host that no rule allows.
+    const rule = "preset:default-deny";
+    await page.evaluate((id) => {
+      for (const r of window.__sandpitMock!.state().records) {
+        r.rule_id = id;
+      }
+      window.location.hash = "#/sandboxes/sb-2b81d0/network";
+    }, rule);
+    await expect(page.getByTestId("network-row")).toHaveCount(2);
+    expect(await whole(rule)).toBe(true);
+    expect(await fits("network-table")).toBe(true);
+  });
+}
+
 test("the command palette keeps the name of a sandbox in one line beside a long folder", async ({ page }) => {
   await page.goto("/#/settings/app");
   await expect(page.getByTestId("settings-tab-app")).toBeVisible();

@@ -36,7 +36,7 @@ function PluginRow({ plugin }: { plugin: api.DriverPlugin }) {
         ) : null}
       </td>
       <td>
-        <span className="cell-clip mono">
+        <span className="cell-wrap plugin-path mono" title={cleanText(plugin.path, Limits.path)}>
           <Untrusted value={plugin.path} max={Limits.path} />
         </span>
       </td>
