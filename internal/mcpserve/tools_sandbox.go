@@ -72,7 +72,7 @@ func init() {
 	register("sandbox_remove", ScopeRun, func(s *Server, m *mcp.Server) {
 		addTool(s, m, &mcp.Tool{
 			Name: "sandbox_remove",
-			Description: "Remove a sandbox and its disk. The changes in the sandbox that are not on the host are lost. " +
+			Description: "Remove a sandbox and its disk. The changes in the sandbox that are not on the host are lost: see review and clone of sandbox_get first. " +
 				"A running sandbox needs force.",
 			Annotations: changes("Remove a sandbox", true, true),
 		}, s.sandboxRemove)
@@ -97,17 +97,18 @@ type sandboxSummary struct {
 // sandboxDetail is the result of sandbox_get.
 type sandboxDetail struct {
 	sandboxSummary
-	Workdir   string        `json:"workdir,omitempty" jsonschema:"The folder in the sandbox where commands start."`
-	StartedAt string        `json:"started_at,omitempty"`
-	Mounts    []mountInfo   `json:"mounts"`
-	Resources resourceInfo  `json:"resources"`
-	Ports     []portInfo    `json:"ports,omitempty"`
-	Review    *reviewState  `json:"review,omitempty" jsonschema:"The state of a sandbox in review mode."`
-	Clone     *cloneState   `json:"clone,omitempty" jsonschema:"The clone of a sandbox in clone mode, at the last check."`
-	Warnings  []string      `json:"warnings,omitempty"`
-	Services  []string      `json:"services,omitempty" jsonschema:"The credential services with a placeholder in the sandbox."`
-	Limited   []string      `json:"limited,omitempty" jsonschema:"The features that work only partly in the sandbox."`
-	Helper    *helperDetail `json:"helper,omitempty" jsonschema:"Set for a helper sandbox that runs a local MCP server."`
+	Workdir    string        `json:"workdir,omitempty" jsonschema:"The folder in the sandbox where commands start."`
+	StartedAt  string        `json:"started_at,omitempty"`
+	Mounts     []mountInfo   `json:"mounts"`
+	Resources  resourceInfo  `json:"resources"`
+	Ports      []portInfo    `json:"ports,omitempty"`
+	Review     *reviewState  `json:"review,omitempty" jsonschema:"The state of a sandbox in review mode."`
+	Clone      *cloneState   `json:"clone,omitempty" jsonschema:"The clone of a sandbox in clone mode, at the last check."`
+	SharedWith []string      `json:"shared_with,omitempty" jsonschema:"The other running sandboxes that write to the same host folder."`
+	Warnings   []string      `json:"warnings,omitempty"`
+	Services   []string      `json:"services,omitempty" jsonschema:"The credential services with a placeholder in the sandbox."`
+	Limited    []string      `json:"limited,omitempty" jsonschema:"The features that work only partly in the sandbox."`
+	Helper     *helperDetail `json:"helper,omitempty" jsonschema:"Set for a helper sandbox that runs a local MCP server."`
 }
 
 type mountInfo struct {
@@ -188,9 +189,10 @@ func detail(sb *api.Sandbox) sandboxDetail {
 			MemoryBytes: deref(sb.Resources.MemoryBytes),
 			DiskBytes:   deref(sb.Resources.DiskBytes),
 		},
-		Warnings: cleanList(deref(sb.Warnings), 2048),
-		Services: cleanList(deref(sb.Services), 128),
-		Limited:  cleanList(deref(sb.Limited), 128),
+		SharedWith: cleanList(deref(sb.SharedWith), maxName),
+		Warnings:   cleanList(deref(sb.Warnings), 2048),
+		Services:   cleanList(deref(sb.Services), 128),
+		Limited:    cleanList(deref(sb.Limited), 128),
 	}
 	for _, mt := range sb.Mounts {
 		out.Mounts = append(out.Mounts, mountInfo{
@@ -298,12 +300,13 @@ type sandboxCreateIn struct {
 }
 
 type sandboxCreateOut struct {
-	Name      string   `json:"name"`
-	ID        string   `json:"id"`
-	State     string   `json:"state"`
-	Mode      string   `json:"mode"`
-	Workspace string   `json:"workspace,omitempty"`
-	Warnings  []string `json:"warnings,omitempty"`
+	Name       string   `json:"name"`
+	ID         string   `json:"id"`
+	State      string   `json:"state"`
+	Mode       string   `json:"mode"`
+	Workspace  string   `json:"workspace,omitempty"`
+	SharedWith []string `json:"shared_with,omitempty" jsonschema:"The other running sandboxes that write to the same host folder. For parallel work, use the mode clone."`
+	Warnings   []string `json:"warnings,omitempty"`
 }
 
 func (s *Server) sandboxCreate(ctx context.Context, in sandboxCreateIn) (sandboxCreateOut, error) {
@@ -328,12 +331,13 @@ func (s *Server) sandboxCreate(ctx context.Context, in sandboxCreateIn) (sandbox
 	}
 	sum := summary(sb)
 	return sandboxCreateOut{
-		Name:      sum.Name,
-		ID:        sum.ID,
-		State:     sum.State,
-		Mode:      sum.Mode,
-		Workspace: sum.Workspace,
-		Warnings:  cleanList(deref(sb.Warnings), 2048),
+		Name:       sum.Name,
+		ID:         sum.ID,
+		State:      sum.State,
+		Mode:       sum.Mode,
+		Workspace:  sum.Workspace,
+		SharedWith: cleanList(deref(sb.SharedWith), maxName),
+		Warnings:   cleanList(deref(sb.Warnings), 2048),
 	}, nil
 }
 

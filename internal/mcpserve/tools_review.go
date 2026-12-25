@@ -26,7 +26,8 @@ func init() {
 	register("review_diff", ScopeRead, func(s *Server, m *mcp.Server) {
 		addTool(s, m, &mcp.Tool{
 			Name: "review_diff",
-			Description: "List the changes of a sandbox in review mode: the files that the sandbox changed and the host does not have yet. " +
+			Description: "List the changes of a sandbox in review or clone mode: the files that the sandbox changed and the host does not have yet. " +
+				"In clone mode, these are the commits that the host does not have outside the remote of the sandbox, and the files that are not committed. " +
 				"With patch, the result also has the changes as a patch in the format of git diff, at most 1 MiB. " +
 				"The patch needs the run scope. " +
 				"The changes in .git folders and of the paths that .gitignore ignores are not in the list: git and ignored count them.",
@@ -46,7 +47,7 @@ func init() {
 }
 
 type reviewDiffIn struct {
-	Name    string   `json:"name" jsonschema:"The name or the ID of a sandbox in review mode."`
+	Name    string   `json:"name" jsonschema:"The name or the ID of a sandbox in review or clone mode."`
 	Paths   []string `json:"paths,omitempty" jsonschema:"Show only the changes at these paths or in these folders, relative to the workspace. Empty shows all changes."`
 	Stat    bool     `json:"stat,omitempty" jsonschema:"Count the added and the deleted lines of each text file."`
 	Patch   bool     `json:"patch,omitempty" jsonschema:"Also return the changes as a patch, at most 1 MiB. This needs the run scope."`
@@ -110,6 +111,15 @@ func hiddenChanges(g *api.ReviewGitChanges, ig *api.ReviewIgnoredChanges) (*revi
 	return git, ignored
 }
 
+// cloneRange tells what the diff of a sandbox in clone mode compares.
+type cloneRange struct {
+	Base        string `json:"base,omitempty" jsonschema:"The newest commit that the host also has."`
+	Head        string `json:"head,omitempty" jsonschema:"The commit of HEAD in the clone."`
+	Branch      string `json:"branch,omitempty"`
+	Commits     int    `json:"commits" jsonschema:"The number of commits from base to head."`
+	Uncommitted bool   `json:"uncommitted" jsonschema:"True when changes also has the files that are not committed. False for a stopped sandbox."`
+}
+
 type reviewDiffOut struct {
 	Sandbox        string         `json:"sandbox"`
 	Workspace      string         `json:"workspace"`
@@ -119,6 +129,7 @@ type reviewDiffOut struct {
 	OmittedChanges int            `json:"omitted_changes,omitempty" jsonschema:"The number of listed changes that the result does not have, because it has at most 500."`
 	Git            *reviewGit     `json:"git,omitempty" jsonschema:"The changes in .git folders that are not in changes. The Git data is private to the sandbox."`
 	Ignored        *reviewIgnored `json:"ignored,omitempty" jsonschema:"The changes of ignored paths that are not in changes."`
+	Clone          *cloneRange    `json:"clone,omitempty" jsonschema:"Set for a sandbox in clone mode."`
 	Warnings       []string       `json:"warnings,omitempty"`
 	Patch          string         `json:"patch,omitempty"`
 	PatchTruncated bool           `json:"patch_truncated,omitempty" jsonschema:"True when the patch is larger than 1 MiB, so the result has only its start."`
@@ -156,6 +167,10 @@ func (s *Server) reviewDiff(ctx context.Context, in reviewDiffIn) (reviewDiffOut
 		Warnings:  cleanList(deref(d.Warnings), 2048),
 	}
 	out.Git, out.Ignored = hiddenChanges(d.Git, d.Ignored)
+	if c := d.Clone; c != nil {
+		out.Clone = &cloneRange{Base: cleanText(c.Base, 64), Head: cleanText(c.Head, 64), Branch: cleanText(deref(c.Branch), 256),
+			Commits: c.Commits, Uncommitted: c.Uncommitted}
+	}
 	for _, c := range d.Changes {
 		if len(out.Changes) == maxChanges {
 			out.OmittedChanges = len(d.Changes) - maxChanges

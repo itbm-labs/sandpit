@@ -365,6 +365,12 @@ func (v *detailView) infoView(w, h int) string {
 	if sb.Workspace != nil && *sb.Workspace != "" {
 		add("Workspace", truncateLeft(termtext.OneLine(*sb.Workspace, maxText), max(w-14, 10)))
 	}
+	if wt := sb.Worktree; wt != nil {
+		add("Worktree", "branch "+termtext.OneLine(wt.Branch, maxText)+" of "+termtext.OneLine(wt.Repository, maxText))
+	}
+	if sb.SharedWith != nil && len(*sb.SharedWith) > 0 {
+		add("Shared", "with "+termtext.OneLine(strings.Join(*sb.SharedWith, ", "), maxErrorText)+" (the same folder)")
+	}
 	add("Created", localTime(sb.CreatedAt).Format("2006-01-02 15:04"))
 	if sb.StartedAt != nil && sb.State == api.SandboxStateRunning {
 		add("Started", localTime(*sb.StartedAt).Format("2006-01-02 15:04"))

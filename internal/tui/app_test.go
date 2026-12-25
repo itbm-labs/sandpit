@@ -662,6 +662,11 @@ func TestRemovePrompt(t *testing.T) {
 	if strings.Contains(got, "stops it first") || strings.Contains(got, "clone") || !strings.Contains(got, "(3 changes)") {
 		t.Errorf("lines of a stopped sandbox = %q", got)
 	}
+	sb.Worktree = &api.WorktreeInfo{Repository: "/src", Branch: "x"}
+	got = strings.Join(tab.removePrompt(sb).lines, "\n")
+	if want := `The Git worktree and its branch stay on the host. To remove them too, use sandpit rm --worktree evil\x1bname.`; !strings.Contains(got, want) {
+		t.Errorf("lines of a sandbox with a worktree = %q, want %q", got, want)
+	}
 }
 
 // TestProgramEnv checks that the values of getenv replace NO_COLOR and TERM

@@ -63,6 +63,29 @@ func TestReviewDiff(t *testing.T) {
 	}
 }
 
+func TestReviewDiffClone(t *testing.T) {
+	h := newHarness(t, Options{})
+	h.fake.AddSandbox(api.Sandbox{Name: "cl", Agent: "shell", Mode: api.Clone, Workspace: ptr("/home/u/proj"),
+		Clone: &api.CloneInfo{Remote: "sandpit-cl", Ready: true}, SharedWith: &[]string{"other\x1b"}})
+	h.fake.SetReview("cl", api.ReviewDiff{
+		Clone:   &api.CloneDiff{Base: "aa", Head: "bb", Branch: ptr("main\x1b[2J"), Commits: 2, Uncommitted: true},
+		Changes: []api.ReviewChange{{Path: "a.txt", Kind: "modified"}},
+	}, reviewPatch)
+	var out reviewDiffOut
+	h.call("review_diff", map[string]any{"name": "cl"}, &out)
+	if c := out.Clone; c == nil || c.Base != "aa" || c.Head != "bb" || c.Commits != 2 || !c.Uncommitted || strings.Contains(c.Branch, "\x1b") {
+		t.Errorf("clone = %+v", out.Clone)
+	}
+	if out.Git != nil || out.Ignored != nil || len(out.Changes) != 1 {
+		t.Errorf("diff = %+v", out)
+	}
+	var sb sandboxDetail
+	h.call("sandbox_get", map[string]any{"name": "cl"}, &sb)
+	if len(sb.SharedWith) != 1 || strings.Contains(sb.SharedWith[0], "\x1b") {
+		t.Errorf("shared with %q", sb.SharedWith)
+	}
+}
+
 func TestReviewDiffLimits(t *testing.T) {
 	h := newHarness(t, Options{})
 	h.fake.AddSandbox(api.Sandbox{Name: "rv", Agent: "shell", Mode: api.Review, Workspace: ptr("/w"), Review: &api.ReviewInfo{}})

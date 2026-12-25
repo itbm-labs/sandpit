@@ -283,6 +283,9 @@ func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
 		lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(sb.Review.Pending, "change", "changes")))
 	}
 	lines = append(lines, cloneRemoveLines(sb)...)
+	if sb.Worktree != nil {
+		lines = append(lines, "The Git worktree and its branch stay on the host. To remove them too, use sandpit rm --worktree "+name+".")
+	}
 	return prompt{
 		question: "Remove the sandbox " + name + "?",
 		lines:    lines,

@@ -95,6 +95,24 @@ func TestDetail(t *testing.T) {
 	h.waitText("3 sandboxes, 1 running")
 }
 
+// TestDetailHostFolder checks the rows of a sandbox with a worktree that
+// another sandbox also uses.
+func TestDetailHostFolder(t *testing.T) {
+	h := newHarness(t)
+	h.addThree()
+	h.srv.Lock()
+	sb := h.srv.Sandboxes["id-claude-app"]
+	sb.Worktree = &api.WorktreeInfo{Repository: "/src/app", Branch: "feat/x\x1b[2J"}
+	sb.SharedWith = &[]string{"one", "two"}
+	h.srv.Unlock()
+	h.start()
+	h.waitReady()
+	h.press("enter")
+	h.waitText("> claude-app")
+	h.waitText(`branch feat/x\x1b[2J of /src/app`)
+	h.waitText("with one, two (the same folder)")
+}
+
 // TestDetailActions checks the keys of the Info part, and a sandbox that
 // goes away.
 func TestDetailActions(t *testing.T) {
