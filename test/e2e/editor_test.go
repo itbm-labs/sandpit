@@ -48,9 +48,8 @@ import (
 const (
 	vscodeCommit = "b26542a094470aaf60ce086474e7ff20588b3d0f"
 	// defaultVSCodeTemplate is Debian 13 slim. The digest is the one of
-	// the linux/amd64 image manifest, as for defaultDockerTemplate. On
-	// another platform, set SANDPIT_E2E_VSCODE_TEMPLATE.
-	defaultVSCodeTemplate = "debian:trixie-20261123-slim@sha256:ab3b3c8c5159eebfca4376430132d53c4d425f869c765ecbe47177a030da575d"
+	// the index, as for defaultDockerTemplate.
+	defaultVSCodeTemplate = "debian:trixie-20261123-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0"
 	// maxVSCodeDownload limits the size of the download.
 	maxVSCodeDownload = 512 << 20
 	// vscodeTimeout is the time for the download and for the start of the
@@ -410,6 +409,7 @@ func TestEditorOpenSSH(t *testing.T) {
 	// allow the hosts of the server download, else open shows the
 	// commands that allow them.
 	code, _ := editor.Lookup("code")
+	opened := 1
 	r = d.MustRun(t, "editor", "open", name, "--editor", "code")
 	if strings.Contains(r.Stderr, "Warning: the network policy of sandbox "+name) {
 		for _, cmd := range editor.AllowCommands(name, code.ServerHosts) {
@@ -419,6 +419,7 @@ func TestEditorOpenSSH(t *testing.T) {
 			d.MustRun(t, strings.Fields(strings.TrimPrefix(cmd, "sandpit "))...)
 		}
 		r = d.MustRun(t, "editor", "open", name, "--editor", "code")
+		opened++
 	}
 	if strings.Contains(r.Stderr, "Warning:") {
 		t.Errorf("editor open shows a warning when the policy allows the hosts:\n%s", r)
@@ -427,13 +428,13 @@ func TestEditorOpenSSH(t *testing.T) {
 		t.Errorf("editor open output has no %q:\n%s", want, r)
 	}
 	uri := "vscode-remote://ssh-remote+" + alias + *ep.Workdir
+	// Each editor program writes its line after open ends, so wait for all.
 	Poll(t, portTimeout, "the editor program", func() error {
-		if got := openedURIs(t, codeLog); len(got) == 0 || got[len(got)-1] != uri {
-			return fmt.Errorf("opened %q, want %s", got, uri)
+		if got := openedURIs(t, codeLog); len(got) != opened || got[len(got)-1] != uri {
+			return fmt.Errorf("opened %q, want %s %d times", got, uri, opened)
 		}
 		return nil
 	})
-	opened := len(openedURIs(t, codeLog))
 
 	// The key e of the dashboard does the same.
 	t.Run("tui", func(t *testing.T) {

@@ -96,10 +96,12 @@ type runtime struct {
 	// hmu guards hsess, the current helper session, or nil. The helper
 	// keeps one session, and a new session replaces the old one, so the
 	// helper calls of the daemon go on this session. hmu also guards
-	// stats, the stats call that is in progress, or nil.
-	hmu   sync.Mutex
-	hsess *helperproto.Session
-	stats *statsCall
+	// stats and guestStats, the stats calls to the helper and to the guest
+	// that are in progress, or nil.
+	hmu        sync.Mutex
+	hsess      *helperproto.Session
+	stats      *statsCall
+	guestStats *guestStatsCall
 
 	sessOnce sync.Once
 	stopOnce sync.Once
@@ -228,7 +230,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		Agent: sb.Agent, MCPToken: sb.MCPToken, NoMCP: !m.mcpGateway(sb), Traffic: &gateway.Traffic{}}
 	rt.ssh = newSSHRun(sb)
 	e.rt = rt
-	n := 5
+	n := 6
 	rt.guard = guard
 	if guard != nil {
 		n++
@@ -280,6 +282,7 @@ func (m *manager) startRuntime(e *entry, guard *guardRun) {
 		rt.goRun(rt.browserLoop)
 	}
 	rt.goRun(rt.fsLoop)
+	rt.goRun(rt.clockLoop)
 	limitedDone := make(chan struct{})
 	rt.goRun(func() {
 		defer close(limitedDone)
@@ -413,6 +416,7 @@ func (rt *runtime) stop(grace time.Duration) {
 func (rt *runtime) helperLoop() {
 	m := rt.m
 	backoff := m.backoffMin
+	lost := false // the helper was unreachable at the last look
 	for {
 		if rt.ctx.Err() != nil {
 			return
@@ -422,16 +426,23 @@ func (rt *runtime) helperLoop() {
 			return
 		}
 		if served {
-			backoff = m.backoffMin
+			backoff, lost = m.backoffMin, false
 		}
 		st, err := rt.drv.Status(rt.ctx, rt.id)
 		if rt.ctx.Err() != nil {
 			return
 		}
-		if err == nil && st.State != backend.StateRunning {
+		// A helper that ends removes its files shortly before its process
+		// ends. If its lock file still names it (DataLock.Clear failed), it
+		// looks unreachable then. So an unreachable helper gets a second
+		// look after the wait.
+		unreachable := err == nil && st.State == backend.StateRunning && st.Unreachable
+		if err == nil && st.State != backend.StateRunning || unreachable && lost {
+			// runtimeEnded stops an unreachable helper.
 			m.goBackground(func() { m.runtimeEnded(rt.e, rt, st) })
 			return
 		}
+		lost = unreachable
 		select {
 		case <-rt.ctx.Done():
 			return
@@ -545,7 +556,8 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, ended backend.Status) {
 		return
 	}
 	m.mu.Unlock()
-	if st, err := rt.drv.Status(m.ctx, rt.id); err == nil && st.State == backend.StateRunning {
+	sb, _ := m.snapshot(e)
+	if st, err := rt.drv.Status(m.ctx, rt.id); err == nil && st.State == backend.StateRunning && !m.stopUnreachable(m.ctx, rt.drv, sb, st) {
 		// The helper runs again: restart the sessions.
 		rt.stop(0)
 		m.mu.Lock()
@@ -562,7 +574,6 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, ended backend.Status) {
 	clear(e.execs)
 	m.mu.Unlock()
 	m.logBook(e).endRun()
-	sb, _ := m.snapshot(e)
 	reason, msg := endedBy(sb, ended)
 	m.log.Info("sandbox stopped", "sandbox", rt.name, "reason", msg)
 	m.update(e, func(s *Sandbox) {

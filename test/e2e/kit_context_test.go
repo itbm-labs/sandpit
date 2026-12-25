@@ -146,7 +146,7 @@ func TestKitContext(t *testing.T) {
 	base := templateImage(t, d)
 
 	// The host skill store.
-	store := t.TempDir()
+	store := realTempDir(t)
 	if err := os.Chmod(store, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ func TestKitContext(t *testing.T) {
 		wantClientErr(t, err, client.CodeInvalid, client.ReasonKitInvalid)
 
 		// A required skill with the name of an entry of the store.
-		taken := t.TempDir()
+		taken := realTempDir(t)
 		if err := os.Chmod(taken, 0o755); err != nil {
 			t.Fatal(err)
 		}

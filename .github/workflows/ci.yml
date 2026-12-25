@@ -5,9 +5,10 @@
 #
 # The macos job builds the macOS programs, runs the unit tests of the vz
 # backend, signs sandpit-vmm ad hoc with the virtualisation entitlement,
-# and runs the probe of the helper. The GitHub macOS runners are virtual
-# machines with no nested virtualisation, so the job cannot boot a VM.
-# e2e-vz.yml boots the vz backend on a self-hosted runner.
+# and runs the probe of the helper. It runs on an Apple silicon runner of
+# GitHub. These runners are virtual machines with no nested virtualisation,
+# so the job cannot boot a VM. The Intel runners of GitHub can: e2e-vz.yml
+# boots the vz backend there.
 #
 # The windows job builds the Windows programs on x64 and Arm64, and runs
 # the unit tests of the Windows code. The GitHub Windows runners have no
@@ -332,9 +333,9 @@ jobs:
             { echo "::error::sandpit-vmm does not have the virtualisation entitlement"; exit 1; }
 
       # The probe checks the entitlement, validates a test VM and applies
-      # the Seatbelt profile of the helper to itself. The runner has no
-      # nested virtualisation, so a refused test VM (config) is only a
-      # notice. The entitlement (vz) and the profile (seatbelt) must work.
+      # the Seatbelt profile of the helper to itself. This Apple silicon
+      # runner has no nested virtualisation, so a refused test VM (config)
+      # is only a notice. The entitlement (vz) and the profile (seatbelt) must work.
       # The kernel is a placeholder file with the magic number of an arm64
       # Linux kernel image: the probe does not boot it.
       - name: Probe the vz helper
@@ -728,8 +729,8 @@ jobs:
 
   # make sdk-check on macOS: the unit tests of the SDKs use the macOS
   # code, for example the check of the peer credentials of a Unix socket
-  # in the Python SDK. The GitHub macOS runners cannot run a sandbox, so
-  # the job has no end-to-end tests.
+  # in the Python SDK. The Apple silicon runners of GitHub cannot run a
+  # sandbox, so the job has no end-to-end tests.
   sdk-macos:
     name: SDKs on macOS
     if: >-

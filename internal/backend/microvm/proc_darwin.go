@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -33,9 +34,8 @@ const backendName = NameVZ
 // one microVM.
 const helperCommand = "vz"
 
-// kernelName is the guest kernel in LibDir: the uncompressed arm64 Linux
-// kernel image.
-const kernelName = "Image"
+// kernelName is the guest kernel in LibDir (see VZKernelName).
+var kernelName = VZKernelName(runtime.GOARCH)
 
 // startProcess starts sandpit-vmm with args in a new session. The output
 // goes to logf. With dieWithDaemon, the helper stops when the daemon ends:
@@ -108,6 +108,13 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 // isHelper tells if pid is a running "sandpit-vmm vz --config cfg".
 func isHelper(pid int, cfg string) bool { return helperproc.IsHelper(pid, helperCommand, cfg) }
 
+// helperRunDir returns the runtime folder of the running helper pid of
+// sandbox id, or "" when pid is no such helper. An earlier daemon can have
+// started it with another runtime folder than run.
+func helperRunDir(pid int, id, _ string) string {
+	return helperproc.RuntimeDirOf(pid, helperCommand, id)
+}
+
 // dialSocket connects to the Unix socket p. It does not follow a link.
 func dialSocket(ctx context.Context, p string) (net.Conn, error) {
 	return helperproc.DialUnixNoFollow(ctx, p)
@@ -135,9 +142,9 @@ func (d *driver) setVMM(vm *vmmconf.VM) error {
 }
 
 // findKernel finds the guest kernel: the setting microvm.kernel_path, else
-// Image in LibDir. It returns the real path.
+// kernelName in LibDir. It returns the real path.
 func (d *driver) findKernel() (string, error) {
-	return findLib("the guest kernel (Image)", d.settings().MicroVM.KernelPath, filepath.Join(d.libDir(), kernelName), "microvm.kernel_path")
+	return findLib("the guest kernel ("+kernelName+")", d.settings().MicroVM.KernelPath, filepath.Join(d.libDir(), kernelName), "microvm.kernel_path")
 }
 
 // findLib returns the real path of the file of the setting, else of the

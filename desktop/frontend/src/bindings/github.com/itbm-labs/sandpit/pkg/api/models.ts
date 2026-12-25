@@ -2239,8 +2239,9 @@ export interface Sandbox {
     "clone"?: CloneInfo | null;
 
     /**
-     * CpuUsageNs The CPU time that the sandbox used on the host since it started,
-     * in nanoseconds. Not set when the daemon cannot measure it.
+     * CpuUsageNs The CPU time that the sandbox used since it started, in
+     * nanoseconds. On vz and openvmm, the guest reports the time that
+     * its CPUs did work. Not set when the daemon cannot measure it.
      */
     "cpu_usage_ns"?: number | null;
     "created_at": string;
@@ -2315,7 +2316,11 @@ export interface Sandbox {
     "memory_kill"?: MemoryKill | null;
 
     /**
-     * MemoryUsageBytes The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
+     * MemoryUsageBytes The memory that the sandbox uses while it runs, in bytes. On
+     * gVisor and libkrun, this is the memory on the host. On vz and
+     * openvmm, the guest reports the memory that its programs use, and
+     * the microVM can use more memory on the host. Not set when the
+     * daemon cannot measure it.
      */
     "memory_usage_bytes"?: number | null;
 
