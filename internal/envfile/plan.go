@@ -457,7 +457,7 @@ func (it *Item) diffScopeMCP(ctx context.Context, c *client.Client, name string)
 
 // errAt returns an error of the file at the position of field.
 func (f *File) errAt(field, format string, args ...any) error {
-	return &Error{File: f.Path, Pos: f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)}
+	return newError(f.Path, f.posOf(field), field, format, args...)
 }
 
 // resolvePath returns the host path of a path in the file: "~" and "~/"

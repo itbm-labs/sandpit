@@ -35,6 +35,14 @@
 // exist, and secrets.custom defines custom secrets of the sandbox. Apply
 // asks for their values with Prompter.Secret.
 //
+// # The local file
+//
+// A file sandpit.local.yaml in the folder of sandpit.yaml holds the values
+// of one person. Load merges it with the shared file before the decode, so
+// all checks, the plan and the digest are of the merged file. An error
+// names the file that has the bad value. See LocalFileName for the merge
+// rules.
+//
 // # Plan and apply
 //
 // NewPlan compares the file with the daemon. It finds each sandbox by its
@@ -179,6 +187,9 @@ type File struct {
 	// Dir is the folder of the file. Relative paths in the file are
 	// relative to it.
 	Dir string `json:"-"`
+	// Local is the absolute path of the local file (LocalFileName) that
+	// Load merged. Empty means that there is none.
+	Local string `json:"-"`
 	// Version is the schema version. It must be 1.
 	Version int `json:"version"`
 	// Sandboxes are the entries, in the order of the file.
@@ -398,6 +409,18 @@ type MCPTools struct {
 type Pos struct {
 	Line int
 	Col  int
+	// File is the path of the local file (File.Local) when the position is
+	// in that file. Empty means the environment file itself.
+	File string
+}
+
+// newError returns an Error of the environment file, or of the local file
+// when p is in that file.
+func newError(file string, p Pos, field, format string, args ...any) *Error {
+	if p.File != "" {
+		file, p.File = p.File, ""
+	}
+	return &Error{File: file, Pos: p, Field: field, Msg: fmt.Sprintf(format, args...)}
 }
 
 // Error is an error of a file, at a position.

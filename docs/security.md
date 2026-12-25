@@ -521,8 +521,8 @@ Risks that stay:
 
 ## Environment files
 
-An agent in direct mode can change `sandpit.yaml` in the workspace. See
-[Trust and the plan](environment-files.md#trust-and-the-plan).
+An agent in direct mode can change `sandpit.yaml` and `sandpit.local.yaml`
+in the workspace. See [Trust and the plan](environment-files.md#trust-and-the-plan).
 
 - `sandpit env up` shows a plan and asks before it applies a file that is
   new or that changed after you accepted it.

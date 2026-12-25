@@ -2437,6 +2437,10 @@ Up looks for sandpit.yaml in the current folder, then in each parent
 folder. The search stops after the first folder that has .git, or at your
 home folder. Give another file with -f FILE.
 
+A file sandpit.local.yaml next to sandpit.yaml holds your own values, for
+example other host ports. Up and down merge it with sandpit.yaml. Do not
+add this file to version control.
+
 An agent in a sandbox can change the file. So up shows the plan and asks
 before it applies a file that is new, or that changed after you accepted
 it. A line of the plan that starts with ! widens what a sandbox can do.

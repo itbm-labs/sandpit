@@ -364,6 +364,9 @@ in the team can make the same sandboxes with one command.
 - The file holds no secret values. It can only name secrets. `env up`
   asks in the terminal for the value of each new custom secret of the
   file.
+- For your own values, for example another host port, write
+  `sandpit.local.yaml` next to the file. See
+  [Your own values](environment-files.md#your-own-values-in-sandpitlocalyaml).
 - `env up` asks again when the file changes. An agent in direct mode can
   change the file, so examine each new plan.
 - `sandpit env down --rm` removes the sandboxes and their disks.

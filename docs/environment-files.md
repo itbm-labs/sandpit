@@ -112,6 +112,56 @@ folder. The file must be a regular file of at most 256 KiB.
 Relative paths in the file start at the folder of the file. A path that
 starts with `~/` starts at your home folder.
 
+## Your own values in sandpit.local.yaml
+
+`sandpit.yaml` is for the team. Put your own values, for example another
+host port or more memory, in `sandpit.local.yaml` in the same folder. The
+file is optional. Do not add it to version control:
+
+```console
+$ echo sandpit.local.yaml >> .gitignore
+```
+
+The local file has the same keys as `sandpit.yaml`, but it needs only the
+values that are different. It does not need `version`:
+
+```yaml
+sandboxes:
+  web:
+    resources: {memory: 16GiB}
+    ports: ["18080:3000"]
+    env: {EDITOR: vim}
+```
+
+`sandpit env up` and `sandpit env down` merge the two files with these
+rules:
+
+| Value | What the merge does |
+| --- | --- |
+| A text, a number, `true` or `false` | The value of the local file replaces the value of `sandpit.yaml`. |
+| A map, for example `env`, `resources` or an entry of `sandboxes` | The merge goes key by key. A new key is added. So the local file can also have an entry that `sandpit.yaml` does not have. |
+| A list, for example `network.allow`, `shadows` or `setup` | The items of the local file come after the items of `sandpit.yaml`. An equal item is not added again. |
+| `ports` | A port of the local file replaces a port with the same guest port. It replaces a range only when it has all guest ports of the range. |
+| `mounts` | A mount of the local file replaces the mount with the same `target`. |
+| `agent_args`, `ssh_agent.keys` and `mcp` of an entry | The list of the local file replaces the list. |
+| `mcp.servers` | The merge finds a server by its `name`, and goes key by key. A list of the server in the local file replaces the list. |
+| A key with no value | It changes nothing. To give an empty text, write `""`. |
+
+- The local file cannot remove an item of a list or a key of a map.
+- Relative paths start at the folder of the files.
+- The CLI checks the merged values. An error names the file with the bad
+  value.
+- The trust and the plan are for the merged values. So `env up` also asks
+  after a change of the local file. The plan names the local file.
+- The CLI reads the local file only for a file with the name
+  `sandpit.yaml`, and also when you give that file with `-f`.
+- When Git tracks the local file, `env up` shows a warning. Then remove the
+  file from Git with `git rm --cached sandpit.local.yaml`. The file stays on
+  your disk.
+
+An agent in direct mode can write `sandpit.local.yaml` too, also when the
+file did not exist. Examine the plan before you accept it.
+
 ## The keys of the file
 
 The file is YAML. It has these keys at the top:
@@ -395,10 +445,10 @@ stderr, and escapes the control characters in it.
 ## Trust and the plan
 
 An agent in a sandbox in direct mode can change the files of the
-workspace, also `sandpit.yaml`. A changed file can, for example, allow a
-new host or forward your SSH agent. So `env up` shows the plan and asks
-before it applies a file that is new, or that changed after you accepted
-it. Examine the plan before you accept it.
+workspace, also `sandpit.yaml` and `sandpit.local.yaml`. A changed file
+can, for example, allow a new host or forward your SSH agent. So `env up`
+shows the plan and asks before it applies a file that is new, or that
+changed after you accepted it. Examine the plan before you accept it.
 
 The trust store `<config>/env-trust.json` keeps a digest for each file
 that you accepted (see [Configuration](configuration.md)):
@@ -407,10 +457,10 @@ that you accepted (see [Configuration](configuration.md)):
 {"version":1,"files":{"/home/me/src/my-app/sandpit.yaml":{"sha256":"sha256:...","trusted_at":"2026-12-13T10:00:00Z"}}}
 ```
 
-- The digest is of the decoded file and of the real host paths (after
-  symbolic links) of the workspaces and the mount sources. A change of a
-  comment or of the layout does not ask again. A changed symbolic link
-  asks again.
+- The digest is of the decoded file, with the values of
+  `sandpit.local.yaml`, and of the real host paths (after symbolic
+  links) of the workspaces and the mount sources. A change of a comment or
+  of the layout does not ask again. A changed symbolic link asks again.
 - When a real path changes after the plan, `env up` refuses to create the
   sandbox: "make the plan again and examine it".
 - The daemon reads the symbolic links again when it creates the sandbox.
@@ -583,9 +633,9 @@ it shows the table and the errors.
 
 | Item | Limit |
 | --- | --- |
-| Size of the file | 256 KiB |
+| Size of the file, and of `sandpit.local.yaml` | 256 KiB each |
 | YAML nesting | 32 levels |
-| Entries | 16 |
+| Entries, with the entries of `sandpit.local.yaml` | 16 |
 | Setup lines of an entry | 16, each at most 4 KiB |
 | Network rules of an entry (`allow`, `deny` and `http` together) | 256 |
 | `env` variables of an entry | 64 |

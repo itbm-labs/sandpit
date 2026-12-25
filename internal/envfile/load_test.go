@@ -123,11 +123,11 @@ func TestParseGood(t *testing.T) {
 	}
 	// The positions of the values, from 1.
 	for field, want := range map[string]Pos{
-		"version":                        {2, 10},
-		"sandboxes.web":                  {5, 5},
-		"sandboxes.web.ports[1]":         {19, 26},
-		"sandboxes.web.mounts[0].target": {13, 17},
-		"sandboxes.api.mode":             {44, 11},
+		"version":                        {Line: 2, Col: 10},
+		"sandboxes.web":                  {Line: 5, Col: 5},
+		"sandboxes.web.ports[1]":         {Line: 19, Col: 26},
+		"sandboxes.web.mounts[0].target": {Line: 13, Col: 17},
+		"sandboxes.api.mode":             {Line: 44, Col: 11},
 	} {
 		if got := f.Position(field); got != want {
 			t.Errorf("Position(%s) = %v, want %v", field, got, want)
@@ -443,7 +443,7 @@ func TestParseMCP(t *testing.T) {
 	if d := g.MCP.Servers[0].def(); d.Auth.Kind != mcpdef.AuthBearer {
 		t.Fatalf("auth %+v", d.Auth)
 	}
-	if got := f.Position("mcp.servers[2].args[1]"); got != (Pos{17, 32}) {
+	if got := f.Position("mcp.servers[2].args[1]"); got != (Pos{Line: 17, Col: 32}) {
 		t.Fatalf("position %v", got)
 	}
 }

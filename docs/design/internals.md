@@ -1559,6 +1559,12 @@ is [Templates](../templates.md).
   daemon. The file cannot run a command on the host or hold a secret
   value. The user guide is
   [Environment files](../environment-files.md).
+- `sandpit.local.yaml` next to the file has the values of one person.
+  `envfile.ParseWithLocal` merges the YAML trees of the two files before
+  the strict decode. So each check, the plan and the digest are of the
+  merged file, and each error has the position in the file with the bad
+  value. The CLI asks Git if it tracks the local file, with the hooks, the
+  file system monitor and each transport off.
 - An agent can change the file in a direct-mode sandbox. So the CLI shows
   the plan and asks the user before the first apply of a file, and each
   time the file changes. `env-trust.json` in the config folder keeps the

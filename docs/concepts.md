@@ -264,6 +264,8 @@ it in the folder of the project, and add it to version control.
   rules, published ports, secret names and setup commands.
 - The file holds no secret values, and it cannot run a command on the
   host.
+- `sandpit.local.yaml` in the same folder has your own values. Do not add
+  it to version control.
 - `env up` shows a plan and asks before it applies a file that is new or
   that changed. An agent in direct mode can change the file, so examine
   the plan.

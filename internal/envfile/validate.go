@@ -81,7 +81,7 @@ func (v *validator) add(field, format string, args ...any) {
 	if len(v.errs) >= maxErrors {
 		return
 	}
-	v.errs = append(v.errs, &Error{File: v.f.Path, Pos: v.f.posOf(field), Field: field, Msg: fmt.Sprintf(format, args...)})
+	v.errs = append(v.errs, newError(v.f.Path, v.f.posOf(field), field, format, args...))
 }
 
 // posOf returns the position of a field. For a field that the file does
