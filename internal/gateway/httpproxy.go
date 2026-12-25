@@ -118,9 +118,9 @@ type reqInfo struct {
 	upgraded atomic.Bool
 	// oauth tells that the OAuth endpoints handled the request.
 	oauth atomic.Bool
-	// credNote tells what a server or a credential helper did with a
-	// credential of the request, for the record.
-	credNote string
+	// note tells what a server or a credential helper did with a
+	// credential of the request, and why the request failed, for the record.
+	note string
 }
 
 func (ri *reqInfo) setMisuse(m *credentials.Misuse) {
@@ -156,13 +156,13 @@ func sentence(t string) string {
 	return cleanText(strings.ToUpper(t[:1])+t[1:]+".", 600)
 }
 
-// addCredNote adds a sentence about a credential to the record.
-func (ri *reqInfo) addCredNote(s string) {
+// addNote adds a sentence about a credential or a failure to the record.
+func (ri *reqInfo) addNote(s string) {
 	if s == "" {
 		return
 	}
 	ri.mu.Lock()
-	ri.credNote += " " + s
+	ri.note += " " + s
 	ri.mu.Unlock()
 }
 
@@ -437,7 +437,7 @@ func (rt roundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 			p.f.log.Debug("gateway: credentials written", "host", ri.u.label(), "headers", names)
 		}
 		if vals.OwnKeyRemoved() {
-			ri.addCredNote(ownKeyNote)
+			ri.addNote(ownKeyNote)
 		}
 		if req.Body != nil && req.Body != http.NoBody {
 			req.Body = &misuseBody{ReadCloser: req.Body, ri: ri}
@@ -529,7 +529,7 @@ func (p *httpProxy) sendWithCreds(req *http.Request, ri *reqInfo, vals *credenti
 		return p.send(req, ri, vals)
 	}
 	if vals.DropForGitRead(req) {
-		ri.addCredNote(gitDropNote)
+		ri.addNote(gitDropNote)
 	}
 	resp, err := p.send(req, ri, vals)
 	if err != nil {
@@ -537,7 +537,7 @@ func (p *httpProxy) sendWithCreds(req *http.Request, ri *reqInfo, vals *credenti
 	}
 	// The note of the answer ends with a command, so it is the last note.
 	note := vals.Answered(resp, ri.credHost)
-	defer func() { ri.addCredNote(note) }()
+	defer func() { ri.addNote(note) }()
 	if resp.StatusCode != http.StatusUnauthorized {
 		return resp, nil
 	}
@@ -554,7 +554,7 @@ func (p *httpProxy) sendWithCreds(req *http.Request, ri *reqInfo, vals *credenti
 		return resp, nil
 	}
 	_ = resp.Body.Close()
-	ri.addCredNote(gitRetryNote)
+	ri.addNote(gitRetryNote)
 	return second, nil
 }
 
@@ -822,7 +822,7 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 	if errors.As(err, &he) {
 		text := cleanText(he.Error(), 300)
 		if ri != nil {
-			ri.addCredNote(strings.ToUpper(text[:1]) + text[1:] + ".")
+			ri.addNote(strings.ToUpper(text[:1]) + text[1:] + ".")
 		}
 		// The helper store logs the error and sends the alert.
 		p.f.log.Debug("gateway: a credential helper failed, so the request fails", "host", hostLabel(ri), "scope", he.Scope, "name", he.Name, "helper", he.Helper)
@@ -852,7 +852,12 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 		w.WriteHeader(http.StatusBadGateway)
 		return
 	}
-	msg := "Sandpit gateway: the request to the upstream server failed: " + cleanText(err.Error(), 300) + "\n"
+	text := cleanText(err.Error(), 300)
+	if ri != nil {
+		// The record of the request then tells the cause of the status 502.
+		ri.addNote("The request to the upstream server failed: " + text)
+	}
+	msg := "Sandpit gateway: the request to the upstream server failed: " + text + "\n"
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(msg)))
 	w.WriteHeader(http.StatusBadGateway)
@@ -1240,8 +1245,8 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if ri.scrubE != nil {
 			rec.Reason = cleanText(rec.Reason+" "+ri.scrubE.Error(), 1000)
 		}
-		if ri.credNote != "" {
-			rec.Reason = cleanText(rec.Reason+ri.credNote, 1000)
+		if ri.note != "" {
+			rec.Reason = cleanText(rec.Reason+ri.note, 1000)
 		}
 		ri.mu.Unlock()
 		rec.Status = cw.status

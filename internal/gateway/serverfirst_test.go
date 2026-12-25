@@ -235,6 +235,10 @@ func TestSilentGuestFailedDial(t *testing.T) {
 				t.Errorf("%d dials after request %d, want %d", n, i+1, want)
 			}
 		}
+		// The record of each request tells why it failed.
+		h.waitRecord("HTTP", func(r audit.Record) bool {
+			return r.Host == "plain.example" && r.Status == http.StatusBadGateway && strings.Contains(r.Reason, ". The request to the upstream server failed: ")
+		})
 	})
 	t.Run("raw", func(t *testing.T) {
 		conn := h.open(ipDB + ":3306")
