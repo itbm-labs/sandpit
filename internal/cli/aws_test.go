@@ -57,7 +57,7 @@ func withAWS(h *harness) {
 	defer h.srv.Unlock()
 	h.srv.Services = append(h.srv.Services, api.Service{
 		Name: "aws", Env: []string{"AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"},
-		Hosts: []string{"bedrock-runtime.*.amazonaws.com"}, Injection: ptr("sigv4"), Phase: 2, Available: ptr(true),
+		Hosts: []string{"bedrock-runtime.*.amazonaws.com"}, Injection: ptr("sigv4"), Available: ptr(true),
 	})
 }
 

@@ -21,6 +21,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
+//lint:file-ignore SA1019 The gateway passes the roots and the sampling of MCP on while the go-sdk has them.
+
 // Guest sessions.
 //
 // A guest client that starts with the initialize handshake gets a

@@ -279,7 +279,7 @@ func TestWatchCloseAndLimit(t *testing.T) {
 }
 
 func TestJSONStringLen(t *testing.T) {
-	cases := []string{"", "a/b", `"\`, "\n\r\t\b\f", "\x01\x1f", "<>&", "  ", "é漢字🙂", "‧‪"}
+	cases := []string{"", "a/b", `"\`, "\n\r\t\b\f", "\x01\x1f", "<>&", "  ", "é漢字🙂", "‧\u202a"}
 	r := rand.New(rand.NewPCG(1, 2))
 	alphabet := []rune{'a', '/', '"', '\\', '\n', 0x01, '<', '&', 'é', 0x2028, 0x2029, '🙂', 0x7f}
 	for i := 0; i < 500; i++ {

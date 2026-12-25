@@ -71,7 +71,7 @@ func FuzzStatusFromProto(f *testing.F) {
 
 	f.Add(int32(1), int64(10), int64(11), int64(1700000000000000000), "running", true, true)
 	f.Add(int32(2), int64(0), int64(0), int64(0), "", false, false)
-	f.Add(int32(0), int64(-1), int64(5), int64(-5), "x\x1b[31m‮\xff", true, false)
+	f.Add(int32(0), int64(-1), int64(5), int64(-5), "x\x1b[31m\u202e\xff", true, false)
 	f.Add(int32(99), int64(1)<<40, int64(1)<<62, int64(1)<<62, strings.Repeat("m", driverplugin.MaxText+10), false, true)
 	f.Fuzz(func(t *testing.T, state int32, helper, guest, started int64, message string, limits, limitOn bool) {
 		mu.Lock()

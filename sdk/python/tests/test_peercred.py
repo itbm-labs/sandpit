@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from conftest import TestServer, json_answer
-from sandpit import (
+from sandpit_sdk import (
     Client,
     ForeignDaemonError,
     PathEnv,
@@ -146,7 +146,7 @@ def test_client_refuses_a_daemon_of_another_user(nobody_server: tuple[subprocess
 async def test_async_client_refuses_a_daemon_of_another_user(
     nobody_server: tuple[subprocess.Popen[str], str],
 ) -> None:
-    from sandpit import AsyncClient
+    from sandpit_sdk import AsyncClient
 
     proc, path = nobody_server
     async with AsyncClient(f"unix://{path}", token="sandpit_secret_token") as c:
@@ -158,7 +158,7 @@ async def test_async_client_refuses_a_daemon_of_another_user(
 
 
 def test_socket_path_with_no_daemon(tmp_path: Path) -> None:
-    from sandpit import UnreachableError
+    from sandpit_sdk import UnreachableError
 
     with Client(f"unix://{tmp_path / 'none.sock'}") as c, pytest.raises(UnreachableError) as info:
         c.health()

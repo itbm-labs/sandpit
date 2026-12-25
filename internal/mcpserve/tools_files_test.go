@@ -260,8 +260,8 @@ func TestCheckGuestPath(t *testing.T) {
 func TestErrorTextIsClean(t *testing.T) {
 	h := newHarness(t, Options{})
 	h.addRunning("sb")
-	msg := h.callErr("file_read", map[string]any{"name": "sb", "path": "/a\nb\x1b[2J‮c"})
-	if !strings.Contains(msg, "no such file") || strings.ContainsAny(msg, "\n\x1b‮") {
+	msg := h.callErr("file_read", map[string]any{"name": "sb", "path": "/a\nb\x1b[2J\u202ec"})
+	if !strings.Contains(msg, "no such file") || strings.ContainsAny(msg, "\n\x1b\u202e") {
 		t.Errorf("error = %q", msg)
 	}
 }

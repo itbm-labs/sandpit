@@ -261,7 +261,7 @@ func TestLockFiles(t *testing.T) {
 	}
 }
 
-func TestPhase2Paths(t *testing.T) {
+func TestCustomSecretsAndDisksPaths(t *testing.T) {
 	p := Paths{ConfigDir: "/c", DataDir: "/d/", StateDir: "/s", RuntimeDir: "/r"}
 	for _, tc := range []struct{ name, got, want string }{
 		{"CustomSecretsFile", p.CustomSecretsFile(), "/c/custom-secrets.json"},
@@ -275,7 +275,7 @@ func TestPhase2Paths(t *testing.T) {
 
 // The new files follow the folders of Default: the XDG variables, then
 // the SANDPIT_*_DIR overrides.
-func TestPhase2PathsDefault(t *testing.T) {
+func TestCustomSecretsAndDisksPathsDefault(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	for _, k := range []string{"SANDPIT_CONFIG_DIR", "SANDPIT_DATA_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME"} {

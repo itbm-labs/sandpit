@@ -1192,7 +1192,7 @@ func FuzzParseStatePorts(f *testing.F) {
 func FuzzForwardErrorText(f *testing.F) {
 	f.Add("connect to port 3000 in the guest: connection refused")
 	f.Add("unknown operation \"port.forward\"")
-	f.Add("\x1b[2J‮" + strings.Repeat("x", 1000))
+	f.Add("\x1b[2J\u202e" + strings.Repeat("x", 1000))
 	f.Fuzz(func(t *testing.T, text string) {
 		if text == "" {
 			// An empty forwardFail means no error in the fake guest.

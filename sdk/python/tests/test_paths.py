@@ -12,7 +12,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from conftest import TS_TESTDATA
-from sandpit import (
+from sandpit_sdk import (
     PIPE_PREFIX,
     DaemonHost,
     PathEnv,

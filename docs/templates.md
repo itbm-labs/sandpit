@@ -428,6 +428,9 @@ To make a template from the changes on the disk of a sandbox, use
 `sandpit template save`. See
 [Save a sandbox as a template](#save-a-sandbox-as-a-template).
 
+For a complete example, see
+[examples/custom-template](../examples/custom-template/README.md).
+
 ### Rules for a custom template
 
 - Start from `ghcr.io/itbm-labs/sandpit/base:1`, or make sure that the image has a

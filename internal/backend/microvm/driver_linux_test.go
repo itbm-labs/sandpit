@@ -1024,6 +1024,9 @@ func TestRecover(t *testing.T) {
 		t.Fatal(err)
 	}
 	st1, _ := d.Status(ctx, testID)
+	d.mu.Lock()
+	c := d.children[testID]
+	d.mu.Unlock()
 	d2, err := newDriver(d.opts)
 	if err != nil {
 		t.Fatal(err)
@@ -1042,6 +1045,14 @@ func TestRecover(t *testing.T) {
 	}
 	if st, _ := d2.Status(ctx, testID); st.State != backend.StateStopped {
 		t.Errorf("Status after Stop = %+v", st)
+	}
+	// The first driver is the parent of the helper, so it knows the end of
+	// the helper when its Wait returns. The new driver sees the ended process
+	// before that.
+	select {
+	case <-c.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first driver does not know that the helper ended")
 	}
 	if st, _ := d.Status(ctx, testID); st.State != backend.StateStopped {
 		t.Errorf("Status of the first driver after Stop = %+v", st)

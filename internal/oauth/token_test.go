@@ -341,7 +341,7 @@ func TestTokenLongAccount(t *testing.T) {
 		strings.Repeat("x", 600),
 		strings.Repeat("é", 300),
 		strings.Repeat("x", 511) + strings.Repeat("é", 50),
-		strings.Repeat("‮", 200) + strings.Repeat("y", 400),
+		strings.Repeat("\u202e", 200) + strings.Repeat("y", 400),
 	} {
 		body := `{"access_token":"at","expires_in":60,"account":{"uuid":"u","email_address":"` + long + `"},"organization":{"uuid":"o","name":"` + long + `"}}`
 		r, err := ParseTokenResponse([]byte(body))

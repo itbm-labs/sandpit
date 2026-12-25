@@ -1247,23 +1247,25 @@ The organisation policy can turn import-env off (secrets.import_env: off).`,
 	return cmd
 }
 
-// serviceAvailable tells if the daemon supports the service. A daemon that
-// does not send the available field supports only the phase 1 services.
+// serviceAvailable tells if the daemon supports the service. The field is
+// optional. A daemon that does not send it lists only services that it
+// supports.
 func serviceAvailable(s api.Service) bool {
-	if s.Available != nil {
-		return *s.Available
-	}
-	return s.Phase <= 1
+	return s.Available == nil || *s.Available
 }
 
 func (a *app) servicesCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "services",
 		Short: "List the built-in credential services",
-		Long: `Services lists the built-in credential services of the daemon. The PHASE
-column shows the phase of the Sandpit plan that added each service. The
-AVAILABLE column shows "yes" for a service that you can use now. It shows
-"later" for a service that the daemon does not support. Only a later
+		Long: `Services lists the built-in credential services of the daemon.
+
+The VARIABLES column shows the guest variables that get the placeholder of
+the secret. The HOSTS column shows the hosts that get the real value. The
+INJECTION column shows how the gateway writes the value into a request.
+
+The AVAILABLE column shows "yes" for a service that you can use now. It
+shows "later" for a service that the daemon does not support. Only a later
 version of Sandpit can use that service. You cannot set a secret for it.
 
 The LOGIN column shows the methods of the OAuth login of a service, for
@@ -1288,7 +1290,7 @@ a token.`,
 				}
 				return nil
 			}
-			t := newTable(a.out, "NAME", "VARIABLES", "HOSTS", "INJECTION", "PHASE", "AVAILABLE", "LOGIN")
+			t := newTable(a.out, "NAME", "VARIABLES", "HOSTS", "INJECTION", "AVAILABLE", "LOGIN")
 			for _, s := range list {
 				avail := "later"
 				if serviceAvailable(s) {
@@ -1300,7 +1302,7 @@ a token.`,
 						login = append(login, string(m))
 					}
 				}
-				t.row(s.Name, strings.Join(s.Env, ","), strings.Join(s.Hosts, ","), str(s.Injection), fmt.Sprint(s.Phase), avail, strings.Join(login, ","))
+				t.row(s.Name, strings.Join(s.Env, ","), strings.Join(s.Hosts, ","), str(s.Injection), avail, strings.Join(login, ","))
 			}
 			return t.flush()
 		},
