@@ -93,8 +93,13 @@ func (m *manager) dialPort(ctx context.Context, key string, port uint16) (portfw
 		done()
 	})
 	// The end of the runtime ends the stream of the guest too. This also
-	// ends a stream that a guest agent keeps.
-	c.stop = context.AfterFunc(rt.ctx, func() { _ = g.Close() })
+	// ends a stream that a guest agent keeps. The connection gives its place
+	// back here, because a client that does not read can delay the Close, and
+	// the sandbox would stay in use after its next start.
+	c.stop = context.AfterFunc(rt.ctx, func() {
+		_ = g.Close()
+		c.done()
+	})
 	return c, nil
 }
 

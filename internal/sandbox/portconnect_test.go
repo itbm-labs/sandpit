@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
@@ -86,6 +87,41 @@ func TestDialPort(t *testing.T) {
 	_, err = te.m.DialPort(ctx, sb.Name, 3000)
 	wantErr(err, CodeConflict, "")
 	wantErr(te.m.CheckPortConnect(ctx, sb.Name), CodeConflict, "")
+}
+
+// A client that does not close its connection, for example because it does not
+// read, must not keep the sandbox in use after a stop.
+func TestDialPortStopEndsUse(t *testing.T) {
+	te := newTestEnv(t)
+	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "web"), Start: true})
+	ctx := context.Background()
+	c, err := te.m.DialPort(ctx, sb.Name, 3000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := te.m.impl
+	e, xerr := m.lookup(sb.Name)
+	if xerr != nil {
+		t.Fatal(xerr)
+	}
+	users := func() int {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return e.users
+	}
+	if n := users(); n != 1 {
+		t.Errorf("%d users with an open connection, want 1", n)
+	}
+	te.mustOp(te.m.Stop(ctx, sb.Name, 0))
+	for end := time.Now().Add(10 * time.Second); users() != 0; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatalf("%d users after the stop, want 0", users())
+		}
+	}
+	c.Close()
+	if n := users(); n != 0 {
+		t.Errorf("%d users after the Close, want 0", n)
+	}
 }
 
 // An old guest agent cannot forward ports.
