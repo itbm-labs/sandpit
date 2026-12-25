@@ -18,9 +18,17 @@
 # The guest job calls guest.yml, which builds the guest artefacts on a
 # GitHub Linux runner or takes them from its cache.
 #
-# The tests run in shards: each shard runs each N-th test. An empty run input
-# runs all tests but the end-to-end tests of the SDKs (TestSDK*), which need
-# npm and Python on the runner.
+# The Intel runners are virtual machines too, and such a Mac stops after some
+# VM starts. The job then ends with no result: "The hosted runner lost
+# communication with the server". A small program that uses only
+# Virtualization.framework stops the runner in the same way, after 22 to 35
+# starts. So the tests run in rounds (e2e-vz-round.yml): each Mac runs a few
+# tests, and the tests that got no result run again in the next round in
+# smaller groups. A test that failed does not run again. The last job reads
+# all results. test/vzshard has the program that does this.
+#
+# An empty run input runs all tests but the end-to-end tests of the SDKs
+# (TestSDK*), which need npm and Python on the runner.
 #
 # The actions are pinned to full commit SHAs. Dependabot updates them.
 
@@ -40,7 +48,8 @@ on:
       - "packaging/guest/**"
       - "packaging/macos/**"
       - "test/e2e/**"
-      - ".github/workflows/e2e-vz.yml"
+      - "test/vzshard/**"
+      - ".github/workflows/e2e-vz*.yml"
   pull_request:
     paths:
       - "go.mod"
@@ -54,7 +63,8 @@ on:
       - "internal/**/*_darwin*.go"
       - "packaging/guest/**"
       - "packaging/macos/**"
-      - ".github/workflows/e2e-vz.yml"
+      - "test/vzshard/**"
+      - ".github/workflows/e2e-vz*.yml"
   workflow_dispatch:
     inputs:
       run:
@@ -82,25 +92,15 @@ jobs:
     name: Guest artefacts
     uses: ./.github/workflows/guest.yml
 
-  e2e-vz:
-    name: End-to-end tests (vz, ${{ matrix.shard }}/4)
+  build:
+    name: Programs for macOS
     needs: guest
     # The job needs only the artefacts of its own architecture, so a failed
     # build of the other one or a failed smoke test does not stop it. When
     # the build of its architecture fails, the download fails.
     if: ${{ !cancelled() }}
     runs-on: ${{ fromJSON(inputs.runner == 'self-hosted' && '["self-hosted","macOS","ARM64"]' || format('["{0}"]', inputs.runner || 'macos-15-intel')) }}
-    timeout-minutes: 100
-    strategy:
-      fail-fast: false
-      # A self-hosted Mac runs one shard at a time.
-      max-parallel: ${{ inputs.runner == 'self-hosted' && 1 || 4 }}
-      matrix:
-        shard: [1, 2, 3, 4]
-    env:
-      # The daemons make Unix sockets in temporary folders. A socket path
-      # has at most 104 bytes on macOS, and the default TMPDIR is long.
-      TMPDIR: /tmp
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,38 +157,105 @@ jobs:
           sys.exit(1 if bad else 0)
           PY
 
-      - name: Run the end-to-end tests
+      - name: Build the test program and list the tests
         env:
-          # All test sandboxes are microVMs of the vz backend.
-          SANDPIT_E2E_BACKEND: vz
-          # A missing backend fails the run. Without it, the tests skip.
-          SANDPIT_E2E_REQUIRE: "1"
-          SANDPIT_E2E_SSHD: /usr/sbin/sshd
           RUN: ${{ inputs.run }}
-          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          go test -c -tags e2e -o "$RUNNER_TEMP/e2e.test" ./test/e2e
-          cd test/e2e
+          cd "$RUNNER_TEMP"
+          go build -C "$GITHUB_WORKSPACE" -o "$RUNNER_TEMP/vzshard" ./test/vzshard
+          go test -C "$GITHUB_WORKSPACE" -c -tags e2e -o "$RUNNER_TEMP/e2e.test" ./test/e2e
           # An empty RUN leaves out the tests of the SDKs (see the top of
-          # this file). awk takes each fourth test for this shard.
-          tests="$("$RUNNER_TEMP/e2e.test" -test.list "${RUN:-.}" | grep '^Test' |
-            { if [ -n "$RUN" ]; then cat; else grep -v '^TestSDK'; fi; } |
-            awk -v s="$SHARD" 'NR % 4 == s % 4' | paste -sd '|' -)"
-          if [ -z "$tests" ]; then echo "no tests in this shard"; exit 0; fi
-          "$RUNNER_TEMP/e2e.test" -test.v -test.count=1 -test.timeout 85m -test.run "^($tests)\$"
+          # this file).
+          (cd "$GITHUB_WORKSPACE/test/e2e" && "$RUNNER_TEMP/e2e.test" -test.list "${RUN:-.}") | grep '^Test' |
+            { if [ -n "$RUN" ]; then cat; else grep -v '^TestSDK'; fi; } > tests.txt ||
+            { echo "::error::the pattern matches no test"; exit 1; }
+          wc -l tests.txt
+          # The tarball keeps the modes of the files.
+          COPYFILE_DISABLE=1 tar -czf programs.tar.gz e2e.test vzshard "sandpit/$(basename "$SANDPIT_E2E_BIN")"
 
-      # The helper of a sandbox keeps running when its daemon stops, and it
-      # has a clean environment, so the orphan clean-up of the runner does
-      # not find it. A self-hosted runner keeps its processes between runs.
-      # This step stops each program of this run that still runs, for
-      # example after a failed test. The VM of a helper stops with it.
-      - name: Stop the programs of the run
-        if: always()
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-vz-programs
+          path: ${{ runner.temp }}/programs.tar.gz
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-vz-tests
+          path: ${{ runner.temp }}/tests.txt
+          retention-days: 3
+          overwrite: true
+
+  # A self-hosted Mac does not stop, so it runs all tests in one group.
+  round-1:
+    name: Round 1
+    needs: build
+    # A job that a job skipped makes the jobs after it skip too, so each
+    # round has its own condition.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    uses: ./.github/workflows/e2e-vz-round.yml
+    with:
+      round: 1
+      runner: ${{ inputs.runner || 'macos-15-intel' }}
+      size: ${{ inputs.runner != 'self-hosted' && 8 || 0 }}
+
+  round-2:
+    name: Round 2
+    needs: [build, round-1]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    uses: ./.github/workflows/e2e-vz-round.yml
+    with:
+      round: 2
+      runner: ${{ inputs.runner || 'macos-15-intel' }}
+      size: ${{ inputs.runner != 'self-hosted' && 4 || 0 }}
+
+  round-3:
+    name: Round 3
+    needs: [build, round-2]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    uses: ./.github/workflows/e2e-vz-round.yml
+    with:
+      round: 3
+      runner: ${{ inputs.runner || 'macos-15-intel' }}
+      size: ${{ inputs.runner != 'self-hosted' && 2 || 0 }}
+
+  round-4:
+    name: Round 4
+    needs: [build, round-3]
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    uses: ./.github/workflows/e2e-vz-round.yml
+    with:
+      round: 4
+      runner: ${{ inputs.runner || 'macos-15-intel' }}
+      size: 1
+
+  result:
+    name: End-to-end tests (vz)
+    needs: [build, round-1, round-2, round-3, round-4]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: The programs exist
+        env:
+          BUILD: ${{ needs.build.result }}
         run: |
-          [ -n "${SANDPIT_E2E_BIN:-}" ] || exit 0
-          for dir in "$SANDPIT_E2E_BIN" "$(cd "$SANDPIT_E2E_BIN" 2>/dev/null && pwd -P)"; do
-            if [ -n "$dir" ]; then
-              pkill -9 -f -- "^$dir/" || true
-            fi
-          done
+          [ "$BUILD" = success ] || { echo "::error::the job 'Programs for macOS' ended with: $BUILD"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: e2e-vz-tests
+          path: ${{ runner.temp }}/tests
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: e2e-vz-results-*
+          path: ${{ runner.temp }}/results
+      - name: Report
+        run: go run ./test/vzshard report -tests "$RUNNER_TEMP/tests/tests.txt" -results "$RUNNER_TEMP/results"

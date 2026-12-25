@@ -515,6 +515,29 @@ Some tests need more than a gVisor host:
   unit tests. To run the end-to-end tests on Apple silicon, use your own
   Mac, or start `e2e-vz.yml` with a self-hosted runner.
 
+#### The end-to-end tests on a Mac
+
+The Intel runners of GitHub are virtual machines too. Such a Mac stops after
+some VM starts: after about 17 VMs of Sandpit, and earlier when two VMs run
+at the same time. The job then waits for its time limit and ends with no log.
+A small program that uses only Virtualization.framework stops the runner in
+the same way, after 22 to 35 VM starts, so Sandpit cannot prevent this. We
+know no such problem on a real Mac.
+
+For this reason, `e2e-vz.yml` runs the tests in rounds, with the program
+`test/vzshard`:
+
+- In a round, each Mac runs a few tests: at most eight in the first round,
+  then four, two and one. A Mac starts no more tests after 10 VMs.
+- A Mac uploads its results at the end. The tests of a Mac that stopped have
+  no result, so they run again in the next round.
+- A test that failed does not run again.
+- The last job, `End-to-end tests (vz)`, writes a summary with the failed
+  tests and the tests with no result. It fails when a test failed, or when
+  more than 10 % of the tests have no result.
+
+A self-hosted Mac runs all tests in one group.
+
 ### Test the phase 3 features
 
 This table tells which tests cover each feature of phase 3. The unit tests
@@ -864,7 +887,7 @@ commit SHAs.
 | `ci.yml` | End-to-end tests (libkrun) | The whole end-to-end suite with `SANDPIT_E2E_BACKEND=libkrun` on `ubuntu-26.04` with `/dev/kvm`, with the amd64 guest artefacts in `/usr/lib/sandpit`. It also installs `runsc`, `uidmap` and subordinate IDs, because `sandpit doctor` checks them. It leaves out the end-to-end tests of the SDKs. The test timeout is 100 minutes. |
 | `guest.yml` | Build | Builds the guest artefacts for amd64 and arm64 with the scripts in `packaging/guest`, or gets them from the cache. The cache key is a hash of the inputs. |
 | `guest.yml` | KVM smoke test (amd64) | Boots the guest kernel in the libkrun helper (`TestKVMSmoke` and the real-library tests of `internal/vmm`). Then it boots sandboxes in the microVM driver: the `TestKVM` tests of `internal/backend/microvm`, for example the review overlay (`TestKVMReviewOverlay`) and the export VM (`TestKVMExportVM`). It shows the seccomp and Landlock records of the jail. |
-| `e2e-vz.yml` | End-to-end tests (vz, 1/4 to 4/4) | Pushes to `main` and pull requests that change the vz backend or its packaging: the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on an Intel macOS runner of GitHub (`macos-15-intel`), in four parts at the same time. It leaves out the end-to-end tests of the SDKs. On a manual run, the input `run` is a `-run` pattern, and the input `runner` selects the runner. For Apple silicon, select `self-hosted`: a Mac with the labels `self-hosted`, `macOS` and `ARM64`. At the end, the job stops each program of the run that still runs, because the helper of a sandbox keeps running when the daemon stops. A pull request never uses the self-hosted runner. |
+| `e2e-vz.yml` | Programs for macOS, Round 1 to Round 4, End-to-end tests (vz) | Pushes to `main` and pull requests that change the vz backend or its packaging: the end-to-end tests with `SANDPIT_E2E_BACKEND=vz` on Intel macOS runners of GitHub (`macos-15-intel`). It leaves out the end-to-end tests of the SDKs. The first job builds the programs. Each round (`e2e-vz-round.yml`) runs the tests that have no result yet in small groups, one group on each Mac. The last job reads all results: see [The end-to-end tests on a Mac](#the-end-to-end-tests-on-a-mac). On a manual run, the input `run` is a `-run` pattern, and the input `runner` selects the runner. For Apple silicon, select `self-hosted`: a Mac with the labels `self-hosted`, `macOS` and `ARM64`. At the end, each job stops the programs of the run that still run, because the helper of a sandbox keeps running when the daemon stops. A pull request never uses the self-hosted runner. |
 | `bench.yml` | Benchmarks | Each week and on a manual run: `make bench` on gVisor and on libkrun. It never runs for a pull request. See [Benchmarks](#benchmarks). |
 | `templates.yml` | Build all templates | Pull requests only: builds the base template and all agent templates with `templates/docker-bake.hcl`. It pushes no image. |
 | `templates.yml` | Build base | On `main`, each week and on a manual run: builds, pushes and signs the base template. When the repository cannot push to the registry (see `GHCR_TOKEN` in the table below), the job only builds the template and shows a warning. |

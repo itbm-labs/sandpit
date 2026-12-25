@@ -2887,8 +2887,9 @@ the same rule:
 - The tests of `internal/vmm/vz` use a fake VMM, so they also run on
   Linux. The `macos` job runs them on macOS, with the Seatbelt profile in
   a child process. `e2e-vz.yml` runs the end-to-end tests with
-  `SANDPIT_E2E_BACKEND=vz` on four Intel macOS runners, or on a self-hosted
-  Mac.
+  `SANDPIT_E2E_BACKEND=vz` in small groups on Intel macOS runners, or on a
+  self-hosted Mac (see
+  [The end-to-end tests on a Mac](../../CONTRIBUTING.md#the-end-to-end-tests-on-a-mac)).
 - `TestKVMReviewOverlay` and `TestKVMExportVM` (package
   `backend/microvm`) boot libkrun VMs for the review overlay and the
   export VM. They run only with `SANDPIT_TEST_KVM_SMOKE=1` and the real
