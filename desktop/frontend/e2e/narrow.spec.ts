@@ -96,6 +96,30 @@ test("long names stay whole, and do not break the buttons of a row", async ({ pa
   expect((await agent.boundingBox())!.height).toBeLessThan(26);
 });
 
+for (const width of [800, 1000]) {
+  test(`the buttons cover no column of the event sinks and of the MCP servers at ${width} pixels`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 700 });
+    // The number of pixels that the table is wider than its frame.
+    const tooWide = (testId: string) =>
+      page.getByTestId(testId).evaluate((t) => {
+        const wrap = t.closest(".table-wrap")!;
+        return wrap.scrollWidth - wrap.clientWidth;
+      });
+    await page.goto("/#/settings/sinks");
+    await expect(page.getByTestId("sink-row")).toHaveCount(3);
+    expect(await tooWide("sinks-table")).toBe(0);
+    await page.evaluate(() => {
+      window.__sandpitMock!.state().sinks[1].name = "audit-collector-of-the-platform-team-in-europe";
+    });
+    await page.getByTestId("sinks-refresh").click();
+    await expect(page.getByTestId("sinks-table")).toContainText("audit-collector-of-the-platform-team-in-europe");
+    expect(await tooWide("sinks-table")).toBe(0);
+    await page.goto("/#/mcp");
+    await expect(page.getByTestId("mcp-row").first()).toBeVisible();
+    expect(await tooWide("mcp-table")).toBe(0);
+  });
+}
+
 test("the command palette keeps the name of a sandbox in one line beside a long folder", async ({ page }) => {
   await page.goto("/#/settings/app");
   await expect(page.getByTestId("settings-tab-app")).toBeVisible();

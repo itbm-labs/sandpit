@@ -236,6 +236,17 @@
   min-width: 160px;
 }
 
+/* In a narrow table, the cell with the credential must not cover the events. */
+@container (max-width: 699px) {
+  .sink-name {
+    min-width: 11ch;
+  }
+
+  .sink-error {
+    min-width: 72px;
+  }
+}
+
 .plugin-caps {
   display: flex;
   flex-wrap: wrap;
