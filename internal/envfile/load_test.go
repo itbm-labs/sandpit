@@ -243,6 +243,8 @@ func TestParseErrors(t *testing.T) {
 		{"clone shadows", entry("    mode: clone\n    shadows: [node_modules]\n"), ":5:14: ", "shadows do not work in clone mode"},
 		{"shadow up", entry("    shadows: [../x]\n"), ":4:15: ", "must be a path in the workspace"},
 		{"shadow absolute", entry("    shadows: [/x]\n"), "", "must be a path in the workspace"},
+		{"shadow file up", entry("    shadows: [\"../x:file\"]\n"), ":4:15: ", "must be a path in the workspace"},
+		{"shadow file with no name", entry("    shadows: [\":file\"]\n"), ":4:15: ", "must be a path in the workspace"},
 		{"env name", entry("    env: {1A: x}\n"), "", "the variable name \"1A\" is not valid"},
 		{"env list", entry("    env: [A]\n"), ":4:10: ", "must be a mapping"},
 		{"env control", entry("    env: {A: \"x\\u001by\"}\n"), ":4:14: sandboxes.web.env.A: ", "control character"},

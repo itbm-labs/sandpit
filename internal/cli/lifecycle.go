@@ -8,6 +8,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -65,7 +66,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.name, "name", "", "sandbox name (default <agent>-<folder name>)")
 	fs.StringVar(&f.mode, "mode", "", "workspace mode: direct, mountless, clone or review")
 	fs.StringArrayVar(&f.mounts, "mount", nil, "extra mount SRC:DST[:ro] (repeatable)")
-	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder, for example node_modules (repeatable)")
+	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path that gets a sandbox-local folder or file, for example node_modules or .env (repeatable)")
 	fs.StringVar(&f.template, "template", "", "template image (default from the agent)")
 	fs.StringVar(&f.backend, "backend", "", "backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings)")
 	fs.IntVar(&f.cpus, "cpus", 0, "number of CPUs (default from the settings)")
@@ -1203,6 +1204,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 		t.row("Review:", reviewText(sb.Name, r))
 	}
 	for _, s := range strs(sb.Shadows) {
+		if slices.Contains(strs(sb.ShadowFiles), s) {
+			s += " (file)"
+		}
 		t.row("Shadow:", s)
 	}
 	portRows(t, sb)

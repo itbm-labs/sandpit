@@ -476,6 +476,19 @@ func TestInspectClone(t *testing.T) {
 	}
 }
 
+// inspect tells which shadows are files.
+func TestInspectShadows(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "sh", Agent: "claude", Mode: api.Direct, State: api.SandboxStateStopped,
+		Shadows: &[]string{"/work/node_modules", "/work/.env"}, ShadowFiles: &[]string{"/work/.env"}})
+	h.mustRun(0, "inspect", "sh")
+	for _, want := range []string{"/work/node_modules\n", "/work/.env (file)\n"} {
+		if !strings.Contains(h.out(), want) {
+			t.Errorf("inspect has no %q:\n%s", want, h.out())
+		}
+	}
+}
+
 // TestDoctorGit checks the doctor checks of git and git-remote-sandpit:
 // they warn, and never fail.
 func TestDoctorGit(t *testing.T) {

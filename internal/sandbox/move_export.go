@@ -140,6 +140,7 @@ func (m *manager) buildManifest(ctx context.Context, e *entry, sb *Sandbox, lock
 		TemplateBytes: tplBytes,
 		DockerData:    sb.Docker != nil && *sb.Docker,
 	}
+	man.Sandbox.ShadowFiles = slices.Clone(sb.ShadowFiles)
 	if hasWorkspace(sb.Mode) {
 		man.Sandbox.Workspace = sb.Workspace
 	}
@@ -550,7 +551,7 @@ func (m *manager) exportError(ctx context.Context, name string, err error) error
 }
 
 // moveExcludes returns the guest paths that a move in layer mode leaves
-// out: the Sandpit guest files, the mounts and the shadow folders. The
+// out: the Sandpit guest files, the mounts and the shadow paths. The
 // workspace on the sandbox disk and the history stay in.
 func moveExcludes(sb *Sandbox) []string {
 	var out []string

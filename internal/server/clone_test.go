@@ -83,7 +83,12 @@ func TestAPISandboxHostFields(t *testing.T) {
 	out := apiSandbox(&sandbox.Sandbox{ID: "0123456789ab", Name: "wt",
 		Worktree:    &sandbox.WorktreeState{Repo: "/src", Branch: "feat/a", NewBranch: true},
 		CopiedFiles: &sandbox.CopiedFiles{Count: 2, Names: []string{".env", "a.txt"}},
+		Shadows:     []string{"/w/a", "/w/.env"},
+		ShadowFiles: []string{"/w/.env"},
 		SharedWith:  []string{"other"}})
+	if !slices.Equal(deref(out.ShadowFiles), []string{"/w/.env"}) {
+		t.Errorf("shadow files %v", deref(out.ShadowFiles))
+	}
 	if w := out.Worktree; w == nil || w.Repository != "/src" || w.Branch != "feat/a" || !w.NewBranch {
 		t.Errorf("worktree %+v", w)
 	}

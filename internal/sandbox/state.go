@@ -112,6 +112,11 @@ func parseState(data []byte, id string) (*Sandbox, agentState, error) {
 			return nil, agentState{}, errors.New("a shadow folder has a path that is not absolute")
 		}
 	}
+	for _, s := range sb.ShadowFiles {
+		if !slices.Contains(sb.Shadows, s) {
+			return nil, agentState{}, errors.New("a shadow file is not in the list of the shadows")
+		}
+	}
 	for _, d := range sb.GitDirs {
 		if !filepath.IsAbs(d) {
 			return nil, agentState{}, errors.New("a Git folder has a path that is not absolute")
@@ -231,6 +236,7 @@ func cloneSandbox(sb *Sandbox) *Sandbox {
 		c.Mounts = []backend.Mount{}
 	}
 	c.Shadows = slices.Clone(sb.Shadows)
+	c.ShadowFiles = slices.Clone(sb.ShadowFiles)
 	c.Limited = slices.Clone(sb.Limited)
 	c.Warnings = slices.Clone(sb.Warnings)
 	c.Env = maps.Clone(sb.Env)

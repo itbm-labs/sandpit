@@ -214,8 +214,9 @@ type Spec struct {
 	Backend   string    `json:"backend,omitempty"`
 	Resources Resources `json:"resources,omitzero"`
 	Mounts    []Mount   `json:"mounts,omitempty"`
-	// Shadows are workspace paths that get a sandbox-local folder, for
-	// example node_modules.
+	// Shadows are workspace paths that get a sandbox-local folder or file,
+	// for example node_modules or .env. With the suffix ":file", the path is
+	// a file, also when the workspace does not have it.
 	Shadows []string `json:"shadows,omitempty"`
 	// Env are the environment variables of the agent. A guest variable
 	// of a secret is not correct here.

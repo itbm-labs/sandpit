@@ -2668,7 +2668,11 @@ components:
           items: {$ref: "#/components/schemas/Mount"}
         shadows:
           type: array
-          description: Workspace-relative paths that get a sandbox-local folder, for example `node_modules`.
+          description: >-
+            Workspace-relative paths that get a sandbox-local folder or file,
+            for example `node_modules` or `.env`. The type comes from the
+            host. With the suffix `:file`, the path is a file, also when the
+            host does not have it.
           items: {type: string}
         ssh_agent: {$ref: "#/components/schemas/SSHAgentConfig"}
         display:
@@ -2972,6 +2976,11 @@ components:
           items: {$ref: "#/components/schemas/Mount"}
         shadows:
           type: array
+          description: The paths in the sandbox that have a sandbox-local folder or file.
+          items: {type: string}
+        shadow_files:
+          type: array
+          description: The items of `shadows` that are files. The others are folders.
           items: {type: string}
         workdir: {type: string, description: The folder where the agent starts.}
         created_at: {type: string, format: date-time}
@@ -4599,6 +4608,10 @@ components:
           items: {$ref: "#/components/schemas/Mount"}
         shadows:
           type: array
+          items: {type: string}
+        shadow_files:
+          type: array
+          description: The items of `shadows` that are files. The others are folders.
           items: {type: string}
         workdir: {type: string}
         template: {$ref: "#/components/schemas/TemplateRef"}

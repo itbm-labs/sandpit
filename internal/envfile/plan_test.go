@@ -322,14 +322,14 @@ sandboxes:
     template: sandpit/claude:2
     backend: microvm
     mounts: [{source: data, target: /data}]
-    shadows: [node_modules]
+    shadows: [node_modules, "later.env:file"]
     ssh_agent: {keys: ["SHA256:abc"], confirm: false}
 `)
 	e2.srv.AddSandbox(api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e2.dir), Mode: api.Direct,
 		Labels: labels(f2, "web"), Backend: "libkrun",
 		Template: api.TemplateRef{Ref: "docker.io/sandpit/claude:2"},
 		Mounts:   []api.Mount{{Source: data2, Destination: "/data"}},
-		Shadows:  &[]string{"/workspace/node_modules"},
+		Shadows:  &[]string{"/workspace/node_modules", "/workspace/later.env"},
 		SshAgent: &api.SSHAgentConfig{Enabled: ptr(true), Keys: &[]string{"SHA256:abc"}, Confirm: ptr(false)},
 	})
 	if it := e2.plan(t, f2).Item("web"); len(it.Drift) != 0 {

@@ -467,6 +467,9 @@ type Sandbox struct {
 	Creds     *credentials.Sandbox `json:"creds,omitempty"`
 	// GitDirs are the Git directories that the GitGuard watches.
 	GitDirs []string `json:"git_dirs,omitempty"`
+	// ShadowFiles are the items of Shadows that are files. The others are
+	// folders. It is fixed at create.
+	ShadowFiles []string `json:"shadow_files,omitempty"`
 	// Docker tells if the sandbox has the Docker Engine. The docker
 	// setting gives it at create; a later change of the setting is for new
 	// sandboxes only. A state file of an older daemon has no value: the
@@ -627,7 +630,10 @@ type CreateRequest struct {
 	Backend   string
 	Resources backend.Resources
 	Mounts    []backend.Mount
-	Shadows   []string
+	// Shadows are paths in the workspace that get a folder or a file on the
+	// sandbox disk. A path that ends with ":file" is a file, also when the
+	// host does not have it. See resolveShadows.
+	Shadows []string
 	// Worktree makes a Git worktree and branch of Workspace on the host and
 	// uses it as the workspace.
 	Worktree string

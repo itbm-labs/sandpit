@@ -198,7 +198,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 	}
 	if len(req.Shadows) > maxShadows {
-		return nil, errInvalid("", "too many shadow folders: %d (the limit is %d)", len(req.Shadows), maxShadows)
+		return nil, errInvalid("", "too many shadow paths: %d (the limit is %d)", len(req.Shadows), maxShadows)
 	}
 	if len(req.Shadows) > 0 && mode == ModeClone {
 		return nil, errInvalid("Shadow folders work only in the mode direct. The clone is on the sandbox disk.", "a sandbox in clone mode cannot have shadow folders")
@@ -237,9 +237,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			return nil, xerr
 		}
 		// Check the shadow paths before a worktree exists.
-		if _, xerr := resolveShadows(req.Shadows, ws); xerr != nil {
+		first, xerr := resolveShadows(req.Shadows, ws)
+		if xerr != nil {
 			return nil, xerr
 		}
+		req.Shadows = first.typed
 		if req.Worktree != "" {
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
@@ -273,7 +275,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		limited = slices.DeleteFunc(limited, func(f string) bool { return f == "docker" })
 	}
 
-	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows, start: req.Start, helper: req.helper, kits: kitReq, move: mv}
+	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows.paths, start: req.Start, helper: req.helper, kits: kitReq, move: mv}
 	// A missing official agent template stops a new sandbox, not the
 	// reuse of an existing one.
 	var missing *Error
@@ -285,7 +287,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	// that exists.
 	var dockerDirErr *Error
 	if docker && usesBaseDisk(drv) {
-		dockerDirErr = checkDockerDir(mounts, shadows)
+		dockerDirErr = checkDockerDir(mounts, shadows.paths)
 	}
 
 	// Find the sandbox for the same workspace and agent, or add a new one.
@@ -378,7 +380,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		State:     StateCreating,
 		Resources: res,
 		Mounts:    mounts,
-		Shadows:   shadows,
+		Shadows:   shadows.paths,
 		CreatedAt: time.Now().UTC(),
 		Limited:   limited,
 		Warnings:  warnings,
@@ -391,6 +393,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		Labels:    labels,
 		NoMCP:     req.NoMCP,
 	}
+	sb.ShadowFiles = shadows.files
 	setHelperFields(sb, req.helper)
 	if sshCfg != nil && !sshCfg.Confirms() {
 		sb.Warnings = append(sb.Warnings, "SSH agent forwarding asks for no approval: the guest can sign with the selected keys at any time.")
@@ -1779,48 +1782,6 @@ func (m *manager) buildMounts(mode Mode, ws workspace.Info, extra []backend.Moun
 		}
 	}
 	return mounts, gitDirs, warnings, nil
-}
-
-// resolveShadows returns the guest paths of the shadow folders, sorted, so
-// that a parent folder comes before its subfolders. A shadow folder is a
-// path relative to the workspace, a guest path in the workspace, or a host
-// path in the workspace. On Windows, a relative path can have
-// backslashes.
-func resolveShadows(in []string, ws workspace.Info) ([]string, *Error) {
-	var out []string
-	gws := guestPath(ws.Path)
-	for _, s := range in {
-		if s == "" || strings.IndexByte(s, 0) >= 0 {
-			return nil, errInvalid("Give a path in the workspace, for example node_modules.", "bad shadow folder %q", cleanText(s, 256))
-		}
-		var guest string
-		c := path.Clean(filepath.ToSlash(s))
-		h := filepath.Clean(s)
-		switch {
-		case gws != "" && path.IsAbs(c) && strings.HasPrefix(c, gws+"/"):
-			// A guest path. The guest is Linux, so the compare is case
-			// sensitive, also on Windows, where within is not.
-			guest = c
-		case gws != "" && filepath.IsAbs(h) && within(h, ws.RealPath) && h != ws.RealPath:
-			rel, _ := filepath.Rel(ws.RealPath, h)
-			guest = path.Join(gws, filepath.ToSlash(rel))
-		case gws != "" && filepath.IsAbs(h) && within(h, ws.Path) && h != ws.Path:
-			rel, _ := filepath.Rel(ws.Path, h)
-			guest = path.Join(gws, filepath.ToSlash(rel))
-		case gws != "" && !path.IsAbs(c) && !filepath.IsAbs(h) && filepath.VolumeName(h) == "" &&
-			c != "." && c != ".." && !strings.HasPrefix(c, "../"):
-			guest = path.Join(gws, c)
-		default:
-			return nil, errInvalid("Give a path in the workspace, for example node_modules.",
-				"the shadow folder %q is not in the workspace %s", cleanText(s, 256), ws.Path)
-		}
-		if slices.Contains(out, guest) {
-			return nil, errInvalid("", "the shadow folder %s is in the list twice", guest)
-		}
-		out = append(out, guest)
-	}
-	sort.Strings(out)
-	return out, nil
 }
 
 // sameKey tells if a sandbox has the same workspace key: the same mode,

@@ -437,7 +437,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	data := m.paths.SandboxDataDir(sb.ID)
 	shadows := make([]backend.Shadow, 0, len(sb.Shadows))
 	for i, p := range sb.Shadows {
-		shadows = append(shadows, backend.Shadow{GuestPath: p, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i))})
+		shadows = append(shadows, backend.Shadow{GuestPath: p, HostDir: filepath.Join(data, "shadow", strconv.Itoa(i)), File: sb.isShadowFile(p)})
 	}
 	// The organisation policy can turn the Docker Engine and the BROWSER
 	// shim off.

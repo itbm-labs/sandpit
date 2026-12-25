@@ -1021,15 +1021,16 @@ func drift(req api.SandboxCreate, s *Spec, sb *api.Sandbox) []Drift {
 	return out
 }
 
-// sameShadows tells if the shadow folders of the file (workspace paths)
-// are the shadow folders of the sandbox (guest paths).
+// sameShadows tells if the shadows of the file (workspace paths) are the
+// shadows of the sandbox (guest paths). The suffix ":file" gives the type of
+// a path, and the sandbox does not show it.
 func sameShadows(want, have []string) bool {
 	if len(want) != len(have) {
 		return false
 	}
 	used := make([]bool, len(have))
 	for _, w := range want {
-		w = path.Clean(filepath.ToSlash(w))
+		w = path.Clean(filepath.ToSlash(strings.TrimSuffix(w, ":file")))
 		found := false
 		for i, h := range have {
 			if !used[i] && (h == w || strings.HasSuffix(h, "/"+w)) {

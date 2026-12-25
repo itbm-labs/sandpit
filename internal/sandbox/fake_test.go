@@ -130,6 +130,15 @@ func (d *fakeDriver) Prepare(_ context.Context, spec *backend.Spec) error {
 	defer d.mu.Unlock()
 	d.prepares[spec.ID]++
 	for _, s := range spec.Shadows {
+		if s.File {
+			if err := os.MkdirAll(filepath.Dir(s.HostDir), 0o755); err != nil {
+				return err
+			}
+			if err := os.WriteFile(s.HostDir, nil, 0o644); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := os.MkdirAll(s.HostDir, 0o755); err != nil {
 			return err
 		}
