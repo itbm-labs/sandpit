@@ -41,7 +41,7 @@ The file cannot do these things:
    hosts of the package managers are comments. For Go, PHP, Ruby, Java and
    Rust, it selects the [base template](templates.md#base-templates) `full`,
    because the default template does not have these languages. For pnpm, Yarn,
-   Bun and Poetry, the first setup line installs the package manager. Then
+   Bun and Poetry, a setup line installs the package manager first. Then
    change the file:
 
    ```yaml
