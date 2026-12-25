@@ -35,7 +35,7 @@ func (p Paths) Bases() []Base {
 			"mcp.yaml", "kit-grants.json", "helpers", "ssh",
 		}},
 		{Name: "data", Dir: p.DataDir, Env: "SANDPIT_DATA_DIR", own: []string{
-			"templates", "sandboxes", "mirror", "remote-tls", "import", "daemon-id", "kit-builds.json",
+			"templates", "sandboxes", "mirror", "remote-tls", "import", "daemon-id", "layout.json", "kit-builds.json",
 			"volumes", "host-mounts", "plugins",
 		}},
 		{Name: "state", Dir: p.StateDir, Env: "SANDPIT_STATE_DIR", own: []string{
