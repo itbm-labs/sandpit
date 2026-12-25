@@ -74,6 +74,7 @@ port on a loopback address only.
 | `getSandboxExportManifest` | GET | `/v1/sandboxes/{id}/export/manifest` | `admin` |
 | `getFiles` | GET | `/v1/sandboxes/{id}/files` | `run` |
 | `putFiles` | PUT | `/v1/sandboxes/{id}/files` | `run` |
+| `connectSandboxPort` | GET | `/v1/sandboxes/{id}/guest-ports/{port}/connect` | `run` |
 | `getSandboxKit` | GET | `/v1/sandboxes/{id}/kit` | `read` |
 | `getSandboxLogs` | GET | `/v1/sandboxes/{id}/logs` | `run` |
 | `getSandboxMcp` | GET | `/v1/sandboxes/{id}/mcp` | `read` |

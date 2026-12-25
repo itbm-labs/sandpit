@@ -1391,6 +1391,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sandboxes/{id}/guest-ports/{port}/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The TCP port in the sandbox. The port needs no published port. */
+                port: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Open a connection to a TCP port of a sandbox with a WebSocket.
+         * @description Upgrades the connection to a WebSocket and connects to the port on
+         *     the loopback address of the sandbox. The daemon opens no port on its
+         *     host. Each binary message carries bytes of one TCP connection, in
+         *     each direction. An empty binary message tells that the sender sends
+         *     no more bytes (a half close). When both sides sent it, the WebSocket
+         *     closes with the status 1000. Another end is an abort of the
+         *     connection. A text message closes the WebSocket with the status 1003.
+         *     A message is at most 1 MiB.
+         *
+         *     A port with no server gives `conflict` with the reason
+         *     `port_closed`. A sandbox that does not run gives `conflict`. A
+         *     sandbox with 128 open connections of this operation gives
+         *     `too_many_requests`. An old guest agent gives `unavailable`: stop and
+         *     start the sandbox to update it.
+         *
+         *     A request with no WebSocket upgrade gives `invalid_argument` when the
+         *     sandbox runs and can forward ports. So a client can find a problem of
+         *     the sandbox before the first connection.
+         */
+        get: operations["connectSandboxPort"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/sandboxes/{id}/display": {
         parameters: {
             query?: never;
@@ -2235,6 +2277,7 @@ export interface components {
              *       the operation needs.
              *     - `display_off`: the sandbox has no display. The display is
              *       fixed at create.
+             *     - `port_closed`: no server listens on the port in the sandbox.
              *     - `host_only`: only a client on the computer of the daemon can
              *       change the setting.
              */
@@ -3692,10 +3735,11 @@ export interface components {
              * @description Where the value comes from. `organisation`: the organisation
              *     policy does not permit the value of the file or the default.
              *     `environment`: a variable of the daemon, for example
-             *     `HTTPS_PROXY`.
+             *     `HTTPS_PROXY`. `system`: the settings of the operating system,
+             *     for the proxy.
              * @enum {string}
              */
-            source: "default" | "file" | "environment" | "organisation";
+            source: "default" | "file" | "environment" | "organisation" | "system";
             /** @description When a change applies: `at once`, `to new sandboxes`, `at the next start of a sandbox` or `after a restart of the daemon`. */
             applies: string;
             description: string;
@@ -6507,6 +6551,30 @@ export interface operations {
             path: {
                 /** @description Sandbox ID or name. */
                 id: components["parameters"]["SandboxID"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The connection is now a WebSocket. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    connectSandboxPort: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Sandbox ID or name. */
+                id: components["parameters"]["SandboxID"];
+                /** @description The TCP port in the sandbox. The port needs no published port. */
+                port: number;
             };
             cookie?: never;
         };

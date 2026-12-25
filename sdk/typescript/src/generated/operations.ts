@@ -33,6 +33,7 @@ export const operations = {
   checkSandboxImport: { method: "POST", path: "/v1/sandboxes/import/check", scope: "admin", idempotencyKey: true },
   clearMirror: { method: "DELETE", path: "/v1/system/mirror", scope: "admin", idempotencyKey: false },
   connectSandboxDisplay: { method: "GET", path: "/v1/sandboxes/{id}/display/connect", scope: "run", idempotencyKey: false },
+  connectSandboxPort: { method: "GET", path: "/v1/sandboxes/{id}/guest-ports/{port}/connect", scope: "run", idempotencyKey: false },
   connectSandboxSSH: { method: "GET", path: "/v1/sandboxes/{id}/ssh/connect", scope: "run", idempotencyKey: false },
   createExec: { method: "POST", path: "/v1/sandboxes/{id}/exec", scope: "run", idempotencyKey: true },
   createPolicyRule: { method: "POST", path: "/v1/policy/rules", scope: "admin", idempotencyKey: true },

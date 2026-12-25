@@ -1027,10 +1027,10 @@ playwright. "sandpit policy groups" lists the groups.
 
 ### sandpit policy allow
 
-Allow hosts or a group of hosts with a policy rule.
+Allow hosts, a group of hosts or one repository on GitHub.
 
 ```text
-sandpit policy allow network|http HOST... | allow group NAME... [flags]
+sandpit policy allow network|http HOST... | allow group NAME... | allow github-repo OWNER/NAME|origin [flags]
 ```
 
 Adds a rule. A network rule matches hosts and ports. An http rule matches
@@ -1045,12 +1045,21 @@ ends with / is for all paths below it.
 A group rule allows the hosts of common tools, for example playwright or
 rust. "sandpit policy groups" lists the groups and their hosts.
 
+With github-repo, the sandbox can use one repository on GitHub and no other
+one: Git over HTTPS, the REST API of the repository, its files and its
+releases. The command adds normal rules, which "sandpit policy ls" shows. With
+--read-only, the sandbox can clone and read the repository, and it cannot
+push. The word origin means the Git remote of the current folder. GraphQL
+stays closed. "One repository on GitHub" in docs/network-policy.md tells what
+stays open.
+
 Options:
 
 | Option | Description |
 | --- | --- |
 | `--method STRING` | HTTP method, for http rules (repeatable). |
 | `--path STRING` | HTTP path pattern, for http rules; * is one segment, ** is any depth (repeatable). |
+| `--read-only` | For github-repo: let the sandbox read the repository, and not push. |
 | `--sandbox STRING` | Scope of the rule: one sandbox (default: global). |
 
 Examples:
@@ -1060,6 +1069,8 @@ $ sandpit policy allow network api.stripe.com --sandbox claude-my-app
 $ sandpit policy allow network 10.1.2.3:22,192.168.50.0/24:5432
 $ sandpit policy allow http api.github.com --method GET --path '/repos/**'
 $ sandpit policy allow group playwright --sandbox claude-my-app
+$ sandpit policy allow github-repo octo-org/octo-app --sandbox claude-my-app
+$ sandpit policy allow github-repo origin --read-only --sandbox claude-my-app
 ```
 
 ### sandpit policy approvals
@@ -1498,7 +1509,7 @@ Options:
 
 ### sandpit port
 
-Publish sandbox ports on the host.
+Publish and forward the ports of a sandbox.
 
 ```text
 sandpit port
@@ -1512,6 +1523,40 @@ A published port listens on 127.0.0.1, unless you give another host address.
 The daemon keeps the published ports of a sandbox. When the sandbox stops,
 the daemon closes the host ports. When the sandbox starts, the daemon opens
 them again.
+
+"port forward" opens a port on this computer in place of the host of the
+daemon, and only while the command runs.
+
+### sandpit port forward
+
+Forward ports of this computer to a sandbox while the command runs.
+
+```text
+sandpit port forward NAME [[LOCAL_IP:]LOCAL_PORT:]PORT...
+```
+
+Forward opens ports on this computer and forwards each connection to a TCP
+port of the sandbox NAME. It uses the connection to the daemon, so it works
+with a remote host (--host) and needs no published port. Press Ctrl-C to stop.
+
+With only PORT, the local port has the same number. The default LOCAL_IP is
+127.0.0.1. LOCAL_IP must be a loopback address, so that other computers cannot
+connect.
+
+You can start the command before the server in the sandbox. Until the server
+listens, the command closes each connection and tells why.
+
+A token of the daemon needs the scope run. The daemon permits 128 connections
+to each sandbox at the same time. With an ssh:// host, each connection is one
+ssh process, and the command runs at most 32 at the same time.
+
+Examples:
+
+```console
+$ sandpit port forward claude-my-app 3000
+$ sandpit port forward claude-my-app 8080:3000 5432
+$ sandpit --host build port forward claude-my-app 3000
+```
 
 ### sandpit port ls
 
@@ -1563,7 +1608,7 @@ show only the host addresses.
 
 On a remote host (--host), the port opens on the server, not on this
 computer. The default HOST_IP 127.0.0.1 is then the loopback address of the
-server.
+server. To open a port on this computer, use "sandpit port forward".
 
 Examples:
 
@@ -4189,8 +4234,8 @@ newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the free disk space, the
 settings, the daemon, the backends, the resource limits, the organisation
-policy, the secret store, the secrets, the registry mirror and the SSH
-agent of the host. Each check shows ok, warn, fail or info, and a hint.
+policy, the secret store, the secrets, the registry mirror, the proxy and
+the SSH agent of the host. Each check shows ok, warn, fail or info, and a hint.
 
 The last line tells what new sandboxes are, for example "Ready: new
 sandboxes are microVMs (libkrun)." Doctor returns exit code 1 when a check

@@ -30,7 +30,8 @@ class Setting:
         source (SettingSource): Where the value comes from. `organisation`: the organisation
             policy does not permit the value of the file or the default.
             `environment`: a variable of the daemon, for example
-            `HTTPS_PROXY`.
+            `HTTPS_PROXY`. `system`: the settings of the operating system,
+            for the proxy.
         applies (str): When a change applies: `at once`, `to new sandboxes`, `at the next start of a sandbox` or `after
             a restart of the daemon`.
         description (str):
