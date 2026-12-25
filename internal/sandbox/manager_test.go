@@ -1287,9 +1287,12 @@ func TestConcurrentOperations(t *testing.T) {
 				t.Error(err)
 				return
 			}
-			if o := te.wait(op); o.State == OpSucceeded {
-				got[i] = o.Sandbox.ID
+			o := te.wait(op)
+			if o.State != OpSucceeded {
+				t.Errorf("create of the same workspace: %+v", o.Err)
+				return
 			}
+			got[i] = o.Sandbox.ID
 		}()
 	}
 	wg.Wait()
