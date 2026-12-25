@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -115,11 +116,35 @@ func TestCreateValidation(t *testing.T) {
 		{map[string]any{"agent": "claude", "mounts": []map[string]any{{"source": "/x", "destination": "rel"}}}, 400, "invalid_argument"},
 		{map[string]any{"agent": "claude", "env": map[string]string{"A=B": "1"}}, 400, "invalid_argument"},
 		{map[string]any{"agent": "claude", "colour": "blue"}, 400, "invalid_argument"},
+		{map[string]any{"agent": "claude", "ports": []map[string]any{{"host_port": 8080}}}, 400, "invalid_argument"},
+		{map[string]any{"agent": "claude", "ports": []map[string]any{{"host_port": 1, "guest_port": 1, "host_ip": "example.com"}}}, 400, "invalid_argument"},
+		{map[string]any{"agent": "claude", "ports": slices.Repeat([]map[string]any{{"host_port": 0, "guest_port": 1}}, 33)}, 400, "invalid_argument"},
 	} {
 		h.expectError(c.status, c.code, "POST", "/v1/sandboxes", c.body)
 	}
 	if h.mgr.creates != 0 {
 		t.Errorf("Create was called %d times", h.mgr.creates)
+	}
+}
+
+func TestCreatePorts(t *testing.T) {
+	h := newHarness(t)
+	mgr := h.withFakeManager()
+	h.expect(http.StatusAccepted, "POST", "/v1/sandboxes", map[string]any{"agent": "claude", "ports": []map[string]any{
+		{"host_port": 0, "guest_port": 3000},
+		{"host_ip": "::1", "host_port": 8080, "guest_port": 80, "protocol": "tcp"},
+	}}, nil)
+	want := []portfwd.Mapping{
+		{HostIP: portfwd.DefaultHostIP(), GuestPort: 3000, Protocol: "tcp"},
+		{HostIP: netip.IPv6Loopback(), HostPort: 8080, GuestPort: 80, Protocol: "tcp"},
+	}
+	if !slices.Equal(mgr.lastReq.Ports, want) {
+		t.Errorf("the ports of the request: %+v, want %+v", mgr.lastReq.Ports, want)
+	}
+	e := h.expectError(http.StatusBadRequest, "invalid_argument", "POST", "/v1/sandboxes",
+		map[string]any{"agent": "claude", "ports": []map[string]any{{"host_port": 1, "guest_port": 1}, {"host_port": 1, "guest_port": 0}}})
+	if e.Message != "ports[1]: guest_port must be from 1 to 65535, not 0" || e.Hint == nil {
+		t.Errorf("the error: %+v", e)
 	}
 }
 
@@ -327,6 +352,10 @@ func (m *fakeManager) PublishPort(_ context.Context, key string, p portfwd.Mappi
 	if sb == nil {
 		return sandbox.PortStatus{}, notFoundErr("sandbox", key)
 	}
+	if p.HostPort == 0 {
+		// The manager selects a free host port.
+		p.HostPort = 49152
+	}
 	p, err := p.Validate()
 	if err != nil {
 		return sandbox.PortStatus{}, err
@@ -464,14 +493,13 @@ func TestPorts(t *testing.T) {
 		body any
 		want string
 	}{
-		{map[string]any{"guest_port": 3000}, "host_port must be from 1 to 65535, not 0"},
-		{map[string]any{"host_port": 70000, "guest_port": 3000}, "host_port must be from 1 to 65535"},
-		{map[string]any{"host_port": -1, "guest_port": 3000}, "host_port must be from 1 to 65535"},
+		{map[string]any{"host_port": 70000, "guest_port": 3000}, "host_port must be from 0 to 65535"},
+		{map[string]any{"host_port": -1, "guest_port": 3000}, "host_port must be from 0 to 65535"},
+		{map[string]any{"host_port": 0, "guest_port": 3000, "protocol": "udp"}, "UDP ports are not supported"},
 		{map[string]any{"host_port": 8081}, "guest_port must be from 1 to 65535, not 0"},
 		{map[string]any{"host_port": 8081, "guest_port": 65536}, "guest_port must be from 1 to 65535"},
 		{map[string]any{"host_port": 8081, "guest_port": 3000, "protocol": "udp"}, "UDP ports are not supported"},
 		{map[string]any{"host_port": 8081, "guest_port": 3000, "protocol": "sctp"}, "not supported"},
-		{map[string]any{"host_ip": "localhost", "host_port": 8081, "guest_port": 3000}, "not localhost"},
 		{map[string]any{"host_ip": "[::1]", "host_port": 8081, "guest_port": 3000}, "is not an IP address"},
 		{map[string]any{"host_ip": "example.com", "host_port": 8081, "guest_port": 3000}, "is not an IP address"},
 		{map[string]any{"host_ip": "fe80::1%eth0", "host_port": 8081, "guest_port": 3000}, "zone"},
@@ -486,10 +514,19 @@ func TestPorts(t *testing.T) {
 			t.Errorf("body %v: message %q, want %q", c.body, e.Message, c.want)
 		}
 	}
-	e = h.expectError(http.StatusBadRequest, "invalid_argument", "POST", ports, map[string]any{"host_ip": "localhost", "host_port": 8081, "guest_port": 3000})
+	e = h.expectError(http.StatusBadRequest, "invalid_argument", "POST", ports, map[string]any{"host_ip": "example.com", "host_port": 8081, "guest_port": 3000})
 	if e.Hint == nil || !strings.Contains(*e.Hint, "127.0.0.1") {
-		t.Errorf("localhost hint %+v", e)
+		t.Errorf("host name hint %+v", e)
 	}
+
+	// localhost is 127.0.0.1. The manager gets the host port 0 and selects
+	// a free host port.
+	var free api.Port
+	h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_ip": "localhost", "host_port": 0, "guest_port": 3100}, &free)
+	if deref(free.HostIp) != "127.0.0.1" || free.HostPort != 49152 || free.GuestPort != 3100 {
+		t.Errorf("the port with a free host port: %+v", free)
+	}
+	h.expect(http.StatusNoContent, "DELETE", ports+"?host_port=49152", nil, nil)
 	h.expectError(http.StatusNotFound, "not_found", "POST", "/v1/sandboxes/nope/ports", map[string]any{"host_port": 8081, "guest_port": 3000})
 
 	// The errors of the manager and of package portfwd.
@@ -540,6 +577,14 @@ func TestPorts(t *testing.T) {
 		t.Fatalf("after DELETE with host_ip: %+v", list)
 	}
 	h.expectError(http.StatusNotFound, "not_found", "DELETE", ports+"?host_port=8080&host_ip=::1", nil)
+	// DELETE with localhost removes the record on 127.0.0.1 only.
+	h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_ip": "::1", "host_port": 8080, "guest_port": 3000}, nil)
+	h.expect(http.StatusNoContent, "DELETE", ports+"?host_port=8080&host_ip=localhost", nil, nil)
+	if list := h.portList("box"); len(list) != 1 || portKey(list[0]) != "::1:8080->3000" {
+		t.Fatalf("after DELETE with localhost: %+v", list)
+	}
+	h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_port": 8080, "guest_port": 3000}, nil)
+	h.expect(http.StatusNoContent, "DELETE", ports+"?host_port=8080&host_ip=::1", nil, nil)
 	// DELETE without host_ip removes the records on all host addresses.
 	h.expect(http.StatusCreated, "POST", ports, map[string]any{"host_ip": "::1", "host_port": 8080, "guest_port": 3000}, nil)
 	h.expect(http.StatusNoContent, "DELETE", ports+"?host_port=8080", nil, nil)
@@ -551,7 +596,7 @@ func TestPorts(t *testing.T) {
 		t.Errorf("DELETE miss %+v", e)
 	}
 	for _, q := range []string{"", "?host_port=0", "?host_port=65536", "?host_port=abc", "?host_port=8080&host_ip=",
-		"?host_port=8080&host_ip=localhost", "?host_port=8080&host_ip=nonsense", "?host_port=8080&host_ip=fe80::1%25eth0"} {
+		"?host_port=8080&host_ip=localhost.", "?host_port=8080&host_ip=nonsense", "?host_port=8080&host_ip=fe80::1%25eth0"} {
 		h.expectError(http.StatusBadRequest, "invalid_argument", "DELETE", ports+q, nil)
 	}
 	h.expectError(http.StatusNotFound, "not_found", "DELETE", "/v1/sandboxes/nope/ports?host_port=8080", nil)

@@ -431,13 +431,10 @@ func (v *validator) env(s *Spec, field string) {
 }
 
 func (v *validator) ports(s *Spec, field string) {
-	if len(s.Ports) > portfwd.MaxMappings {
-		v.add(field, "the entry has %d ports; the limit is %d", len(s.Ports), portfwd.MaxMappings)
-	}
-	var seen []portfwd.Mapping
+	var seen []portfwd.Spec
 	for i, p := range s.Ports {
 		sub := index(field, i)
-		spec, err := portfwd.ParseSpec(p)
+		specs, err := portfwd.ParseSpec(p)
 		if err != nil {
 			var pe *portfwd.Error
 			if errors.As(err, &pe) && pe.Hint != "" {
@@ -447,15 +444,38 @@ func (v *validator) ports(s *Spec, field string) {
 			}
 			continue
 		}
-		m := spec.Mapping()
-		for _, o := range seen {
-			if o.Overlaps(m) {
-				v.add(sub, "the port %s overlaps the port %s", m.HostAddr(), o.HostAddr())
+		for _, spec := range specs {
+			if msg := portClash(seen, spec); msg != "" {
+				v.add(sub, "%s", msg)
 				break
 			}
 		}
-		seen = append(seen, m)
+		seen = append(seen, specs...)
 	}
+	if len(seen) > portfwd.MaxMappings {
+		v.add(field, "the entry has %d ports; the limit is %d", len(seen), portfwd.MaxMappings)
+	}
+}
+
+// portClash tells why p cannot be in the same entry as the ports of seen.
+// It returns "" when it can. Two ports with a host port must not overlap.
+// A port with a free host port must be the only port of its guest port and
+// host address, because the daemon gives such a port the host port that
+// the guest port already has.
+func portClash(seen []portfwd.Spec, p portfwd.Spec) string {
+	m := p.Mapping()
+	for _, o := range seen {
+		om := o.Mapping()
+		switch {
+		case p.HostPort != 0 && o.HostPort != 0:
+			if om.Overlaps(m) {
+				return fmt.Sprintf("the port %s overlaps the port %s", m.HostAddr(), om.HostAddr())
+			}
+		case om.HostIP == m.HostIP && om.GuestPort == m.GuestPort:
+			return fmt.Sprintf("the entry has the guest port %d two times, and one of them has no host port", m.GuestPort)
+		}
+	}
+	return ""
 }
 
 func (v *validator) hosts(field string, hosts []string) {

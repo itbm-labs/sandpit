@@ -328,9 +328,10 @@ $ curl --unix-socket "$SOCK" -X POST \
 The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `ssh_agent`, `env`,
-`agent_args`, `labels`, `kits`, `reject_capabilities`, `kit_options`,
-`mcp`, `credentials` and `start` (default `true`). If a sandbox for the same workspace, agent
-and mode exists, the operation returns it.
+`agent_args`, `ports`, `labels`, `kits`, `reject_capabilities`,
+`kit_options`, `mcp`, `credentials` and `start` (default `true`). If a
+sandbox for the same workspace, agent and mode exists, the operation
+returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`,
   `docker-agent` or `shell`.
@@ -361,6 +362,12 @@ and mode exists, the operation returns it.
 - `mode: "review"` needs a `workspace`. Each entry of `mounts` must have
   `read_only: true`, else the request gives `400 invalid_argument`. See
   [Review mode](#review-mode).
+- `ports` lists the ports to publish, at most 32, for example
+  `[{"host_port": 8080, "guest_port": 3000}]`. The items are the same as the
+  body of a [port publish](#published-ports). The daemon reserves the host
+  ports before the operation starts: a host port in use gives
+  `409 conflict`, and the daemon makes no sandbox. For an existing sandbox,
+  the daemon publishes the ports that the sandbox does not have.
 - `labels` are key and value pairs for tools, for example
   `{"io.sandpit.env.key": "web"}`. A sandbox has at most 32 labels. A key
   has 1 to 128 characters: lower-case letters, digits, `.`, `_`, `/` and
@@ -587,8 +594,11 @@ $ curl --unix-socket "$SOCK" -X POST \
     http://sandpitd/v1/sandboxes/claude-my-app/ports
 ```
 
-- `host_ip` is optional. The default is `127.0.0.1`. It must be an IP
-  address: `localhost` and other host names give `400 invalid_argument`.
+- `host_ip` is optional. The default is `127.0.0.1`. It is an IP address or
+  `localhost`, which is `127.0.0.1`. Other host names give
+  `400 invalid_argument`.
+- `host_port` 0 selects a free host port. The answer has the host port. See
+  [Free host ports](ports.md#free-host-ports).
 - `protocol` is optional. Only `tcp` is valid.
 - The answer is `201` with the port. It has the read-only fields `sandbox`,
   `state` (`listening`, `stopped` or `failed`), `error`, `created_at` and

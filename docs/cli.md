@@ -82,6 +82,10 @@ mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
 
+With --publish, a program on the host can connect to a port of the sandbox.
+Give only the guest port to get a free host port. When another program uses
+a host port, create stops before it makes the sandbox. See sandpit port.
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -124,6 +128,7 @@ Options:
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-start` | Create the sandbox but do not start it. |
+| `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
@@ -332,6 +337,10 @@ With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
 
+With --publish, a program on the host can connect to a port of the sandbox.
+Give only the guest port to get a free host port. For a sandbox that exists,
+run publishes the ports that it does not have. See sandpit port.
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -363,6 +372,7 @@ Options:
 | `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
+| `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
 | `--reject-capability STRING` | Optional capability type of the kits to turn off, for example volume@1 (repeatable). |
 | `--shadow STRING` | Workspace path that gets a sandbox-local folder, for example node_modules (repeatable). |
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
@@ -379,6 +389,7 @@ $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
 $ sandpit run claude --mode review
+$ sandpit run claude -p 3000 -p 8080:80
 $ sandpit run claude --worktree feature-x -- --model opus
 $ sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
 $ sandpit run shell --kit ghcr.io/acme/agent-kit:1
@@ -1071,6 +1082,8 @@ Publish sandbox ports on the host.
 sandpit port
 ```
 
+Aliases: `ports`.
+
 Port publishes TCP ports of a sandbox on the host. A program on the host
 connects to the host port. The daemon forwards the connection to the guest
 port on the loopback address of the guest.
@@ -1110,13 +1123,21 @@ $ sandpit port ls --format json
 Publish guest ports on the host.
 
 ```text
-sandpit port publish NAME [HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]...
+sandpit port publish NAME [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp]...
 ```
 
 Publish forwards a host port to a guest port of the sandbox NAME. The default
 HOST_IP is 127.0.0.1, so only programs on this host can connect. Put an IPv6
-address in brackets, for example [::1]:8080:3000. HOST_IP must be an IP
-address. A host name such as localhost is not correct.
+address in brackets, for example [::1]:8080:3000. HOST_IP is an IP address,
+or localhost for 127.0.0.1.
+
+With GUEST_PORT alone, the daemon selects a free host port. It uses the
+number of the guest port when that port is free. The sandbox keeps the host
+port when it starts again. With a HOST_IP, give 0 as the host port, for
+example 0.0.0.0:0:3000.
+
+HOST_PORT and GUEST_PORT can be ranges with the same number of ports, for
+example 8000-8010:3000-3010.
 
 An address that is not a loopback address, for example 0.0.0.0, lets other
 computers connect to the port. Publish then shows a warning.
@@ -1135,6 +1156,7 @@ server.
 Examples:
 
 ```console
+$ sandpit port publish claude-my-app 3000
 $ sandpit port publish claude-my-app 8080:3000
 $ sandpit port publish claude-my-app 5173:5173 [::1]:5173:5173
 $ sandpit port publish claude-my-app 0.0.0.0:8080:3000
@@ -1145,7 +1167,7 @@ $ sandpit port publish claude-my-app 0.0.0.0:8080:3000
 Remove published ports.
 
 ```text
-sandpit port rm NAME [HOST_IP:]HOST_PORT...
+sandpit port rm NAME [HOST_IP:]HOST_PORT[:GUEST_PORT]...
 ```
 
 Aliases: `remove`.
@@ -1154,6 +1176,9 @@ Rm removes published ports of the sandbox NAME. The daemon closes the host
 ports and their open connections. With only HOST_PORT, rm removes the port
 on all host addresses. Give HOST_IP to remove the port on one host address,
 for example 127.0.0.1:8080 or [::1]:8080.
+
+The spec of port publish is also correct, for example 8080:3000. Rm then
+removes the port only when it forwards to that guest port.
 
 Rm shows each port that it removed. Use -q to show only the host addresses.
 

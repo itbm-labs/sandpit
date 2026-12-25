@@ -32,13 +32,19 @@ func TestParsePortSpec(t *testing.T) {
 		// An IPv4-mapped IPv6 address becomes the IPv4 address, as in the
 		// daemon.
 		{"[::ffff:127.0.0.1]:8080:3000", "127.0.0.1:8080:3000/tcp", "127.0.0.1", 8080, 3000},
+		{"localhost:8080:3000", "127.0.0.1:8080:3000/tcp", "127.0.0.1", 8080, 3000},
+		{"LOCALHOST:8080:3000", "127.0.0.1:8080:3000/tcp", "127.0.0.1", 8080, 3000},
+		// The daemon selects the host port 0.
+		{"8080", "8080/tcp", "", 0, 8080},
+		{"0:3000", "3000/tcp", "", 0, 3000},
 	}
 	for _, tt := range ok {
-		p, err := parsePortSpec(tt.in)
-		if err != nil {
-			t.Errorf("parsePortSpec(%q): %v", tt.in, err)
+		list, err := parsePortSpec(tt.in)
+		if err != nil || len(list) != 1 {
+			t.Errorf("parsePortSpec(%q): %v, %v", tt.in, list, err)
 			continue
 		}
+		p := list[0]
 		if p.String() != tt.want || p.hostPort != tt.host || p.guestPort != tt.guest {
 			t.Errorf("parsePortSpec(%q) = %s (%d, %d), want %s", tt.in, p, p.hostPort, p.guestPort, tt.want)
 		}
@@ -50,28 +56,24 @@ func TestParsePortSpec(t *testing.T) {
 	bad := []struct {
 		in, msg, hint string
 	}{
-		{"", "give a host port and a guest port", "[HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]"},
-		{"8080", "give a host port and a guest port", "for example 8080:3000"},
-		{"localhost:8080:3000", "must be an IP address, not localhost", "Use 127.0.0.1 or [::1]"},
-		{"LOCALHOST:8080:3000", "not localhost", "127.0.0.1"},
-		{"[localhost]:8080:3000", "not localhost", "127.0.0.1"},
-		{"example.com:8080:3000", `the host address "example.com" is not an IP address`, "A host name is not correct"},
+		{"", "the guest port is empty", "[[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp]"},
+		{"[localhost]:8080:3000", "is not an IP address", "127.0.0.1"},
+		{"example.com:8080:3000", `the host address "example.com" is not an IP address`, "Another host name is not correct"},
 		{":8080:3000", "the host address is empty", "Leave out HOST_IP"},
 		{"::1:8080:3000", "an IPv6 address must be in brackets", "[::1]:8080:3000"},
 		{"[::1:8080:3000", "no closing bracket", "brackets"},
 		{"[::1]8080:3000", "no host port after the address", "[::1]:8080:3000"},
-		{"[::1]:3000", "no host port after the address", ""},
+		{"[::1]:3000", "a host address and only one port", "[::1]:0:3000"},
 		{"[127.0.0.1]:8080:3000", "brackets are only for an IPv6 address", "127.0.0.1:8080:3000"},
 		{"[fe80::1%eth0]:8080:3000", "zone", "no zone"},
 		{"[fe80::1]:8080:3000", "link-local", ""},
 		{"224.0.0.1:8080:3000", "multicast", ""},
-		{"0:3000", "host port 0 is not correct", "does not select a free host port"},
 		{"8080:0", "the guest port 0 is not from 1 to 65535", ""},
 		{"65536:3000", "the host port 65536 is not from 1 to 65535", ""},
 		{"8080:99999", "not from 1 to 65535", ""},
 		{"8080:123456", `the guest port "123456" is not a number`, ""},
 		{"+80:3000", `the host port "+80" is not a number`, ""},
-		{"-1:3000", "is not a number", ""},
+		{"-1:3000", "the host port is empty", ""},
 		{"8080:", "the guest port is empty", ""},
 		{":3000", "the host port is empty", ""},
 		{"8080:3000/udp", "UDP ports are not supported", "TCP"},
@@ -79,7 +81,7 @@ func TestParsePortSpec(t *testing.T) {
 		{"8080:3000/", "the protocol after / is empty", "/tcp"},
 		{"8080:3000/tcp/tcp", "not supported", ""},
 		{"127.0.0.1/8:8080:3000", "the protocol must come last", ""},
-		{"1.2.3.4:5:6:7", "an IPv6 address must be in brackets", ""},
+		{"1.2.3.4:5:6:7", "the spec has too many parts", ""},
 		{strings.Repeat("1", portfwd.MaxSpec+1), "longer than", ""},
 	}
 	for _, tt := range bad {
@@ -105,26 +107,26 @@ func TestParseHostSpec(t *testing.T) {
 		{"0.0.0.0:8080", "0.0.0.0:8080"},
 		{"[::1]:8080", "[::1]:8080"},
 		{"[::ffff:127.0.0.1]:8080", "127.0.0.1:8080"},
+		{"localhost:8080", "127.0.0.1:8080"},
+		{"8080/tcp", "8080"},
+		{"8080:3000", "8080:3000/tcp"},
+		{"[::1]:8080:3000/tcp", "[::1]:8080:3000/tcp"},
 	}
 	for _, tt := range ok {
-		p, err := parseHostSpec(tt.in)
-		if err != nil {
-			t.Errorf("parseHostSpec(%q): %v", tt.in, err)
+		list, err := parseHostSpec(tt.in)
+		if err != nil || len(list) != 1 {
+			t.Errorf("parseHostSpec(%q): %v, %v", tt.in, list, err)
 			continue
 		}
-		if p.String() != tt.want || p.guestPort != 0 {
+		if p := list[0]; p.String() != tt.want || (p.guestPort != 0) != strings.Contains(tt.want, "/tcp") {
 			t.Errorf("parseHostSpec(%q) = %s, want %s", tt.in, p, tt.want)
 		}
 	}
 	bad := []struct{ in, msg, hint string }{
-		{"", "the host port is empty", "[HOST_IP:]HOST_PORT, for example 8080"},
-		{"localhost:8080", "not localhost", "127.0.0.1:8080"},
+		{"", "the host port is empty", "[HOST_IP:]HOST_PORT[:GUEST_PORT], for example 8080"},
 		{"::1:8080", "must be in brackets", "[::1]:8080"},
-		{"8080:3000", "with no guest port", "for example 8080."},
-		{"[::1]:8080:3000/tcp", "with no guest port", "for example [::1]:8080."},
-		{"1.2.3:5", `the host address "1.2.3" is not an IP address`, "A host name is not correct"},
-		{"8080/tcp", "no protocol", ""},
-		{"0", "host port 0 is not correct", ""},
+		{"1.2.3:5", `the host address "1.2.3" is not an IP address`, "Another host name is not correct"},
+		{"0", "the host port 0 is not from 1 to 65535", ""},
 		{"[::1]", "no host port after the address", "[::1]:8080"},
 	}
 	for _, tt := range bad {
@@ -181,16 +183,15 @@ func TestPortPublish(t *testing.T) {
 
 	// A bad spec stops the command before the first API call.
 	n := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/ports"))
-	h.mustRun(125, "port", "publish", "box", "7000:7000", "localhost:7001:7001")
-	if !strings.Contains(h.errs(), `Error: bad port "localhost:7001:7001": the host address must be an IP address, not localhost`) ||
-		!strings.Contains(h.errs(), "Hint: Use 127.0.0.1 or [::1]") {
+	h.mustRun(125, "port", "publish", "box", "7000:7000", "example.com:7001:7001")
+	if !strings.Contains(h.errs(), `Error: bad port "example.com:7001:7001": the host address "example.com" is not an IP address`) ||
+		!strings.Contains(h.errs(), "Hint: Use an IP address or localhost") {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	if m := len(h.srv.RequestsTo("POST", "/v1/sandboxes/box/ports")); m != n {
 		t.Errorf("a bad spec sent %d requests", m-n)
 	}
 	h.mustRun(125, "port", "publish", "box")
-	h.mustRun(125, "port", "publish", "box", "3000")
 
 	// A conflict with another sandbox gives the hint of the daemon.
 	h.srv.AddSandbox(api.Sandbox{Name: "other", Agent: "claude"})
@@ -216,6 +217,50 @@ func TestPortPublish(t *testing.T) {
 	h.mustRun(0, "port", "publish", "box", "[::1]:8083:3000", "-q")
 	if h.out() != "[::1]:8083\n" {
 		t.Errorf("-q output = %q", h.out())
+	}
+}
+
+// TestPortPublishFree checks a publish with no host port, a range and the
+// alias ports.
+func TestPortPublishFree(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
+	h.srv.AddSandbox(api.Sandbox{Name: "other", Agent: "claude"})
+	h.mustRun(0, "ports", "publish", "box", "3000", "localhost:0:3001")
+	if want := "127.0.0.1:3000 -> 3000/tcp\n127.0.0.1:3001 -> 3001/tcp\n"; h.out() != want {
+		t.Errorf("stdout = %q, want %q", h.out(), want)
+	}
+	// The host port of another sandbox is not free.
+	h.mustRun(0, "port", "publish", "other", "3000")
+	if want := "127.0.0.1:49152 -> 3000/tcp\n"; h.out() != want {
+		t.Errorf("stdout = %q, want %q", h.out(), want)
+	}
+	// The same publish gives the same host port.
+	h.mustRun(0, "port", "publish", "other", "3000", "-q")
+	if want := "127.0.0.1:49152\n"; h.out() != want {
+		t.Errorf("stdout = %q, want %q", h.out(), want)
+	}
+	// A range. The error names the port of the range.
+	h.mustRun(125, "port", "publish", "other", "4000-4001:5000-5001", "3001-3002:6001-6002")
+	if want := "127.0.0.1:4000 -> 5000/tcp\n127.0.0.1:4001 -> 5001/tcp\n127.0.0.1:3002 -> 6002/tcp\n"; h.out() != want {
+		t.Errorf("stdout = %q, want %q", h.out(), want)
+	}
+	if !strings.Contains(h.errs(), "Error: 3001:6001/tcp: the host address 127.0.0.1:3001 is published by sandbox box") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	h.mustRun(0, "ports", "rm", "other", "4000-4001", "-q")
+	if want := "127.0.0.1:4000\n127.0.0.1:4001\n"; h.out() != want {
+		t.Errorf("stdout = %q, want %q", h.out(), want)
+	}
+
+	// A daemon of an earlier version refuses the host port 0.
+	h.srv.Lock()
+	h.srv.FailPublish = &api.Error{Code: "invalid_argument", Message: "host_port must be from 1 to 65535, not 0"}
+	h.srv.Unlock()
+	h.mustRun(125, "port", "publish", "box", "80")
+	if !strings.Contains(h.errs(), "Error: the daemon is an earlier version of Sandpit and does not select a free host port") ||
+		!strings.Contains(h.errs(), "for example 1024:80") {
+		t.Errorf("stderr = %q", h.errs())
 	}
 }
 
@@ -358,8 +403,8 @@ func TestPortRm(t *testing.T) {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	n := len(h.srv.RequestsTo("DELETE", "/v1/sandboxes/box/ports"))
-	h.mustRun(125, "port", "rm", "box", "8082", "localhost:8082")
-	if !strings.Contains(h.errs(), "not localhost") {
+	h.mustRun(125, "port", "rm", "box", "8082", "example.com:8082")
+	if !strings.Contains(h.errs(), "is not an IP address") {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	if m := len(h.srv.RequestsTo("DELETE", "/v1/sandboxes/box/ports")); m != n {
@@ -367,6 +412,39 @@ func TestPortRm(t *testing.T) {
 	}
 	h.mustRun(125, "port", "rm", "box")
 	h.mustRun(125, "port", "rm", "nope", "8082")
+}
+
+// TestPortRmGuest checks port rm with the spec of port publish.
+func TestPortRmGuest(t *testing.T) {
+	h := newHarness(t)
+	h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
+	h.mustRun(0, "port", "publish", "box", "8080:3000", "[::1]:8080:3000")
+	h.mustRun(125, "port", "rm", "box", "8080:4000")
+	if !strings.Contains(h.errs(), "Error: the published port 127.0.0.1:8080 -> 3000/tcp of sandbox box does not forward to guest port 4000") ||
+		!strings.Contains(h.errs(), "Hint: To remove the port, run: sandpit port rm box 8080") {
+		t.Errorf("stderr = %q", h.errs())
+	}
+	if n := len(h.srv.RequestsTo("DELETE", "/v1/sandboxes/box/ports")); n != 0 {
+		t.Errorf("%d DELETE requests for a guest port that is not correct", n)
+	}
+	h.mustRun(0, "port", "rm", "box", "127.0.0.1:8080:3000")
+	if want := "127.0.0.1:8080 -> 3000/tcp\n"; h.out() != want {
+		t.Errorf("stdout = %q, want %q", h.out(), want)
+	}
+	h.mustRun(0, "port", "rm", "box", "8080:3000/tcp")
+	if want := "[::1]:8080 -> 3000/tcp\n"; h.out() != want {
+		t.Errorf("stdout = %q, want %q", h.out(), want)
+	}
+	h.mustRun(0, "port", "publish", "box", "8080:3000", "[::1]:8080:4000")
+	h.mustRun(0, "port", "rm", "box", "8080:4000")
+	if want := "[::1]:8080 -> 4000/tcp\n"; h.out() != want {
+		t.Errorf("stdout = %q, want %q", h.out(), want)
+	}
+	h.mustRun(0, "port", "rm", "box", "8080:3000")
+	h.mustRun(125, "port", "rm", "box", "8080:3000")
+	if !strings.Contains(h.errs(), "has no published port on host port 8080") {
+		t.Errorf("stderr = %q", h.errs())
+	}
 }
 
 func TestWarnFailedPorts(t *testing.T) {

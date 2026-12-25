@@ -150,7 +150,7 @@ Error: /home/me/src/my-app/sandpit.yaml:12:7: sandboxes.web.ports[0]: bad port .
 | `shadows` | Workspace paths that get a folder on the sandbox disk, for example `node_modules`. Not in clone mode. | None. |
 | `env` | Environment variables of the agent, as a map. | None. |
 | `agent_args` | Arguments of the agent, as a list. | None. |
-| `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Published ports](ports.md). | None. |
+| `ports` | Published ports, with the syntax of `sandpit port publish`. TCP only. See [Ports](#ports). | None. |
 | `network` | Network rules of the sandbox. See [Network rules](#network-rules). | None. |
 | `secrets` | Secrets of the sandbox. See [Secrets](#secrets). | None. |
 | `ssh_agent` | SSH agent forwarding: `{enabled, keys, confirm}`. | No forwarding. |
@@ -166,6 +166,27 @@ Other rules:
 - Two entries cannot have the same name.
 - When two entries have the same agent, workspace and mode, each one must
   have a name.
+
+### Ports
+
+Each item of `ports` is a [port spec](ports.md#port-specs), as for `sandpit
+port publish` and for `-p` of `sandpit run`:
+
+```yaml
+ports:
+  - "8080:3000"                # 127.0.0.1:8080 to the guest port 3000
+  - "8000-8002:3000-3002"      # three ports
+  - "9229"                     # a free host port for the guest port 9229
+```
+
+- Put each spec in quotes. Some YAML tools read `8080:30` with no quotes as
+  a number.
+- For a guest port with no host port, the daemon selects a
+  [free host port](ports.md#free-host-ports). `env up` shows the port that
+  the daemon selected, and the next `env up` keeps it.
+- An entry has at most 32 ports. Each port of a range counts.
+- A port on an address that is not a loopback address is a
+  [sensitive item](#sensitive-items).
 
 ### Network rules
 

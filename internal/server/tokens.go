@@ -397,7 +397,8 @@ func errOutsideRoots(r *http.Request, field string) *apiError {
 //
 // Below the admin scope, a request cannot forward the SSH agent of the
 // host, use a template or a kit from host files, or give the host paths
-// of the kit options. Each host folder (the workspace, the mount sources
+// of the kit options. It can publish ports on a loopback address only, as
+// in authorizePublish. Each host folder (the workspace, the mount sources
 // and the folder of a new worktree) must be in the roots of the token.
 func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiError {
 	traceHook("authorizeCreate")
@@ -426,6 +427,11 @@ func (s *server) authorizeCreate(r *http.Request, body *api.SandboxCreate) *apiE
 			}
 			return insufficientScope(tokens.ScopeAdmin, have).
 				withHint("kit_options." + f.name + " is a host path. Leave it out, or use a token with the admin scope.")
+		}
+	}
+	for _, p := range deref(body.Ports) {
+		if e := checkPublishHost(have, p.HostIp); e != nil {
+			return e
 		}
 	}
 	ws := deref(body.Workspace)
@@ -732,9 +738,15 @@ func (s *server) authorizePublish(r *http.Request, body *api.Port) *apiError {
 	if have.Allows(tokens.ScopeAdmin) {
 		return nil
 	}
+	return checkPublishHost(have, body.HostIp)
+}
+
+// checkPublishHost refuses a host address that is not a loopback address.
+// have is the scope of the request, which is below admin.
+func checkPublishHost(have tokens.Scope, hostIP *string) *apiError {
 	ip := portfwd.DefaultHostIP()
-	if body.HostIp != nil {
-		parsed, err := portfwd.ParseHostIP(*body.HostIp)
+	if hostIP != nil {
+		parsed, err := portfwd.ParseHostIP(*hostIP)
 		if err != nil {
 			return invalid("host_ip is not a valid host address")
 		}

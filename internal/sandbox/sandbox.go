@@ -41,7 +41,9 @@
 // # Published ports
 //
 // PublishPort forwards a host address and port to a TCP port of the guest
-// (portfwd.Mapping). The default host address is 127.0.0.1. The manager
+// (portfwd.Mapping). The default host address is 127.0.0.1. With the host
+// port 0, the manager selects a free host port. A create request can also
+// give ports (CreateRequest.Ports). The manager
 // keeps the port in the state file. A running sandbox opens the host port
 // at once; a stopped sandbox opens it at the next start. A host address
 // belongs to one sandbox only: a clash gives a conflict with a
@@ -564,6 +566,12 @@ type CreateRequest struct {
 	// with CheckLabels. When the request finds a sandbox that exists, Labels
 	// that are not empty must be the same as the labels of that sandbox.
 	Labels map[string]string
+	// Ports are the ports to publish on the host. The host port 0 means
+	// that the manager selects a free host port. The create reserves the
+	// host ports before it pulls the template. When the request finds a
+	// sandbox that exists, the manager publishes the ports that are
+	// missing.
+	Ports []portfwd.Mapping
 	// Kits are the kit references with their arguments, the workload kit
 	// first (kits.go). They make a kit sandbox: the composed image of the
 	// kits is its template, so Template must be empty. When a sandbox for
@@ -1037,6 +1045,12 @@ func (m *Manager) Ports(ctx context.Context, key string) ([]PortStatus, error) {
 // PublishPort publishes the guest port of p on the host address and port
 // of p. A zero p.HostIP means 127.0.0.1. The manager sets p.CreatedAt.
 //
+// With the host port 0, the manager selects a free host port: the number of
+// the guest port when it is free and not below 1024, else a port from the
+// system. The manager keeps the port that it selected. When the guest port
+// has a host port on the same host address already, PublishPort returns
+// that port.
+//
 // The manager keeps the port in the state of the sandbox. When the sandbox
 // runs, it opens the host port at once, and a bind error returns. When the
 // sandbox is stopped, it opens the host port at the next start. A publish
@@ -1051,7 +1065,7 @@ func (m *Manager) Ports(ctx context.Context, key string) ([]PortStatus, error) {
 // the daemon listen on the address. When the guest agent of a running
 // sandbox cannot forward ports, the port is kept with the state failed.
 func (m *Manager) PublishPort(ctx context.Context, key string, p portfwd.Mapping) (PortStatus, error) {
-	return m.impl.publishPortMapping(ctx, key, p)
+	return m.impl.publishPortMapping(ctx, key, p, publishOptions{})
 }
 
 // UnpublishPort removes the published ports of a sandbox on hostPort. When

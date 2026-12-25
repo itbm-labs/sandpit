@@ -500,7 +500,7 @@ func TestPortConflicts(t *testing.T) {
 
 	// Input errors.
 	for _, p := range []portfwd.Mapping{
-		{HostPort: 0, GuestPort: 80},
+		{HostPort: 0, GuestPort: 0},
 		{HostPort: 8080, GuestPort: 0},
 		{HostPort: 8080, GuestPort: 80, Protocol: "udp"},
 		{HostIP: netip.MustParseAddr("fe80::1%eth0"), HostPort: 8080, GuestPort: 80},

@@ -529,6 +529,9 @@ func (a *applier) reconcile(ctx context.Context, it *Item, sb *api.Sandbox, secr
 		}
 		if got != nil && got.State != nil && *got.State == api.PortStateFailed {
 			a.warn(ri, "sandbox "+cleanText(name, 128)+" cannot open the published port "+portText(*got)+portError(*got))
+		} else if got != nil && p.HostPort == 0 {
+			// The daemon selected the host port.
+			a.out.Progress(s.Key, "Published "+portText(*got))
 		}
 		changed = true
 	}

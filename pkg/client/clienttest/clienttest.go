@@ -84,9 +84,9 @@ type Server struct {
 	// that exists fail with this error. The HTTP status comes from the
 	// code, as in the daemon. See ports.go for the port rules.
 	FailPublish *api.Error
-	// NoCredentialsField makes POST /v1/sandboxes refuse the field
-	// credentials, as a daemon of an earlier version.
-	NoCredentialsField bool
+	// UnknownFields are the fields of the body that POST /v1/sandboxes
+	// refuses, as a daemon of an earlier version does.
+	UnknownFields []string
 	// Execs by ID.
 	Execs map[string]*Exec
 	// ExecFunc runs a command session. The default is DefaultExec.
@@ -585,20 +585,31 @@ func sameFolder(a, b string) bool {
 
 // CreateSandbox implements api.ServerInterface.
 func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
-	var req api.SandboxCreate
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	var (
+		raw json.RawMessage
+		req api.SandboxCreate
+	)
+	err := json.NewDecoder(r.Body).Decode(&raw)
+	if err == nil {
+		err = json.Unmarshal(raw, &req)
+	}
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "bad body: "+err.Error(), "")
 		return
 	}
+	var fields map[string]json.RawMessage
+	_ = json.Unmarshal(raw, &fields)
+	s.mu.Lock()
+	unknown := slices.Clone(s.UnknownFields)
+	s.mu.Unlock()
+	for _, f := range unknown {
+		if _, ok := fields[f]; ok {
+			writeError(w, http.StatusBadRequest, "invalid_argument", fmt.Sprintf("bad JSON body: unknown field %q", f), "")
+			return
+		}
+	}
 	if req.Agent == "" {
 		writeError(w, http.StatusBadRequest, "invalid_argument", "agent is required", "")
-		return
-	}
-	s.mu.Lock()
-	old := s.NoCredentialsField
-	s.mu.Unlock()
-	if old && req.Credentials != nil {
-		writeError(w, http.StatusBadRequest, "invalid_argument", `bad JSON body: unknown field "credentials"`, "")
 		return
 	}
 	var labels *map[string]string
@@ -687,6 +698,13 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		return
 	}
 	created := s.addSandbox(sb)
+	for _, p := range deref(req.Ports) {
+		if _, err := s.publishLocked(created, p); err != nil {
+			delete(s.Sandboxes, created.Id)
+			writePortError(w, err)
+			return
+		}
+	}
 	start := req.Start == nil || *req.Start
 	fail := s.FailCreate
 	op := s.newOp(api.OperationKindSandboxCreate, created.Id, func(op *api.Operation) {
@@ -701,6 +719,7 @@ func (s *Server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 		} else {
 			created.State = api.SandboxStateStopped
 		}
+		s.setPortStatesLocked(created)
 		c := *created
 		op.Sandbox = &c
 	})

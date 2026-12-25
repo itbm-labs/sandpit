@@ -828,6 +828,15 @@ Package `portfwd` has no code of a backend:
   `tcp`. `Mapping.Validate` gives the normal form: an IP literal (default
   `127.0.0.1`), no zone, an IPv4-mapped address changed to IPv4, ports from
   1 to 65535.
+- `ParseSpec` is the only parser of a port spec. The CLI (`port publish`
+  and `-p`) and the environment file use it. It gives one `Spec` for each
+  port of a range. `Spec.HostPort` 0 means a free host port. `localhost` is
+  `127.0.0.1`: the parser never asks a resolver.
+- `Registry.ReserveFree` selects and reserves a free host port in one step.
+  It tries the number of the guest port first, when that number is 1024 or
+  higher. Then it asks the system for a port, at most 32 times. A mapping of
+  the same guest port on the same host address wins: the answer is that
+  mapping, so a publish that is sent again gives the same port.
 - `Mapping.Overlaps`: an unspecified address overlaps its family, and `::`
   also overlaps IPv4 (dual stack).
 - The daemon has one `Registry` for the mappings of all sandboxes, running
@@ -840,8 +849,15 @@ Package `portfwd` has no code of a backend:
 - Errors: `EADDRINUSE` gives a conflict (409). `EACCES` and `EPERM` give
   forbidden (403). `EADDRNOTAVAIL` and `EAFNOSUPPORT` give invalid (400).
 
-The sandbox manager keeps `Sandbox.Ports` in `sandbox.json`. A publish to a
-running sandbox binds at once. A publish to a stopped sandbox stores the
+A create request can have ports (`CreateRequest.Ports`). The manager checks
+them and reserves them before the operation starts, so that a host port in
+use fails the create before the pull of the template. The reservation goes
+when the create fails. For a sandbox that exists, the create publishes the
+ports that are missing.
+
+The sandbox manager keeps `Sandbox.Ports` in `sandbox.json`. A free host
+port is in the record as its number, so it stays the same over a restart. A
+publish to a running sandbox binds at once. A publish to a stopped sandbox stores the
 port, and the next start binds it. A bind failure at a start gives the port
 the state `failed`, and the start continues. Stop closes the listeners, a
 daemon restart opens them again, and remove releases the addresses. Each

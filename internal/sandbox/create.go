@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/credentials"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/orgpolicy"
+	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/realpath"
 	"github.com/itbm-labs/sandpit/internal/review"
 	"github.com/itbm-labs/sandpit/internal/secrets"
@@ -187,6 +188,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 		tplRef = r
 	}
+	ports, xerr := checkCreatePorts(req.Ports)
+	if xerr != nil {
+		return nil, xerr
+	}
 	extra, xerr := m.checkMounts(req.Mounts)
 	if xerr != nil {
 		return nil, xerr
@@ -331,7 +336,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		m.mu.Unlock()
 		start := req.Start
 		return m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runReuse(ctx, reuse, start, opID)
+			return m.runReuse(ctx, reuse, start, ports, opID)
 		})
 	}
 	if missing != nil {
@@ -411,16 +416,29 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, nil
 	}
 
-	op, err := m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-		return m.runCreate(ctx, e, plan, opID)
-	})
-	if err != nil {
+	// drop removes the entry of a create that does not run.
+	drop := func() {
 		m.mu.Lock()
 		e.gone = true
 		delete(m.byID, id)
 		delete(m.byName, name)
 		m.mu.Unlock()
+		// A client can publish a port of the new entry before e.gone is
+		// set. That publish holds portsMu.
+		e.portsMu.Lock()
+		m.portReg.ReleaseAll(id)
+		e.portsMu.Unlock()
 		unlockEntry(e)
+	}
+	if xerr := m.reserveCreatePorts(ctx, e, ports, req.Start); xerr != nil {
+		drop()
+		return nil, xerr
+	}
+	op, err := m.runOp(OpCreate, id, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		return m.runCreate(ctx, e, plan, opID)
+	})
+	if err != nil {
+		drop()
 		return nil, err
 	}
 	return op, nil
@@ -471,6 +489,13 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		return fail(newError(CodeInternal, "", "cannot write the state of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
 	m.publishState(id, name, string(StateCreating), "")
+	if p.move == nil {
+		// reserveCreatePorts sent no events. The import of a moved sandbox
+		// publishes each port itself.
+		for _, pm := range snap.Ports {
+			m.publishPort(name, pm, string(portfwd.StateStopped), "")
+		}
+	}
 	progress := m.progress(opID, name)
 
 	if p.mode == ModeClone {
@@ -607,14 +632,19 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	return sb, nil, nil
 }
 
-// runReuse is the create operation for a sandbox that exists.
-func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID string) (*Sandbox, *templates.Template, error) {
+// runReuse is the create operation for a sandbox that exists. It publishes
+// the ports that the sandbox does not have.
+func (m *manager) runReuse(ctx context.Context, e *entry, start bool, ports []portfwd.Mapping, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
 	}
 	defer unlockEntry(e)
 	if xerr := m.checkGone(e); xerr != nil {
 		return nil, nil, xerr
+	}
+	if err := m.publishMissing(ctx, e, ports, start); err != nil {
+		sb, _ := m.snapshot(e)
+		return sb, nil, err
 	}
 	if start {
 		if err := m.doStart(ctx, e, opID); err != nil {

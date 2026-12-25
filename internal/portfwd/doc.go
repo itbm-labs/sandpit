@@ -12,17 +12,22 @@
 //     another address. An IPv4-mapped IPv6 address becomes the IPv4
 //     address. An IPv6 zone, a multicast address and an IPv6 link-local
 //     address are not correct. ParseHostIP parses the address from the
-//     user, and refuses a host name such as localhost.
-//   - The ports are from 1 to 65535. Sandpit does not select a free host
-//     port, so port 0 is not correct.
+//     user. localhost is always 127.0.0.1, and another host name is not
+//     correct.
+//   - The ports are from 1 to 65535. Registry.ReserveFree selects a free
+//     host port for a mapping with the host port 0, so a mapping in the
+//     Registry always has a host port.
 //   - The protocol is tcp. UDP is not supported.
 //
 // ParseSpec parses a port spec of the user, for example "8080:3000" or
-// "127.0.0.1:8080:3000/tcp", in the form [HOST_IP:]HOST_PORT:GUEST_PORT[/tcp].
-// An IPv6 HOST_IP is in brackets. ParseHostSpec parses the host part only,
-// [HOST_IP:]HOST_PORT. The CLI and package envfile use them, so that a spec
-// has the same rules everywhere. Their errors are of the kind ErrInvalid,
-// and quote the spec with at most MaxSpec bytes.
+// "127.0.0.1:8080:3000/tcp", in the form
+// [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp]. An IPv6 HOST_IP is in brackets.
+// With no HOST_PORT, or with 0, the daemon selects a free host port. The
+// ports can be ranges, so a spec gives one or more ports. ParseHostSpec
+// parses [HOST_IP:]HOST_PORT[:GUEST_PORT], for the removal of a port. The
+// CLI and package envfile use them, so that a spec has the same rules
+// everywhere. Their errors are of the kind ErrInvalid, and quote the spec
+// with at most MaxSpec bytes.
 //
 // Two mappings overlap (Mapping.Overlaps) when they have the same host port
 // and their host addresses overlap. 0.0.0.0 overlaps each IPv4 address. ::
@@ -42,6 +47,10 @@
 // that the daemon does not save, for example the redirect port of an
 // OAuth login in a sandbox. A transient mapping never joins another
 // mapping, and its release func removes it.
+//
+// ReserveFree selects a free host port: the number of the guest port when
+// it is free, else a port from the system. The daemon stores the port, so
+// a sandbox keeps it over a restart.
 //
 // # Forwarder
 //

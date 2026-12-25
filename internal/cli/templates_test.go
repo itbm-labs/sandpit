@@ -141,7 +141,7 @@ func TestTemplateBuildOldDaemon(t *testing.T) {
 	buildSetup(t, h)
 	setBuiltImage(t, h, `[{"Config":"c.json","RepoTags":["my-tools:1"],"Layers":[]}]`)
 	h.srv.Lock()
-	h.srv.NoCredentialsField = true
+	h.srv.UnknownFields = []string{"credentials"}
 	h.srv.Unlock()
 	h.mustRun(0, "template", "build", "-t", "my-tools:1", "app")
 	reqs := h.srv.RequestsTo("POST", "/v1/sandboxes")

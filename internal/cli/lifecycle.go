@@ -37,6 +37,7 @@ type createFlags struct {
 	mounts   []string
 	shadows  []string
 	env      []string
+	publish  []string
 	detach   bool
 	noStart  bool
 	// The SSH agent forwarding (see sshAgentRequest).
@@ -66,6 +67,7 @@ func (f *createFlags) register(fs *pflag.FlagSet) {
 	fs.StringVar(&f.memory, "memory", "", "memory limit, for example 4GiB")
 	fs.StringVar(&f.disk, "disk", "", "disk limit, for example 64GiB")
 	fs.StringArrayVarP(&f.env, "env", "e", nil, "environment variable K=V for the agent (repeatable)")
+	registerPublish(fs, &f.publish)
 	fs.StringVar(&f.worktree, "worktree", "", "make a Git worktree and a branch with this name on the host, and use it as the workspace")
 	fs.BoolVar(&f.sshAgent, "ssh-agent", false, "forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key")
 	fs.StringArrayVar(&f.sshKeys, "ssh-key", nil, "SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent)")
@@ -418,6 +420,11 @@ func (a *app) buildCreate(cmd *cobra.Command, f *createFlags, agent string, path
 		}
 		req.Env = &env
 	}
+	ports, err := createPorts(f.publish)
+	if err != nil {
+		return req, err
+	}
+	req.Ports = ports
 	if len(agentArgs) > 0 {
 		aa := append([]string(nil), agentArgs...)
 		req.AgentArgs = &aa
@@ -839,6 +846,10 @@ With --kit, the image and the capabilities of a new sandbox come from kits
 (see sandpit kit and sandpit create --help). With no AGENT, run uses the one
 sandbox of the folder that has these kits.
 
+With --publish, a program on the host can connect to a port of the sandbox.
+Give only the guest port to get a free host port. For a sandbox that exists,
+run publishes the ports that it does not have. See sandpit port.
+
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
@@ -849,6 +860,7 @@ terminal closes. Run returns the exit code of the agent.`,
   sandpit run claude --mode mountless --name scratch
   sandpit run claude --mode clone
   sandpit run claude --mode review
+  sandpit run claude -p 3000 -p 8080:80
   sandpit run claude --worktree feature-x -- --model opus
   sandpit run claude --ssh-agent --ssh-key ~/.ssh/id_ed25519.pub
   sandpit run shell --kit ghcr.io/acme/agent-kit:1`,
@@ -871,6 +883,7 @@ terminal closes. Run returns the exit code of the agent.`,
 			if err != nil {
 				return err
 			}
+			exists := false
 			if sb == nil {
 				if agent == "" {
 					where := "this folder"
@@ -884,9 +897,10 @@ terminal closes. Run returns the exit code of the agent.`,
 					return &cmdError{msg: "no sandbox exists for " + where, hint: hint}
 				}
 				if sb, err = a.createSandbox(ctx, c, req); err != nil {
-					return err
+					return oldDaemonErr(err, req)
 				}
 			} else {
+				exists = true
 				changed := len(agentArgs) > 0
 				for _, n := range specFlags {
 					changed = changed || flagChanged(cmd.Flags(), n)
@@ -902,6 +916,15 @@ terminal closes. Run returns the exit code of the agent.`,
 			}
 			if sb, err = a.ensureRunning(ctx, c, sb); err != nil {
 				return err
+			}
+			switch {
+			case req.Ports == nil:
+			case exists:
+				if err := a.publishMissing(ctx, c, sb, *req.Ports); err != nil {
+					return err
+				}
+			default:
+				a.showPublished(c, sandboxPorts(sb))
 			}
 			if f.detach {
 				if sb, err = a.startAgent(ctx, c, sb); err != nil {
@@ -929,6 +952,10 @@ The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
 them to the host with sandpit apply NAME. Extra mounts must be read-only.
+
+With --publish, a program on the host can connect to a port of the sandbox.
+Give only the guest port to get a free host port. When another program uses
+a host port, create stops before it makes the sandbox. See sandpit port.
 
 On a remote host (--host), PATH and the source of --mount are folders on
 the server. Give absolute paths. With no PATH, the sandbox is mountless.
@@ -966,7 +993,11 @@ the sandbox. To change them, use sandpit recreate.`,
 			}
 			sb, err := a.createSandbox(cmd.Context(), c, req)
 			if err != nil {
-				return err
+				return oldDaemonErr(err, req)
+			}
+			if req.Ports != nil {
+				a.warnFailedPorts(sb)
+				a.showPublished(c, sandboxPorts(sb))
 			}
 			return a.printSandbox(sb, "is ready")
 		},

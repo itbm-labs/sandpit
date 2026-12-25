@@ -27,6 +27,7 @@ func FuzzLoad(f *testing.F) {
 	f.Add([]byte("{version: 1, sandboxes: {web: {mounts: [{source: a, target: /a, read_only: true}], mode: review}}}\n"))
 	f.Add([]byte(mcpGoodFile))
 	f.Add([]byte(mcpPlanFile))
+	f.Add([]byte("version: 1\nsandboxes:\n  web:\n    ports: [3000, \"0:80\", \"localhost:8000-8003:9000-9003\", \"[::1]::81\"]\n"))
 	f.Add([]byte("version: 1\nmcp:\n  servers:\n    - {name: docs, url: \"https://docs.example.com/mcp\"}\n    - {name: files, command: npx, args: [\"-y\", \"@modelcontextprotocol/server-filesystem\", /work]}\nsandboxes: {web: {agent: claude}}\n"))
 	f.Add([]byte("version: 1\nmcp: {servers: [{name: a, url: \"https://a.example\", command: \"b\\u001b\", args: [\"\\u202e\"]}]}\nsandboxes: {web: {mcp: [a, b]}}\n"))
 	f.Add([]byte("version: 1\nmcp: {servers: [{name: a, command: uvx, timeout: 1h, resources: {memory: 64MiB, disk: 1TiB}, secrets: {A_B: c}, env: {X: \"y\"}}]}\nsandboxes: {web: {mcp: [a]}, api: {agent: codex, mcp: []}}\n"))
@@ -55,7 +56,12 @@ func FuzzLoad(f *testing.F) {
 			}
 			s := file.Lookup(k)
 			for _, p := range desiredPorts(s) {
-				if _, err := p.Mapping().Validate(); err != nil {
+				m := p.Mapping()
+				if m.HostPort == 0 {
+					// The daemon selects a free host port.
+					m.HostPort = 1
+				}
+				if _, err := m.Validate(); err != nil {
 					t.Fatalf("accepted port %v: %v", p, err)
 				}
 			}

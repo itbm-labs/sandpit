@@ -1,9 +1,9 @@
 # Published ports
 
 This page explains how to make a TCP server in a sandbox available on the
-host: how to publish, list and remove ports, the host addresses, what
-occurs when the sandbox stops and starts, the limits, the security rules
-and how to correct problems.
+host: how to publish, list and remove ports, the free host ports, the host
+addresses, what occurs when the sandbox stops and starts, the limits, the
+security rules and how to correct problems.
 
 ## How a published port works
 
@@ -48,6 +48,19 @@ address of the guest. It does not see the address of the host program.
 
 3. On the host, open `http://127.0.0.1:8080`.
 
+To publish a port when you make the sandbox, give `-p` to `sandpit run` or
+`sandpit create`. The spec is the same:
+
+```console
+$ sandpit run claude -p 8080:3000
+```
+
+The daemon reserves the host ports before it pulls the template. When
+another program or another sandbox uses a host port, the command fails, and
+the daemon makes no sandbox. For a sandbox that exists, `run` publishes the
+ports of `-p` that the sandbox does not have. In a `sandpit.yaml` file, use
+the key [`ports`](environment-files.md#ports).
+
 You can publish a port before the server starts. Until the server listens,
 the daemon accepts each connection and then resets it.
 
@@ -62,25 +75,32 @@ not correct, the command publishes no port.
 
 ### Port specs
 
-A spec of `port publish` has the form
-`[HOST_IP:]HOST_PORT:GUEST_PORT[/tcp]`.
+A port spec has the form `[[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp]`. The spec
+is the same for `sandpit port publish`, for `-p` of `sandpit run` and
+`sandpit create`, and for `ports` in a `sandpit.yaml` file.
 
 | Spec | Host address | Guest port |
 | --- | --- | --- |
+| `3000` or `0:3000` | A [free host port](#free-host-ports) on `127.0.0.1` | 3000 |
 | `8080:3000` | `127.0.0.1:8080` | 3000 |
+| `localhost:8080:3000` | `127.0.0.1:8080` | 3000 |
+| `8000-8002:3000-3002` | `127.0.0.1:8000`, `:8001` and `:8002` | 3000, 3001 and 3002 |
 | `127.0.0.1:8080:3000/tcp` | `127.0.0.1:8080` | 3000 |
 | `[::1]:8080:3000` | `[::1]:8080` (IPv6 loopback) | 3000 |
 | `0.0.0.0:8080:3000` | Port 8080 on all IPv4 addresses of the host | 3000 |
 | `[::]:8080:3000` | Port 8080 on all IPv6 and IPv4 addresses of the host | 3000 |
 | `192.168.1.20:8080:3000` | Port 8080 on one address of the host | 3000 |
+| `0.0.0.0:0:3000` | A free host port on all IPv4 addresses of the host | 3000 |
 
 - The default host address is `127.0.0.1`.
 - Put an IPv6 address in brackets. Do not put an IPv4 address in
   brackets.
-- The host address must be an IP address. The CLI and the API refuse a
-  host name, `localhost` included. Use `127.0.0.1` or `[::1]`.
-- The ports are from 1 to 65535. Sandpit does not select a free host port
-  for you, so host port 0 is not correct.
+- The host address is an IP address or `localhost`. `localhost` is always
+  `127.0.0.1`. Another host name is not correct. For IPv6, use `[::1]`.
+- The ports are from 1 to 65535. Host port 0 is a free host port.
+- `HOST_PORT` and `GUEST_PORT` can be ranges with the same number of ports.
+  A range has at most 32 ports. For a guest range with no host port, each
+  port gets a free host port.
 - Sandpit publishes TCP ports only. `/udp` is not correct.
 - An IPv6 zone (for example `%eth0`), a multicast address and an IPv6
   link-local address are not correct.
@@ -89,6 +109,29 @@ A spec of `port publish` has the form
 
 A spec that is not correct stops the command with exit code 125, before
 the first request to the daemon.
+
+### Free host ports
+
+With no host port, or with host port 0, the daemon selects a free host port:
+
+1. It uses the number of the guest port, when no program and no sandbox uses
+   that host port. The daemon does not do this for a guest port below 1024.
+2. Else it uses a free port that the system gives.
+
+The command shows the host port:
+
+```console
+$ sandpit port publish claude-my-app 3000
+127.0.0.1:3000 -> 3000/tcp
+```
+
+The daemon keeps the host port with the sandbox. So the port stays the same
+when the sandbox or the daemon starts again. If another program uses the
+port at a later start, the port gets the state `failed`. Then remove the
+port, and publish the guest port again.
+
+When you publish the same guest port on the same host address again, the
+daemon gives you the host port that the guest port has already.
 
 ## List the published ports
 
@@ -138,7 +181,13 @@ example `Port:  127.0.0.1:8080 -> 3000/tcp (listening)`.
    ```
 
 The daemon closes the host port and resets its open connections. A spec of
-`port rm` has the form `[HOST_IP:]HOST_PORT`. Do not give the guest port.
+`port rm` has the form `[HOST_IP:]HOST_PORT[:GUEST_PORT]`. With a guest
+port, the command removes the port only when it forwards to that guest port.
+So the spec of the publish also removes the port:
+
+```console
+$ sandpit port rm claude-my-app 8080:3000
+```
 
 If the sandbox has no such port, the command fails with exit code 125.
 
@@ -227,8 +276,7 @@ one host address cannot forward to two guest ports.
   1024, unless the host lets it. See
   [A port below 1024 needs privileges](#a-port-below-1024-needs-privileges).
 
-Sandpit does not publish UDP ports. It does not select a free host port,
-and `sandpit run` has no option to publish a port.
+Sandpit does not publish UDP ports.
 
 ## Security
 
@@ -279,6 +327,10 @@ $ curl --unix-socket "$SOCK" -X DELETE \
     'http://sandpitd/v1/sandboxes/claude-my-app/ports?host_port=8080'
 ```
 
+With `"host_port": 0`, the daemon selects a free host port, and the answer
+has it. `POST /v1/sandboxes` also has the field `ports`, with the same
+objects.
+
 See [Local API](api.md) for the socket and the error format.
 
 At the debug log level (`sandpitd -log-level debug`), the daemon writes one
@@ -299,7 +351,8 @@ program".
    $ ss -ltnp 'sport = :8080'
    ```
 
-2. Stop that program, or publish another host port.
+2. Stop that program, or publish another host port. To let the daemon
+   select a free host port, give only the guest port, for example `3000`.
 3. If the port has the state `failed`, publish the same spec again.
 
 ### A port below 1024 needs privileges

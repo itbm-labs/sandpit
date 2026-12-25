@@ -255,6 +255,9 @@ func TestAuthorizeCreate(t *testing.T) {
 	}{
 		{"admin any path", admin, api.SandboxCreate{Workspace: str(other), SshAgent: &api.SSHAgentConfig{Enabled: &yes}}, 0, "", ""},
 		{"run in root", run, api.SandboxCreate{Workspace: str(ws), Mounts: &[]api.Mount{{Source: root, Destination: "/data"}}}, 0, "", ""},
+		{"run loopback port", noRoots, api.SandboxCreate{Ports: &[]api.Port{{GuestPort: 80}, {HostIp: str("::1"), GuestPort: 80}}}, 0, "", ""},
+		{"run open port", noRoots, api.SandboxCreate{Ports: &[]api.Port{{GuestPort: 80}, {HostIp: str("0.0.0.0"), GuestPort: 80}}}, 403, reasonInsufficientScope, ""},
+		{"admin open port", admin, api.SandboxCreate{Ports: &[]api.Port{{HostIp: str("0.0.0.0"), GuestPort: 80}}}, 0, "", ""},
 		{"run mountless", noRoots, api.SandboxCreate{Template: str("ubuntu:24.04")}, 0, "", ""},
 		{"run outside", run, api.SandboxCreate{Workspace: str(other)}, 403, "", "the workspace is not in the roots of the token"},
 		{"run mount outside", run, api.SandboxCreate{Workspace: str(ws), Mounts: &[]api.Mount{{Source: root, Destination: "/a"}, {Source: other, Destination: "/b"}}}, 403, "", "mounts[1].source is not in the roots of the token"},

@@ -93,6 +93,42 @@ sandboxes:
     setup: ["npm ci"]
 `
 
+// TestPlanPorts checks the forms of a port: a free host port, localhost and
+// a range. A sandbox that has the ports has no changes.
+func TestPlanPorts(t *testing.T) {
+	e := newTestEnv(t)
+	f := e.load(t, `version: 1
+sandboxes:
+  web:
+    agent: claude
+    ports: [3000, "localhost:8000-8001:9000-9001", "0.0.0.0::4000"]
+`)
+	it := e.plan(t, f).Item("web")
+	var got []string
+	for _, p := range it.AddPorts {
+		got = append(got, portText(p))
+	}
+	want := []string{"127.0.0.1:8000 -> 9000/tcp", "127.0.0.1:8001 -> 9001/tcp",
+		"127.0.0.1:(free port) -> 3000/tcp", "0.0.0.0:(free port) -> 4000/tcp"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("ports %q, want %q", got, want)
+	}
+	if !hasText(it.Sensitive, "publishes the port 0.0.0.0:(free port) -> 4000/tcp") || hasText(it.Sensitive, "127.0.0.1") {
+		t.Fatalf("Sensitive %q", it.Sensitive)
+	}
+
+	port := func(ip string, host, guest int) api.Port {
+		return api.Port{HostIp: ptr(ip), HostPort: host, GuestPort: guest, Protocol: ptr(api.PortProtocolTcp)}
+	}
+	e.srv.AddSandbox(api.Sandbox{Name: "claude-x", Agent: "claude", Workspace: ptr(e.dir), State: api.SandboxStateRunning, Labels: labels(f, "web"),
+		Ports: &[]api.Port{port("127.0.0.1", 49152, 3000), port("127.0.0.1", 8000, 9000), port("127.0.0.1", 8001, 9001), port("127.0.0.1", 4000, 4000)}})
+	it = e.plan(t, f).Item("web")
+	// The guest port 4000 has a host port only on the loopback address.
+	if len(it.AddPorts) != 1 || portText(it.AddPorts[0]) != "0.0.0.0:(free port) -> 4000/tcp" || len(it.RemovePorts) != 0 {
+		t.Fatalf("ports add %+v remove %+v", it.AddPorts, it.RemovePorts)
+	}
+}
+
 func TestPlanNew(t *testing.T) {
 	e := newTestEnv(t)
 	f := e.load(t, webFile)

@@ -19,7 +19,9 @@ import (
 // portfwd): the address checks, at most 32 ports for each sandbox, and a
 // conflict with a port of another sandbox or with another guest port on
 // the same host address. A publish that is the same as a published port
-// gives 201 and the record again. A port has the state listening while
+// gives 201 and the record again. With the host port 0, the fake selects
+// the number of the guest port, or the first port from 49152 that no
+// sandbox has. A port has the state listening while
 // its sandbox runs, else stopped. The fake opens no host port. Each change
 // sends a port.state event. A test can change the ports of a sandbox under
 // Lock, for example to set the state failed.
@@ -65,19 +67,49 @@ func (s *Server) PublishPort(w http.ResponseWriter, r *http.Request, id string) 
 		writeError(w, statusOf(e.Code), e.Code, e.Message, hint)
 		return
 	}
-	m, err := portMapping(p)
+	out, err := s.publishLocked(sb, p)
 	if err != nil {
 		writePortError(w, err)
 		return
 	}
-	rec, same, err := s.registryLocked().Reserve(portfwd.Owner{ID: sb.Id, Name: sb.Name}, m)
+	writeJSON(w, http.StatusCreated, out)
+}
+
+// firstFreePort is the first host port that the fake selects when a
+// sandbox has the number of the guest port.
+const firstFreePort = 49152
+
+// publishLocked publishes the port p of sb. The caller holds s.mu.
+func (s *Server) publishLocked(sb *api.Sandbox, p api.Port) (api.Port, error) {
+	free := p.HostPort == 0
+	if free {
+		p.HostPort = p.GuestPort
+	}
+	m, err := portMapping(p)
 	if err != nil {
-		writePortError(w, err)
-		return
+		return api.Port{}, err
 	}
 	ports := []api.Port{}
 	if sb.Ports != nil {
 		ports = slices.Clone(*sb.Ports)
+	}
+	if free {
+		for _, old := range ports {
+			if om, err := portMapping(old); err == nil && om.SameGuest(m) {
+				m = om
+				free = false
+			}
+		}
+	}
+	reg := s.registryLocked()
+	owner := portfwd.Owner{ID: sb.Id, Name: sb.Name}
+	rec, same, err := reg.Reserve(owner, m)
+	for port := firstFreePort; free && errors.Is(err, portfwd.ErrConflict) && port <= 65535; port++ {
+		m.HostPort = uint16(port)
+		rec, same, err = reg.Reserve(owner, m)
+	}
+	if err != nil {
+		return api.Port{}, err
 	}
 	if same {
 		for i, old := range ports {
@@ -89,8 +121,7 @@ func (s *Server) PublishPort(w http.ResponseWriter, r *http.Request, id string) 
 					sb.Ports = &ports
 					s.portEventLocked(sb, ports[i], string(portState(sb)))
 				}
-				writeJSON(w, http.StatusCreated, ports[i])
-				return
+				return ports[i], nil
 			}
 		}
 	}
@@ -108,7 +139,7 @@ func (s *Server) PublishPort(w http.ResponseWriter, r *http.Request, id string) 
 	slices.SortFunc(ports, func(a, b api.Port) int { return portAddr(a).Compare(portAddr(b)) })
 	sb.Ports = &ports
 	s.portEventLocked(sb, out, string(portState(sb)))
-	writeJSON(w, http.StatusCreated, out)
+	return out, nil
 }
 
 // UnpublishPort implements api.ServerInterface. Without host_ip, it removes

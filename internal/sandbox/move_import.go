@@ -1137,7 +1137,7 @@ func (m *manager) runImport(ctx context.Context, opID string, spec *importSpec, 
 	}
 	warnings = append(warnings, w...)
 	for _, p := range spec.ports {
-		if _, err := m.publishPortMapping(ctx, id, p); err != nil {
+		if _, err := m.publishPortMapping(ctx, id, p, publishOptions{}); err != nil {
 			warnings = append(warnings, fmt.Sprintf("The port %s is not published: %s", p.HostAddr(), asError(err, CodeInternal).Message))
 		}
 	}

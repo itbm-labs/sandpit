@@ -540,6 +540,13 @@ paths:
         the host port at once. When the sandbox is stopped, the daemon opens
         the host port at the next start.
 
+        With `host_port` 0, the daemon selects a free host port: the number
+        of the guest port when it is free, else a port from the system. The
+        answer has the host port. The daemon keeps it in the record, so the
+        host port stays the same when the sandbox or the daemon starts again.
+        When the guest port already has a record with the same host address,
+        the answer is that record.
+
         A publish that is identical to a record gives `201` and the record
         again. If the port of that record has the state `failed`, the daemon
         tries to open it again. The daemon ignores the read-only fields in the
@@ -561,8 +568,8 @@ paths:
         "400":
           description: |
             `invalid_argument`: a port is out of range, the protocol is not
-            `tcp`, the host address is not an IP address, or the host has no
-            such address.
+            `tcp`, the host address is not an IP address or `localhost`, or
+            the host has no such address.
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Error"}
@@ -2472,6 +2479,17 @@ components:
         agent_args:
           type: array
           items: {type: string}
+        ports:
+          type: array
+          maxItems: 32
+          description: |
+            Guest ports to publish on the host, as for `POST
+            /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
+            before it pulls the template, so a host port that is in use
+            fails the create at once. With `host_port` 0, the daemon selects
+            a free host port. When the request finds a sandbox that exists,
+            the daemon publishes the ports that are missing.
+          items: {$ref: "#/components/schemas/Port"}
         labels:
           type: object
           description: |
@@ -2729,9 +2747,15 @@ components:
           default: 127.0.0.1
           description: |
             The host address, an IPv4 or IPv6 address. The default is
-            `127.0.0.1`, so only programs on the host can connect. An address
-            that is not a loopback address lets other computers connect.
-        host_port: {type: integer, minimum: 1, maximum: 65535}
+            `127.0.0.1`, so only programs on the host can connect. In a
+            request, `localhost` is also correct: it is `127.0.0.1`. An
+            address that is not a loopback address lets other computers
+            connect.
+        host_port:
+          type: integer
+          minimum: 0
+          maximum: 65535
+          description: The host port. In a request, 0 means that the daemon selects a free host port. It is never 0 in an answer.
         guest_port:
           type: integer
           minimum: 1

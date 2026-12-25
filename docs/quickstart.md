@@ -257,8 +257,14 @@ example, publish the guest port 3000 on the host port 8080:
 $ sandpit port publish claude-my-app 8080:3000
 ```
 
-Then open `http://127.0.0.1:8080` on the host. See
-[Published ports](ports.md).
+Then open `http://127.0.0.1:8080` on the host. To publish the port when you
+make the sandbox, use `-p`:
+
+```console
+$ sandpit run claude -p 8080:3000
+```
+
+See [Published ports](ports.md).
 
 ## Review the changes before they reach your files
 
