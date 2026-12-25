@@ -194,7 +194,7 @@ func (m *manager) planAgent(ctx context.Context, e *entry, rt *runtime, sb *Sand
 		args, given = *req.AgentArgs, *req.AgentArgs
 	}
 	plan := agentPlan{}
-	found, sure := m.findConversation(ctx, rt, sb, adapter)
+	found, sure := m.findConversation(ctx, rt, sb, adapter, req.Prompt != "")
 	plan.conversation = found
 	// resume tells that the agent can have a conversation to go on with.
 	resume := req.Resume && (found || !sure)
@@ -285,15 +285,16 @@ func (m *manager) kitCommand(e *entry, sb *Sandbox, tty bool) ([]string, *guestp
 	return append(slices.Clone(tpl.Config.Entrypoint), tail...), &kr.tr.Config, nil
 }
 
-// findConversation asks the guest for an earlier conversation of the agent.
+// findConversation asks the guest for an earlier conversation of the agent,
+// for its session or, with prompt, for a run with a prompt.
 // sure is false when nobody knows: an old guest agent, or an agent whose
 // files Sandpit does not know.
-func (m *manager) findConversation(ctx context.Context, rt *runtime, sb *Sandbox, adapter agents.Agent) (found, sure bool) {
-	files := adapter.Conversations(sb.Workdir)
+func (m *manager) findConversation(ctx context.Context, rt *runtime, sb *Sandbox, adapter agents.Agent, prompt bool) (found, sure bool) {
+	files := adapter.Conversations(sb.Workdir, prompt)
 	if sb.Workdir == "" {
 		// A mountless sandbox: the agent works in the home folder.
 		_, home, _, _ := m.agentIdentity(sb)
-		files = adapter.Conversations(home)
+		files = adapter.Conversations(home, prompt)
 	}
 	if len(files) == 0 {
 		return false, false

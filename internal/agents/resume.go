@@ -20,9 +20,11 @@ type Resume struct {
 	Prompt []string
 	// Files returns the files that a conversation in the folder workdir
 	// leaves in the home folder of the agent user. One file that matches
-	// is enough. It is nil when the storage of the agent is not known: the
-	// agent itself then starts a new conversation when it has no old one.
-	Files func(workdir string) []ConversationFile
+	// is enough. With prompt, the conversation is one that the Prompt
+	// command can continue, else one that Args can open. Files is nil when
+	// the storage of the agent is not known: the agent itself then starts
+	// a new conversation when it has no old one.
+	Files func(workdir string, prompt bool) []ConversationFile
 }
 
 // ConversationFile is one form of the files of a conversation. A regular
@@ -75,12 +77,13 @@ func (a Agent) ResumePromptArgv(prompt string) (argv []string, ok bool) {
 }
 
 // Conversations returns the files that tell that the agent has a
-// conversation in the folder workdir. It returns nil when that is not known.
-func (a Agent) Conversations(workdir string) []ConversationFile {
+// conversation in the folder workdir (see Resume.Files). It returns nil when
+// that is not known.
+func (a Agent) Conversations(workdir string, prompt bool) []ConversationFile {
 	if a.Resume == nil || a.Resume.Files == nil || workdir == "" {
 		return nil
 	}
-	return a.Resume.Files(workdir)
+	return a.Resume.Files(workdir, prompt)
 }
 
 // The resume adapters. The commands and the files are those of the versions
@@ -89,12 +92,18 @@ func (a Agent) Conversations(workdir string) []ConversationFile {
 var (
 	// Claude Code keeps one JSON Lines file for each conversation, in a
 	// folder with the name of the working folder. --continue opens the last
-	// one of the working folder.
+	// one of the working folder. In the terminal, it does not open a
+	// conversation of a script (claude -p), and it stops with an error when
+	// there is no other one. With -p, it opens each one.
 	claudeResume = &Resume{
 		Args:   []string{"--continue"},
 		Prompt: []string{"claude", "--dangerously-skip-permissions", "--continue", "-p", PromptPlaceholder},
-		Files: func(workdir string) []ConversationFile {
-			return []ConversationFile{{Glob: ".claude/projects/" + claudeProject(workdir) + "/*.jsonl"}}
+		Files: func(workdir string, prompt bool) []ConversationFile {
+			f := ConversationFile{Glob: ".claude/projects/" + claudeProject(workdir) + "/*.jsonl"}
+			if !prompt {
+				f.Contains = `"entrypoint":"cli"`
+			}
+			return []ConversationFile{f}
 		},
 	}
 
@@ -106,7 +115,7 @@ var (
 	codexResume = &Resume{
 		Args:   []string{"resume", "--last", "--include-non-interactive"},
 		Prompt: []string{"codex", "exec", "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "resume", "--last", PromptPlaceholder},
-		Files: func(workdir string) []ConversationFile {
+		Files: func(workdir string, _ bool) []ConversationFile {
 			return []ConversationFile{{
 				Glob:     ".codex/sessions/*/*/*/rollout-*.jsonl",
 				Contains: `"cwd":` + jsonText(workdir),
@@ -120,7 +129,7 @@ var (
 	geminiResume = &Resume{
 		Args:   []string{"--resume", "latest"},
 		Prompt: []string{"gemini", "--yolo", "--resume", "latest", "-p", PromptPlaceholder},
-		Files: func(workdir string) []ConversationFile {
+		Files: func(workdir string, _ bool) []ConversationFile {
 			return []ConversationFile{{Glob: ".gemini/tmp/*/.project_root", Equal: workdir, With: "chats/session-*"}}
 		},
 	}
@@ -129,7 +138,7 @@ var (
 	copilotResume = &Resume{
 		Args:   []string{"--continue"},
 		Prompt: []string{"copilot", "--yolo", "--no-auto-update", "--disable-client-telemetry", "--continue", "-p", PromptPlaceholder},
-		Files: func(string) []ConversationFile {
+		Files: func(string, bool) []ConversationFile {
 			return []ConversationFile{{Glob: ".copilot/session-state/*/events.jsonl"}}
 		},
 	}
@@ -140,7 +149,7 @@ var (
 	opencodeResume = &Resume{
 		Args:   []string{"--continue"},
 		Prompt: []string{"opencode", "run", "--continue", PromptPlaceholder},
-		Files: func(workdir string) []ConversationFile {
+		Files: func(workdir string, _ bool) []ConversationFile {
 			return []ConversationFile{{Glob: ".local/share/opencode/opencode.db*", Contains: workdir, After: "ses_"}}
 		},
 	}
@@ -159,7 +168,7 @@ var (
 	dockerAgentResume = &Resume{
 		Args:   []string{"--session", "-1"},
 		Prompt: []string{"docker-agent", "run", "--exec", "--yolo", "--last", "--session", "-1", DockerAgentFile, PromptPlaceholder},
-		Files: func(workdir string) []ConversationFile {
+		Files: func(workdir string, _ bool) []ConversationFile {
 			return []ConversationFile{{Glob: ".cagent/session.db*", Contains: workdir}}
 		},
 	}

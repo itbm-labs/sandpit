@@ -274,7 +274,9 @@ func (a *app) runSession(ctx context.Context, c *client.Client, sb *api.Sandbox,
 	var ae *client.Error
 	if errors.As(err, &ae) && ae.Reason == client.ReasonAgentRunning {
 		if r.args == nil {
-			a.infof("The agent of sandbox %s runs already, with its last conversation.", clean(sb.Name))
+			// The agent can have a new conversation, for example after
+			// sandpit start.
+			a.infof("The agent of sandbox %s runs already, so --continue has no effect. To continue an earlier conversation, end the agent and run: %s", clean(sb.Name), again)
 		} else if err := a.offerAttach(sb, err); err != nil {
 			return err
 		}

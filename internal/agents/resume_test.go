@@ -33,7 +33,7 @@ func TestResumeTable(t *testing.T) {
 		if i != len(a.Prompt) || len(a.Resume.Prompt) <= len(a.Prompt) {
 			t.Errorf("%s: the resume prompt %q does not extend %q", a.Name, a.Resume.Prompt, a.Prompt)
 		}
-		for _, f := range a.Conversations("/home/agent/w") {
+		for _, f := range a.Conversations("/home/agent/w", false) {
 			if f.Glob == "" || strings.HasPrefix(f.Glob, "/") || strings.HasPrefix(f.Glob, "~") {
 				t.Errorf("%s: bad path %q", a.Name, f.Glob)
 			}
@@ -68,28 +68,33 @@ func TestResumeArgs(t *testing.T) {
 }
 
 func TestConversations(t *testing.T) {
+	const cli = `"entrypoint":"cli"`
 	for _, tc := range []struct {
 		agent, dir string
 		want       ConversationFile
 	}{
-		{"claude", "/home/Ann/my_app.v2", ConversationFile{Glob: ".claude/projects/-home-Ann-my-app-v2/*.jsonl"}},
+		{"claude", "/home/Ann/my_app.v2", ConversationFile{Glob: ".claude/projects/-home-Ann-my-app-v2/*.jsonl", Contains: cli}},
 		// "é" is one UTF-16 unit, and the emoji is two.
-		{"claude", "/w/é\U0001F600", ConversationFile{Glob: ".claude/projects/-w----/*.jsonl"}},
-		{"claude", "/" + strings.Repeat("a", 250), ConversationFile{Glob: ".claude/projects/-" + strings.Repeat("a", 199) + "*/*.jsonl"}},
+		{"claude", "/w/é\U0001F600", ConversationFile{Glob: ".claude/projects/-w----/*.jsonl", Contains: cli}},
+		{"claude", "/" + strings.Repeat("a", 250), ConversationFile{Glob: ".claude/projects/-" + strings.Repeat("a", 199) + "*/*.jsonl", Contains: cli}},
 		{"codex", `/w/a "b" & c`, ConversationFile{Glob: ".codex/sessions/*/*/*/rollout-*.jsonl", Contains: `"cwd":"/w/a \"b\" & c"`, Head: 64 << 10}},
 		{"gemini", "/w", ConversationFile{Glob: ".gemini/tmp/*/.project_root", Equal: "/w", With: "chats/session-*"}},
 	} {
 		a, _ := Lookup(tc.agent)
-		if got := a.Conversations(tc.dir); len(got) != 1 || got[0] != tc.want {
+		if got := a.Conversations(tc.dir, false); len(got) != 1 || got[0] != tc.want {
 			t.Errorf("%s %s: %+v, want %+v", tc.agent, tc.dir, got, tc.want)
 		}
 	}
 	a, _ := Lookup("claude")
-	if got := a.Conversations(""); got != nil {
+	if got := a.Conversations("", false); got != nil {
 		t.Errorf("no folder: %+v", got)
 	}
+	// A prompt can also continue a conversation of a script.
+	if got := a.Conversations("/w", true); len(got) != 1 || got[0].Contains != "" {
+		t.Errorf("prompt: %+v", got)
+	}
 	k, _ := Lookup("kiro")
-	if got := k.Conversations("/w"); got != nil {
+	if got := k.Conversations("/w", false); got != nil {
 		t.Errorf("kiro: %+v", got)
 	}
 }

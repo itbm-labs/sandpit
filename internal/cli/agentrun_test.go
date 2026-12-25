@@ -191,7 +191,7 @@ func TestRunWhileAgentRuns(t *testing.T) {
 	t.Run("continue", func(t *testing.T) {
 		h := setup(t)
 		h.mustRun(0, "run", "claude", "--continue")
-		if h.out() != "claude" || !strings.Contains(h.errs(), "runs already, with its last conversation") {
+		if h.out() != "claude" || !strings.Contains(h.errs(), "runs already, so --continue has no effect. To continue an earlier conversation, end the agent and run: sandpit run claude --continue\n") {
 			t.Errorf("output %q, stderr %q", h.out(), h.errs())
 		}
 	})
