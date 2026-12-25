@@ -108,6 +108,9 @@ column.
 The CPU use is a percentage of the CPUs of the sandbox. The dashboard
 calculates it from two lists, so it shows `-` until the second list.
 
+When the selected sandbox stopped with an error or at a limit, the info line
+tells why.
+
 | Key | What it does |
 | --- | --- |
 | `Enter` | Show the details of the selected sandbox. |
