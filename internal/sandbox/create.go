@@ -661,12 +661,10 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	m.runHooks(hookCreate, e)
 	if p.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
-			sb, _ := m.snapshot(e)
-			return sb, nil, err
+			return m.answer(e), nil, err
 		}
 	}
-	sb, _ = m.snapshot(e)
-	return sb, nil, nil
+	return m.answer(e), nil, nil
 }
 
 // reuseAdds are the parts of a create request that also apply to a sandbox
@@ -692,17 +690,14 @@ func (m *manager) runReuse(ctx context.Context, e *entry, add reuseAdds, opID st
 		return sb, nil, xerr
 	}
 	if err := m.publishMissing(ctx, e, add.ports, add.start); err != nil {
-		sb, _ := m.snapshot(e)
-		return sb, nil, err
+		return m.answer(e), nil, err
 	}
 	if add.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
-			sb, _ := m.snapshot(e)
-			return sb, nil, err
+			return m.answer(e), nil, err
 		}
 	}
-	sb, _ = m.snapshot(e)
-	return sb, nil, nil
+	return m.answer(e), nil, nil
 }
 
 // checkGone returns a not-found error when the sandbox was removed.

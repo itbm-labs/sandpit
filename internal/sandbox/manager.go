@@ -669,6 +669,15 @@ func (m *manager) snapshot(e *entry) (*Sandbox, agentState) {
 	return cloneSandbox(e.sb), e.ag.clone()
 }
 
+// answer returns the sandbox for the answer of an operation: a snapshot with
+// the live state of the ports. So the user sees the host ports that the
+// daemon selected, and the ports that failed to open.
+func (m *manager) answer(e *entry) *Sandbox {
+	sb, _ := m.snapshot(e)
+	m.fillPorts(e, sb)
+	return sb
+}
+
 // lockEntry takes the operation lock of a sandbox.
 func lockEntry(ctx context.Context, e *entry) error {
 	select {

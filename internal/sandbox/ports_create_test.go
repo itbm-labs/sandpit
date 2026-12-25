@@ -101,12 +101,17 @@ func TestCreatePorts(t *testing.T) {
 	te := newTestEnv(t)
 	fixed, guest := freeHostPort(t), freeHostPort(t)
 	pe := collectPortEvents(t, te.bus)
-	sb := te.create(CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "ports"), Start: true, Ports: []portfwd.Mapping{
+	// The answer of the operation has the host ports that the daemon
+	// selected, with their state.
+	sb := te.mustOp(te.m.Create(context.Background(), CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "ports"), Start: true, Ports: []portfwd.Mapping{
 		{GuestPort: fixed}, // the host port of the next port, so it is not free
 		{HostPort: fixed, GuestPort: 80},
 		{GuestPort: guest},
 		{GuestPort: guest},
-	}})
+	}})).Sandbox
+	if len(sb.PortStatus) != 3 || sb.PortStatus[0].State != portfwd.StateListening {
+		t.Errorf("the port states of the answer: %+v", sb.PortStatus)
+	}
 	if len(sb.Ports) != 3 {
 		t.Fatalf("the ports: %+v", sb.Ports)
 	}
@@ -192,7 +197,10 @@ func TestCreatePortsReuse(t *testing.T) {
 	first := sb.Ports[0]
 	second := freeHostPort(t)
 	req.Ports = append(req.Ports, portfwd.Mapping{HostPort: second, GuestPort: 81})
-	sb = te.create(req)
+	sb = te.mustOp(te.m.Create(ctx, req)).Sandbox
+	if len(sb.PortStatus) != 2 {
+		t.Errorf("the port states of the answer: %+v", sb.PortStatus)
+	}
 	if len(sb.Ports) != 2 {
 		t.Fatalf("the ports: %+v", sb.Ports)
 	}

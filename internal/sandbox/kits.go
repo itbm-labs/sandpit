@@ -1240,12 +1240,10 @@ func (m *manager) runRecreate(ctx context.Context, e *entry, kr *kitRequest, opI
 	m.log.Info("sandbox recreated from its kits", "sandbox", sb.Name, "kits", len(st.Refs), "asked", cp.asked)
 	if wasRunning {
 		if err := m.doStart(ctx, e, opID); err != nil {
-			out, _ := m.snapshot(e)
-			return out, nil, err
+			return m.answer(e), nil, err
 		}
 	}
-	out, _ := m.snapshot(e)
-	return out, nil, nil
+	return m.answer(e), nil, nil
 }
 
 // checkRecreateData refuses a recreate that would remove work that is

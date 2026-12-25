@@ -47,10 +47,7 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 			return nil, nil, xerr
 		}
 		err := m.doStart(ctx, e, opID)
-		sb, _ := m.snapshot(e)
-		// The answer shows the ports that failed to open.
-		m.fillPorts(e, sb)
-		return sb, nil, err
+		return m.answer(e), nil, err
 	})
 }
 
@@ -632,9 +629,7 @@ func (m *manager) stop(ctx context.Context, key string, timeout time.Duration) (
 			m.reviewAtStop(ctx, e)
 		}
 		err := m.doStop(ctx, e, timeout)
-		sb, _ := m.snapshot(e)
-		m.fillPorts(e, sb)
-		return sb, nil, err
+		return m.answer(e), nil, err
 	})
 	if err != nil {
 		waitDone()
