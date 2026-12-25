@@ -875,6 +875,8 @@ daemon also makes a base disk with all the layers at the first start.
    commands and use the template with `sandpit run shell`.
 
    For a smaller template with no Docker Engine, start from `base:1-slim`.
+   When the registry does not have the tag that you use, the build stops, and
+   the hint tells you to use `base:1`. It has all that the other two have.
 
 2. Build and push the image with your OCI tool:
 
