@@ -729,10 +729,11 @@ func TestReviewModeSandbox(t *testing.T) {
 
 	sb := reviewBox(m)
 	sb.Review.AppliedAt = time.Date(2026, 12, 2, 9, 0, 0, 0, time.UTC)
+	sb.Review.Unchecked = true
 	var got api.Sandbox
 	h.expect(http.StatusOK, "GET", "/v1/sandboxes/box", nil, &got)
 	if got.Review == nil || got.Review.Pending != 4 || !deref(got.Review.CheckedAt).Equal(sb.Review.CheckedAt) ||
-		!deref(got.Review.AppliedAt).Equal(sb.Review.AppliedAt) {
+		!deref(got.Review.AppliedAt).Equal(sb.Review.AppliedAt) || !deref(got.Review.Unchecked) {
 		t.Errorf("review %+v", got.Review)
 	}
 	if len(got.Mounts) != 1 || !deref(got.Mounts[0].Review) || !deref(got.Mounts[0].ReadOnly) {

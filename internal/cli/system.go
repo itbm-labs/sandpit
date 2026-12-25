@@ -625,7 +625,11 @@ func (a *app) resetCmd() *cobra.Command {
 		Short: "Remove all sandboxes, reset the policy and empty the registry mirror",
 		Long: `Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
-empties the cache of the registry mirror. Secrets and templates stay.`,
+empties the cache of the registry mirror. Secrets and templates stay.
+
+Reset asks first. The question gives the changes of review mode that are not
+applied, and the work in clone mode that is not on the host. This work is lost
+with the disks.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := a.client()
@@ -638,7 +642,11 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 				return err
 			}
 			if !force {
-				q := fmt.Sprintf("Remove all %d sandboxes and their disks, reset the policy and empty the registry mirror?", len(list))
+				q := clonesLost(list) + fmt.Sprintf("Remove all %d sandboxes and their disks, ", len(list))
+				if lost := reviewLost(list); lost != "" {
+					q += "lose " + lost + ", "
+				}
+				q += "reset the policy and empty the registry mirror?"
 				if err := a.confirm(q, "sandpit reset -f"); err != nil {
 					return err
 				}

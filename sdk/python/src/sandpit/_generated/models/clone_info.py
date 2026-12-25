@@ -37,12 +37,15 @@ class CloneInfo:
         unmerged_commits (int | Unset): The number of commits that the host repository has only in the branches of
             `remote`.
         uncommitted_files (int | Unset): The number of files in the clone with changes that are not committed. They are
-            lost when you remove the sandbox.
+            lost when you remove the sandbox. A file that the daemon copied from the host does not count while it has the
+            same content.
         stashes (int | Unset): The number of Git stash entries in the clone. They are lost when you remove the sandbox.
         branch (str | Unset): The branch of the clone. Not set when the HEAD of the clone is detached.
         head (str | Unset): The commit ID of the HEAD of the clone.
-        branches (list[CloneBranch] | Unset): The branches of the clone. Not set when the clone has more than 200
-            branches.
+        branches (list[CloneBranch] | Unset): The branches of the clone. The commits that no branch has come
+            under a name that Sandpit makes: `tags/<tag>` for a new tag, and
+            `detached-HEAD` for a detached HEAD. Not set when the clone has
+            more than 200 branches.
         note (str | Unset): Why the last check of the clone, or the last automatic fetch of its commits, did not work.
     """
 

@@ -3802,6 +3802,10 @@ Reset removes all sandboxes and their disks. It removes your rules, the
 approval rules and the env rules, and sets the balanced preset. It also
 empties the cache of the registry mirror. Secrets and templates stay.
 
+Reset asks first. The question gives the changes of review mode that are not
+applied, and the work in clone mode that is not on the host. This work is lost
+with the disks.
+
 Options:
 
 | Option | Description |

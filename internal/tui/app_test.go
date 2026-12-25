@@ -655,6 +655,15 @@ func TestRemovePrompt(t *testing.T) {
 			t.Errorf("clone %+v: lines %q, want %q", tc.clone, got, tc.want)
 		}
 	}
+	for r, want := range map[api.ReviewInfo]string{
+		{Unchecked: ptr(true)}:             "Changes that you did not apply are lost.",
+		{Pending: 2, Unchecked: ptr(true)}: "The changes that you did not apply are lost (2 changes, or more).",
+	} {
+		sb.Review = &r
+		if got := strings.Join(tab.removePrompt(sb).lines, "\n"); !strings.Contains(got, want) {
+			t.Errorf("review %+v: lines %q, want %q", r, got, want)
+		}
+	}
 	sb.State = api.SandboxStateStopped
 	sb.Mode = api.Direct
 	sb.Review = &api.ReviewInfo{Pending: 3}

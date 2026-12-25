@@ -223,6 +223,8 @@ func (a *app) beforeRemove(ctx context.Context, c *client.Client, name string, f
 func changesCell(sb *api.Sandbox) string {
 	if r := sb.Review; r != nil && r.Pending > 0 {
 		return plural(r.Pending, "change")
+	} else if r != nil && isTrue(r.Unchecked) && sb.State == api.SandboxStateStopped {
+		return "not checked"
 	}
 	cl := sb.Clone
 	if cl == nil || !cl.Ready {

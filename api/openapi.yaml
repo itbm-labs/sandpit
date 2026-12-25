@@ -2825,7 +2825,7 @@ components:
           type: integer
           minimum: 0
           readOnly: true
-          description: The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox.
+          description: The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. A file that the daemon copied from the host does not count while it has the same content.
         stashes:
           type: integer
           minimum: 0
@@ -2842,7 +2842,11 @@ components:
         branches:
           type: array
           readOnly: true
-          description: The branches of the clone. Not set when the clone has more than 200 branches.
+          description: |
+            The branches of the clone. The commits that no branch has come
+            under a name that Sandpit makes: `tags/<tag>` for a new tag, and
+            `detached-HEAD` for a detached HEAD. Not set when the clone has
+            more than 200 branches.
           items: {$ref: "#/components/schemas/CloneBranch"}
         note:
           type: string
@@ -3897,6 +3901,12 @@ components:
           description: The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
         checked_at: {type: string, format: date-time, description: The time of the last check of the changes.}
         applied_at: {type: string, format: date-time, description: The time of the last apply or discard.}
+        unchecked:
+          type: boolean
+          description: |
+            True when the sandbox can have more changes than `pending` tells:
+            it ran after the last check, or the daemon could not count the
+            changes at the stop.
     SecretLoginMethod:
       type: string
       description: |

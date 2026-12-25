@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -1420,8 +1421,8 @@ func (a *app) confirmPending(sb *api.Sandbox, name string, worktree bool) error 
 		return nil
 	}
 	q := cloneRemoveQuestion(sb)
-	if sb.Review != nil && sb.Review.Pending > 0 {
-		q = fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", clean(sb.Name), plural(sb.Review.Pending, "change"))
+	if q == "" {
+		q = reviewRemoveQuestion(sb)
 	}
 	if q == "" {
 		return nil
@@ -1431,6 +1432,75 @@ func (a *app) confirmPending(sb *api.Sandbox, name string, worktree bool) error 
 		command += "--worktree "
 	}
 	return a.confirm(q, command+name)
+}
+
+// reviewRemoveQuestion returns the question before the remove of a stopped
+// sandbox in review mode, or "" when the remove loses nothing. An older daemon
+// gives no unchecked field.
+func reviewRemoveQuestion(sb *api.Sandbox) string {
+	r := sb.Review
+	if r == nil {
+		return ""
+	}
+	name, unknown := clean(sb.Name), isTrue(r.Unchecked)
+	switch {
+	case unknown && r.Pending > 0:
+		return fmt.Sprintf("Sandbox %s had %s that you did not apply at the last check, and it can have more. Remove it and lose them?", name, plural(r.Pending, "change"))
+	case unknown:
+		return fmt.Sprintf("Sandpit could not count the changes of sandbox %s at its stop, so it can have changes that you did not apply. Remove it and lose them?", name)
+	case r.Pending > 0:
+		return fmt.Sprintf("Sandbox %s has %s that you did not apply. Remove it and lose them?", name, plural(r.Pending, "change"))
+	}
+	return ""
+}
+
+// reviewLost tells which changes of the sandboxes in review mode of list a
+// remove deletes, for the question of prune and reset. It returns "" when there
+// are none.
+func reviewLost(list []api.Sandbox) string {
+	total, exact := 0, true
+	var counts []string
+	for i := range list {
+		r := list[i].Review
+		if r == nil || r.Pending == 0 && !isTrue(r.Unchecked) {
+			continue
+		}
+		total += r.Pending
+		text := strconv.Itoa(r.Pending)
+		if isTrue(r.Unchecked) {
+			exact = false
+			text += " or more"
+			if r.Pending == 0 {
+				text = "not checked"
+			}
+		}
+		counts = append(counts, clean(list[i].Name)+": "+text)
+	}
+	if len(counts) == 0 {
+		return ""
+	}
+	sort.Strings(counts)
+	what := "changes"
+	if exact {
+		what = plural(total, "change")
+	}
+	return what + " of review mode that you did not apply (" + strings.Join(counts, ", ") + ")"
+}
+
+// clonesLost is the sentence about the work of the sandboxes in clone mode of
+// list that a remove deletes, for the question of prune and reset, or "".
+func clonesLost(list []api.Sandbox) string {
+	var clones []string
+	for i := range list {
+		if text := clonePruneText(&list[i]); text != "" {
+			clones = append(clones, text)
+		}
+	}
+	if len(clones) == 0 {
+		return ""
+	}
+	sort.Strings(clones)
+	return "These sandboxes in clone mode have work that is lost with their disks (" + strings.Join(clones, "; ") + "). "
 }
 
 // reviewText returns the Review row of inspect: the number of changes that
@@ -1443,6 +1513,9 @@ func reviewText(name string, r *api.ReviewInfo) string {
 	s := plural(r.Pending, "change") + " not applied (checked " + clock(*r.CheckedAt)
 	if r.AppliedAt != nil {
 		s += ", last apply " + clock(*r.AppliedAt)
+	}
+	if isTrue(r.Unchecked) {
+		s += "; there can be more now"
 	}
 	return s + ")"
 }
@@ -1502,21 +1575,12 @@ disks.`,
 			if err != nil {
 				return err
 			}
+			list = slices.DeleteFunc(list, func(sb api.Sandbox) bool { return sb.State != api.SandboxStateStopped })
 			var names []string
-			pending := map[string]int{}
-			clones := []string{}
 			byName := map[string]*api.Sandbox{}
 			for i, sb := range list {
 				byName[sb.Name] = &list[i]
-				if sb.State == api.SandboxStateStopped {
-					names = append(names, sb.Name)
-					if sb.Review != nil && sb.Review.Pending > 0 {
-						pending[sb.Name] = sb.Review.Pending
-					}
-					if text := clonePruneText(&sb); text != "" {
-						clones = append(clones, text)
-					}
-				}
+				names = append(names, sb.Name)
 			}
 			sort.Strings(names)
 			if len(names) == 0 {
@@ -1531,23 +1595,11 @@ disks.`,
 				if len(names) == 1 {
 					noun = "sandbox"
 				}
-				q := fmt.Sprintf("Remove %d stopped %s and their disks (%s)?", len(names), noun, clean(strings.Join(names, ", ")))
-				if len(pending) > 0 {
-					total, counts := 0, []string{}
-					for _, n := range names {
-						if p := pending[n]; p > 0 {
-							total += p
-							counts = append(counts, fmt.Sprintf("%s: %d", n, p))
-						}
-					}
-					q = fmt.Sprintf("Remove %d stopped %s and their disks (%s), and lose %s of review mode that you did not apply (%s)?",
-						len(names), noun, clean(strings.Join(names, ", ")), plural(total, "change"), clean(strings.Join(counts, ", ")))
+				q := clonesLost(list) + fmt.Sprintf("Remove %d stopped %s and their disks (%s)", len(names), noun, clean(strings.Join(names, ", ")))
+				if lost := reviewLost(list); lost != "" {
+					q += ", and lose " + lost
 				}
-				if len(clones) > 0 {
-					sort.Strings(clones)
-					q = "These sandboxes in clone mode have work that is lost with their disks (" + strings.Join(clones, "; ") + "). " + q
-				}
-				if err := a.confirm(q, "sandpit prune -f"); err != nil {
+				if err := a.confirm(q+"?", "sandpit prune -f"); err != nil {
 					return err
 				}
 			}

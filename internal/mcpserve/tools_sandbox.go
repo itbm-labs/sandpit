@@ -134,6 +134,7 @@ type portInfo struct {
 
 type reviewState struct {
 	Pending   int    `json:"pending" jsonschema:"The number of changes that are not applied to the host, at the last check."`
+	Unchecked bool   `json:"unchecked,omitempty" jsonschema:"True when the number can be too small."`
 	CheckedAt string `json:"checked_at,omitempty"`
 	AppliedAt string `json:"applied_at,omitempty"`
 }
@@ -212,7 +213,7 @@ func detail(sb *api.Sandbox) sandboxDetail {
 		})
 	}
 	if r := sb.Review; r != nil {
-		out.Review = &reviewState{Pending: r.Pending, CheckedAt: timeText(r.CheckedAt), AppliedAt: timeText(r.AppliedAt)}
+		out.Review = &reviewState{Pending: r.Pending, Unchecked: deref(r.Unchecked), CheckedAt: timeText(r.CheckedAt), AppliedAt: timeText(r.AppliedAt)}
 	}
 	if c := sb.Clone; c != nil {
 		out.Clone = &cloneState{

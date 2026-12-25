@@ -125,6 +125,8 @@ func apiReviewInfo(st *review.State) *api.ReviewInfo {
 		out.Pending = max(st.Pending, 0)
 		out.CheckedAt = timePtr(st.CheckedAt)
 		out.AppliedAt = timePtr(st.AppliedAt)
+		unchecked := st.Unchecked
+		out.Unchecked = &unchecked
 	}
 	return out
 }

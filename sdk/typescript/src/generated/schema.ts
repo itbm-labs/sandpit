@@ -2313,7 +2313,7 @@ export interface components {
             readonly unfetched_commits?: number;
             /** @description The number of commits that the host repository has only in the branches of `remote`. */
             readonly unmerged_commits?: number;
-            /** @description The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. */
+            /** @description The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. A file that the daemon copied from the host does not count while it has the same content. */
             readonly uncommitted_files?: number;
             /** @description The number of Git stash entries in the clone. They are lost when you remove the sandbox. */
             readonly stashes?: number;
@@ -2321,7 +2321,12 @@ export interface components {
             readonly branch?: string;
             /** @description The commit ID of the HEAD of the clone. */
             readonly head?: string;
-            /** @description The branches of the clone. Not set when the clone has more than 200 branches. */
+            /**
+             * @description The branches of the clone. The commits that no branch has come
+             *     under a name that Sandpit makes: `tags/<tag>` for a new tag, and
+             *     `detached-HEAD` for a detached HEAD. Not set when the clone has
+             *     more than 200 branches.
+             */
             readonly branches?: components["schemas"]["CloneBranch"][];
             /** @description Why the last check of the clone, or the last automatic fetch of its commits, did not work. */
             readonly note?: string;
@@ -3240,6 +3245,12 @@ export interface components {
              * @description The time of the last apply or discard.
              */
             applied_at?: string;
+            /**
+             * @description True when the sandbox can have more changes than `pending` tells:
+             *     it ran after the last check, or the daemon could not count the
+             *     changes at the stop.
+             */
+            unchecked?: boolean;
         };
         /**
          * @description How an OAuth login gets the answer of the provider. `browser`: the

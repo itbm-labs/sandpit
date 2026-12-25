@@ -279,8 +279,16 @@ func (t *sandboxesTab) removePrompt(sb api.Sandbox) prompt {
 	if sb.State == api.SandboxStateRunning {
 		lines = append(lines, "The sandbox is running. Sandpit stops it first.")
 	}
-	if sb.Review != nil && sb.Review.Pending > 0 {
-		lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(sb.Review.Pending, "change", "changes")))
+	if r := sb.Review; r != nil {
+		unchecked := r.Unchecked != nil && *r.Unchecked
+		switch {
+		case r.Pending > 0 && unchecked:
+			lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s, or more).", count(r.Pending, "change", "changes")))
+		case r.Pending > 0:
+			lines = append(lines, fmt.Sprintf("The changes that you did not apply are lost (%s).", count(r.Pending, "change", "changes")))
+		case unchecked:
+			lines = append(lines, "Changes that you did not apply are lost.")
+		}
 	}
 	lines = append(lines, cloneRemoveLines(sb)...)
 	if sb.Worktree != nil {

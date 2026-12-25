@@ -279,7 +279,10 @@ export interface CloneInfo {
     "branch"?: string | null;
 
     /**
-     * Branches The branches of the clone. Not set when the clone has more than 200 branches.
+     * Branches The branches of the clone. The commits that no branch has come
+     * under a name that Sandpit makes: `tags/<tag>` for a new tag, and
+     * `detached-HEAD` for a detached HEAD. Not set when the clone has
+     * more than 200 branches.
      */
     "branches"?: CloneBranch[] | null;
 
@@ -336,7 +339,7 @@ export interface CloneInfo {
     "unchecked"?: boolean | null;
 
     /**
-     * UncommittedFiles The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox.
+     * UncommittedFiles The number of files in the clone with changes that are not committed. They are lost when you remove the sandbox. A file that the daemon copied from the host does not count while it has the same content.
      */
     "uncommitted_files"?: number | null;
 
@@ -2295,6 +2298,13 @@ export interface ReviewInfo {
      * Pending The number of changes that are not applied, at the last check. The changes are lost when you remove the sandbox. The changes in `.git` folders and of ignored paths do not count.
      */
     "pending": number;
+
+    /**
+     * Unchecked True when the sandbox can have more changes than `pending` tells:
+     * it ran after the last check, or the daemon could not count the
+     * changes at the stop.
+     */
+    "unchecked"?: boolean | null;
 }
 
 /**

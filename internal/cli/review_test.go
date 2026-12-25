@@ -1216,6 +1216,9 @@ func TestInspectReview(t *testing.T) {
 	if got := reviewText("box", &api.ReviewInfo{Pending: 1, CheckedAt: &when}); got != "1 change not applied (checked 2020-01-02 03:04)" {
 		t.Errorf("reviewText = %q", got)
 	}
+	if got := reviewText("box", &api.ReviewInfo{Unchecked: ptr(true), CheckedAt: &when}); got != "0 changes not applied (checked 2020-01-02 03:04; there can be more now)" {
+		t.Errorf("reviewText = %q", got)
+	}
 }
 
 // TestRmAsksForPendingChanges checks that rm and prune ask before they
@@ -1258,4 +1261,43 @@ func TestRmAsksForPendingChanges(t *testing.T) {
 	if h.out() != "a\nc\n" {
 		t.Errorf("rm -f output = %q", h.out())
 	}
+}
+
+// TestRemoveUncountedChanges checks that rm, prune and reset ask about a
+// sandbox in review mode whose changes the daemon could not count at the stop.
+func TestRemoveUncountedChanges(t *testing.T) {
+	h := newHarness(t)
+	h.term.isTerm = true
+	ws := h.workspace("proj")
+	add := func(name string, state api.SandboxState, pending int, unchecked bool) {
+		h.srv.AddSandbox(api.Sandbox{Id: "id-" + name, Name: name, Agent: "claude", Mode: api.Review, Workspace: &ws, State: state,
+			Review: &api.ReviewInfo{Pending: pending, Unchecked: &unchecked}})
+	}
+	no := func(want string, args ...string) {
+		t.Helper()
+		h.stdin = strings.NewReader("n\n")
+		h.mustRun(1, args...)
+		if !strings.Contains(h.errs(), want) {
+			t.Errorf("%q: stderr %q, want %q", args, h.errs(), want)
+		}
+	}
+	add("a", api.SandboxStateStopped, 0, true)
+	add("b", api.SandboxStateStopped, 2, true)
+	add("c", api.SandboxStateStopped, 1, false)
+	add("d", api.SandboxStateRunning, 4, true)
+	add("e", api.SandboxStateStopped, 0, false)
+	no("Sandpit could not count the changes of sandbox a at its stop, so it can have changes that you did not apply. Remove it and lose them? [y/N]", "rm", "a")
+	no("Sandbox b had 2 changes that you did not apply at the last check, and it can have more. Remove it and lose them? [y/N]", "rm", "b")
+	no("Remove 4 stopped sandboxes and their disks (a, b, c, e), and lose changes of review mode that you did not apply (a: not checked, b: 2 or more, c: 1)? [y/N]", "prune")
+	h.srv.AddSandbox(cloneSandbox("f", func(c *api.CloneInfo) { c.UncommittedFiles = ptr(3) }))
+	no("These sandboxes in clone mode have work that is lost with their disks (f: 3 files that are not committed). "+
+		"Remove all 6 sandboxes and their disks, lose changes of review mode that you did not apply (a: not checked, b: 2 or more, c: 1, d: 4 or more), "+
+		"reset the policy and empty the registry mirror? [y/N]", "reset")
+	h.mustRun(0, "ls", "-a")
+	if n := strings.Count(h.out(), "not checked"); n != 1 {
+		t.Errorf("ls:\n%s", h.out())
+	}
+	h.mustRun(0, "rm", "e")
+	h.mustRun(0, "rm", "-f", "a", "b", "c", "d", "f")
+	no("Remove all 0 sandboxes and their disks, reset the policy and empty the registry mirror? [y/N]", "reset")
 }

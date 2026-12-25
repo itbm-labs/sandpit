@@ -146,7 +146,13 @@ function Details({ sandbox: sb }: { sandbox: api.Sandbox }) {
       {sb.review ? (
         <Detail label="Changes to review">
           {sb.review.pending ?? 0}
-          {sb.review.checked_at ? <span className="muted"> (checked {formatTime(sb.review.checked_at)})</span> : null}
+          {sb.review.checked_at ? (
+            <span className="muted">
+              {" "}
+              (checked {formatTime(sb.review.checked_at)}
+              {sb.review.unchecked ? "; there can be more now" : ""})
+            </span>
+          ) : null}
         </Detail>
       ) : null}
       <Detail label="Resources">{resourcesText(sb.resources)}</Detail>
