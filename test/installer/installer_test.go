@@ -70,6 +70,17 @@ echo "sandpit $*" >>"$FAKE_LOG"
 case "$1" in
 ls) [ ! -f "$FAKE_LOG.running" ] || cat "$FAKE_LOG.running" ;;
 stop) rm -f "$FAKE_LOG.running" ;;
+daemon)
+	case "$2" in
+	status) [ ! -f "$FAKE_LOG.stopped" ] || exit 1 ;;
+	uninstall)
+		if [ -f "$FAKE_LOG.refused" ]; then
+			cat "$FAKE_LOG.refused" >&2
+			exit 125
+		fi
+		;;
+	esac
+	;;
 setup)
 	printf 'Setup question? '
 	read -r answer
@@ -750,6 +761,7 @@ func TestDryRun(t *testing.T) {
 		t.Errorf("the script got the tarball: %q", r)
 	}
 	h.mustRun(0, nil, "--prefix", prefix)
+	h.service(prefix + "/lib/sandpit")
 	before := tree(t, h.home)
 	h.mustRun(0, []string{"Would run: " + prefix + "/lib/sandpit/sandpit daemon uninstall", "Would remove: " + prefix + "/lib/sandpit"},
 		"--dry-run", "--uninstall", "--prefix", prefix)
@@ -975,11 +987,83 @@ func TestUninstall(t *testing.T) {
 		if got := tree(t, prefix); !slices.Equal(got, []string{"bin", "bin/other", "lib"}) {
 			t.Errorf("files after the removal: %q", got)
 		}
-		calls := h.calls()
-		if n := len(calls); n < 2 || calls[n-2] != "sandpit daemon uninstall" || calls[n-1] != "sandpit daemon stop" {
+		if calls := h.calls(); calls[len(calls)-1] != "sandpit daemon stop" {
 			t.Errorf("calls: %q", calls)
 		}
 	})
+}
+
+// service writes the service that starts the daemon of a folder at login.
+func (h *host) service(lib string) {
+	h.t.Helper()
+	file := filepath.Join(h.home, ".config", "systemd", "user", "sandpitd.service")
+	if runtime.GOOS == "darwin" {
+		file = filepath.Join(h.home, "Library", "LaunchAgents", "io.github.itbm-labs.sandpit.sandpitd.plist")
+	}
+	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte("[Service]\nExecStart="+lib+"/sandpitd\n"), 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+// TestUninstallService checks that the service of the daemon goes with the
+// programs, also when the daemon does not run. Else the computer starts a
+// program that is not there at each login.
+func TestUninstallService(t *testing.T) {
+	const uninstall, stop = "sandpit daemon uninstall", "sandpit daemon stop"
+	for _, c := range []struct {
+		name    string
+		lib     string // the install of the service, "" for no service
+		stopped bool   // the daemon does not run
+		refused string // the message of a "daemon uninstall" that fails
+		want    []string
+		warning string
+	}{
+		{name: "running", lib: "p", want: []string{uninstall, stop}},
+		{name: "stopped", lib: "p", stopped: true, want: []string{uninstall}},
+		{name: "no service", want: []string{stop}},
+		{name: "no service and stopped", stopped: true},
+		{name: "service of another install", lib: "other", want: []string{stop}},
+		{name: "no service manager", lib: "p", refused: "Error: this computer has no per-user service manager: x", want: []string{uninstall, stop}},
+		{name: "refused", lib: "p", refused: "Error: systemctl does not answer", want: []string{uninstall, stop},
+			warning: "cannot remove the service of the daemon. Error: systemctl does not answer"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newServer(t)
+			s.release(t, "0.1.0")
+			h := newHost(t, s, []string{"sh"}, "curl")
+			prefix := filepath.Join(h.home, "p")
+			h.mustRun(0, nil, "--prefix", prefix)
+			if c.lib != "" {
+				h.service(filepath.Join(h.home, c.lib, "lib", "sandpit"))
+			}
+			if c.stopped {
+				if err := os.WriteFile(h.log()+".stopped", nil, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.refused != "" {
+				if err := os.WriteFile(h.log()+".refused", []byte(c.refused+"\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			out := h.mustRun(0, []string{"The programs of Sandpit are removed.", c.warning}, "--uninstall", "--prefix", prefix)
+			if c.warning == "" && strings.Contains(out, "Error") {
+				t.Errorf("an error in the output:\n%s", out)
+			}
+			var got []string
+			for _, call := range h.calls() {
+				if call == uninstall || call == stop {
+					got = append(got, call)
+				}
+			}
+			if !slices.Equal(got, c.want) {
+				t.Errorf("calls %q, want %q", got, c.want)
+			}
+		})
+	}
 }
 
 // terminal runs the script in a terminal, as "curl | sh" does. answers have

@@ -779,6 +779,30 @@ do_install() {
 
 # ---- The removal ----
 
+# has_service tells if a service starts the daemon of this install at login.
+# The unit of a package has the path /usr/bin/sandpitd. "sandpit daemon
+# install" writes a file for the daemon of a tarball.
+has_service() {
+	[ "$way" = tarball ] || return 0
+	real=$(cd "$lib" && pwd -P)
+	for file in "$HOME/.config/systemd/user/sandpitd.service" \
+		"$HOME/Library/LaunchAgents/io.github.itbm-labs.sandpit.sandpitd.plist"; do
+		[ ! -f "$file" ] || ! grep -Fq -e "$lib/sandpitd" -e "$real/sandpitd" "$file" || return 0
+	done
+	return 1
+}
+
+# remove_service removes the service of the daemon. Else the computer starts
+# a program that is not there at each login.
+remove_service() {
+	has_service || return 0
+	message=$("$program" daemon uninstall 2>&1 </dev/null) && return 0
+	case $message in
+	*'no per-user service manager'*) ;;
+	*) warn "cannot remove the service of the daemon. $message" ;;
+	esac
+}
+
 # stop_daemon stops the daemon and removes its service, before the programs
 # go. It stops the script while sandboxes run, because nothing could stop
 # them after the removal.
@@ -788,11 +812,14 @@ stop_daemon() {
 		return
 	fi
 	if [ -n "$dry_run" ]; then
-		say "Would run: $(quote "$program" daemon uninstall)"
+		! has_service || say "Would run: $(quote "$program" daemon uninstall)"
 		say "Would run: $(quote "$program" daemon stop)"
 		return
 	fi
-	"$program" daemon status >/dev/null 2>&1 || return 0
+	if ! "$program" daemon status >/dev/null 2>&1 </dev/null; then
+		remove_service
+		return
+	fi
 	running=$("$program" ls -q 2>/dev/null </dev/null | tr '\n' ' ' || true)
 	if [ -n "$running" ]; then
 		if [ -z "$terminal" ] || ! ask "These sandboxes run: ${running% }. Stop them?" y; then
@@ -802,7 +829,7 @@ stop_daemon() {
 		# shellcheck disable=SC2086
 		"$program" stop $running </dev/null || die 'cannot stop the sandboxes. Nothing is removed.'
 	fi
-	"$program" daemon uninstall </dev/null || true
+	remove_service
 	"$program" daemon stop </dev/null || true
 }
 
