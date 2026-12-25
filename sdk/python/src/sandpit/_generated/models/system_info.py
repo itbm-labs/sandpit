@@ -59,7 +59,8 @@ class SystemInfo:
             uses them. A daemon that does not have a function leaves its
             name out, and an old daemon does not send the field.
             `official-templates`: the daemon makes the official agent
-            templates.
+            templates. `agent-versions`: the daemon has the operations
+            `listAgents` and `updateAgent`.
     """
 
     version: str

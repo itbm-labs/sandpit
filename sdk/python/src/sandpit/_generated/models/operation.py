@@ -31,7 +31,8 @@ class Operation:
         created_at (datetime.datetime):
         target (str | Unset): Sandbox ID, template reference or kit reference. For
             `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-            the MCP server as `<scope>/<name>`.
+            the MCP server as `<scope>/<name>`. For `agent.update`, the
+            name of the agent.
         progress (str | Unset):
         error (Error | Unset):
         sandbox (Sandbox | Unset):

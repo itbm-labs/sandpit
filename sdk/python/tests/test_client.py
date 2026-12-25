@@ -200,6 +200,21 @@ def test_import_template(sp: Client) -> None:
     assert info.value.code == Code.INVALID
 
 
+def test_agents(sp: Client) -> None:
+    agent = {a.name: a for a in sp.list_agents()}["claude"]
+    assert agent.version_setting == "pinned"
+    assert agent.version == agent.pinned_version
+    op = sp.wait(sp.update_agent("claude", "9.8.7").id)
+    assert op.kind == "agent.update"
+    agent = {a.name: a for a in sp.list_agents(check=True)}["claude"]
+    assert (agent.version, agent.version_setting, agent.template_ready) == ("9.8.7", "9.8.7", True)
+    # With no version, the request asks for the newest version.
+    sp.wait(sp.update_agent("codex").id)
+    with pytest.raises(SandpitError) as info:
+        sp.update_agent("shell")
+    assert info.value.code == "invalid_argument"
+
+
 def test_policy_log_ocsf(sp: Client) -> None:
     with sp.policy_log_ocsf(sandbox="sdk-claude", limit=2) as s:
         text = s.read().decode()

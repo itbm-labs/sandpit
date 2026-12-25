@@ -28,6 +28,7 @@ from ._generated.api.sandboxes import connect_sandbox_display as _connect_displa
 from ._generated.api.sandboxes import connect_sandbox_ssh as _connect_ssh
 from ._generated.client import Client as GeneratedClient
 from ._generated.models import (
+    AgentInfo,
     Approval,
     ApprovalAnswer,
     CustomSecretSpec,
@@ -1203,6 +1204,24 @@ class Client(_Common):
         """Answer an approval."""
         return self._execute(_ops.answer_approval(id, a))
 
+    # Agents.
+
+    def list_agents(self, *, check: bool = False) -> list[AgentInfo]:
+        """List the agents, with the version that a new sandbox gets.
+
+        With check, the daemon first asks the vendors for the newest
+        versions, which can take up to one minute.
+        """
+        return self._execute(_ops.list_agents(check))
+
+    def update_agent(self, name: str, version: str | None = None, *, idempotency_key: str | None = None) -> Operation:
+        """Start the operation that gives new sandboxes another version of an agent.
+
+        version is "pinned", "latest" or a version number. With no version,
+        the agent gets the newest version.
+        """
+        return self._retry(lambda key: _ops.update_agent(name, version, key), idempotency_key)
+
     # Templates.
 
     def list_templates(self) -> list[Template]:
@@ -1921,6 +1940,16 @@ class AsyncClient(_Common):
     async def answer_approval(self, id: str, a: ApprovalAnswer | Mapping[str, Any]) -> Approval:
         """Answer an approval."""
         return await self._execute(_ops.answer_approval(id, a))
+
+    async def list_agents(self, *, check: bool = False) -> list[AgentInfo]:
+        """List the agents, with the version that a new sandbox gets. See Client.list_agents."""
+        return await self._execute(_ops.list_agents(check))
+
+    async def update_agent(
+        self, name: str, version: str | None = None, *, idempotency_key: str | None = None
+    ) -> Operation:
+        """Start the operation that gives new sandboxes another version of an agent. See Client.update_agent."""
+        return await self._retry(lambda key: _ops.update_agent(name, version, key), idempotency_key)
 
     async def list_templates(self) -> list[Template]:
         """List the templates."""

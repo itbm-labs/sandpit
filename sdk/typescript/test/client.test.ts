@@ -250,6 +250,19 @@ describe("client on a Unix socket", () => {
     }
   });
 
+  it("lists and updates the agents", async () => {
+    const claude = async (check = false) => (await sp.listAgents({ check })).find((a) => a.name === "claude");
+    const before = await claude();
+    expect(before?.version_setting).toBe("pinned");
+    expect(before?.version).toBe(before?.pinned_version);
+    const op = await sp.wait((await sp.updateAgent("claude", { version: "9.8.7" })).id);
+    expect(op.kind).toBe("agent.update");
+    expect(await claude(true)).toMatchObject({ version: "9.8.7", version_setting: "9.8.7", template_ready: true });
+    // With no version, the request asks for the newest version.
+    await sp.wait((await sp.updateAgent("codex")).id);
+    await expect(sp.updateAgent("shell")).rejects.toMatchObject({ code: "invalid_argument" });
+  });
+
   it("lists and answers an approval", async () => {
     const list = await sp.listApprovals();
     expect(list.map((a) => a.id)).toContain("ap-sdk-1");

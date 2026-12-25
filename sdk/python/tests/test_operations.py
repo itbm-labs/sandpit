@@ -264,6 +264,14 @@ CASES = [
         "/v1/approvals/ap1",
         body={"decision": "allow", "scope": "once"},
     ),
+    Case("list_agents", 200, lambda s: s.list_agents(check=True), "/v1/agents", [("check", "true")]),
+    Case(
+        "update_agent",
+        202,
+        lambda s: s.update_agent("a/b", "1.2.3"),
+        "/v1/agents/a%2Fb/update",
+        body={"version": "1.2.3"},
+    ),
     Case("list_templates", 200, lambda s: s.list_templates(), "/v1/templates"),
     Case(
         "pull_template",

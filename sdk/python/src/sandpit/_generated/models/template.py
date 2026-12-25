@@ -27,6 +27,7 @@ class Template:
         pulled_at (datetime.datetime):
         in_use (bool):
         agent (str | Unset):
+        agent_version (str | Unset): The version of the agent. Not set when the template does not tell it.
         workdir (str | Unset):
         labels (TemplateLabels | Unset):
         base_disk_bytes (int | Unset): The size of the base disk that the microVM sandboxes of the template share. Not
@@ -40,6 +41,7 @@ class Template:
     pulled_at: datetime.datetime
     in_use: bool
     agent: str | Unset = UNSET
+    agent_version: str | Unset = UNSET
     workdir: str | Unset = UNSET
     labels: TemplateLabels | Unset = UNSET
     base_disk_bytes: int | Unset = UNSET
@@ -59,6 +61,8 @@ class Template:
         in_use = self.in_use
 
         agent = self.agent
+
+        agent_version = self.agent_version
 
         workdir = self.workdir
 
@@ -82,6 +86,8 @@ class Template:
         )
         if agent is not UNSET:
             field_dict["agent"] = agent
+        if agent_version is not UNSET:
+            field_dict["agent_version"] = agent_version
         if workdir is not UNSET:
             field_dict["workdir"] = workdir
         if labels is not UNSET:
@@ -110,6 +116,8 @@ class Template:
 
         agent = d.pop("agent", UNSET)
 
+        agent_version = d.pop("agent_version", UNSET)
+
         workdir = d.pop("workdir", UNSET)
 
         _labels = d.pop("labels", UNSET)
@@ -129,6 +137,7 @@ class Template:
             pulled_at=pulled_at,
             in_use=in_use,
             agent=agent,
+            agent_version=agent_version,
             workdir=workdir,
             labels=labels,
             base_disk_bytes=base_disk_bytes,

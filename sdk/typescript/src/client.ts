@@ -15,6 +15,8 @@ import {
 import { RequestError, errorFromAnswer, errorFromOperation } from "./errors.js";
 import type { operations as Operations, paths } from "./generated/schema.js";
 import type {
+  AgentInfo,
+  AgentUpdate,
   Approval,
   ApprovalAnswer,
   CustomSecretSpec,
@@ -221,11 +223,19 @@ export type ListHostMountsParams = Query<"listHostMounts">;
 export type ListVolumesParams = Query<"listVolumes">;
 /** The filters of listMCPServers. */
 export type ListMCPServersParams = Query<"listMcpServers">;
+/** The parameters of listAgents. */
+export type ListAgentsParams = Query<"listAgents">;
 
 /** The options of stopSandbox. */
 export interface StopSandboxOptions extends IdempotentCallOptions {
   /** The number of seconds before the daemon kills the guest. The default comes from the daemon. */
   timeout?: number;
+}
+
+/** The options of updateAgent. */
+export interface UpdateAgentOptions extends IdempotentCallOptions {
+  /** "pinned", "latest" or a version number. With no value, the agent gets the newest version. */
+  version?: string;
 }
 
 /** The options of removeSandbox. */
@@ -1177,6 +1187,35 @@ export class Sandpit {
   /** answerApproval answers an approval. */
   async answerApproval(id: string, a: ApprovalAnswer, o: CallOptions = {}): Promise<Approval> {
     return this.#json(200, this.api.POST("/v1/approvals/{id}", { params: { path: { id } }, body: a, signal: o.signal }));
+  }
+
+  // Agents.
+
+  /**
+   * listAgents lists the agents, with the version that a new sandbox gets.
+   * With check: true, the daemon first asks the vendors for the newest
+   * versions, which can take up to one minute.
+   */
+  async listAgents(params: ListAgentsParams = {}, o: CallOptions = {}): Promise<AgentInfo[]> {
+    return this.#json(200, this.api.GET("/v1/agents", { params: { query: params }, signal: o.signal }));
+  }
+
+  /**
+   * updateAgent starts the operation that gives new sandboxes another
+   * version of an agent. o.version selects the version.
+   */
+  async updateAgent(name: string, o: UpdateAgentOptions = {}): Promise<Operation> {
+    const body: AgentUpdate = o.version === undefined ? {} : { version: o.version };
+    return this.#retry(o, (key) =>
+      this.#json(
+        202,
+        this.api.POST("/v1/agents/{name}/update", {
+          params: { path: { name }, header: { "Idempotency-Key": key } },
+          body,
+          signal: o.signal,
+        }),
+      ),
+    );
   }
 
   // Templates.

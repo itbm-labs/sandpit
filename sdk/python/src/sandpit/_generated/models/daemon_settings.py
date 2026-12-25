@@ -26,8 +26,8 @@ class DaemonSettings:
         file (str): The path of the settings file.
         templates_base_image (str | Unset): The reference of the base image of templates (`templates.base_image`, or the
             default).
-        agents (DaemonSettingsAgents | Unset): The template of each agent that the settings change (`agents`): agent
-            name to template reference.
+        agents (DaemonSettingsAgents | Unset): The template of each agent whose template the settings change
+            (`agents.<name>.template`): agent name to template reference.
         mcp_gateway (bool | Unset): True when new sandboxes get the MCP gateway (`mcp.gateway`).
     """
 

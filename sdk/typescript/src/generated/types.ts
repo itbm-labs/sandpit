@@ -2,8 +2,14 @@
 
 import type { components } from "./schema.js";
 
+/** The schema AgentInfo of the API. */
+export type AgentInfo = components["schemas"]["AgentInfo"];
+
 /** The schema AgentSession of the API. */
 export type AgentSession = components["schemas"]["AgentSession"];
+
+/** The schema AgentUpdate of the API. */
+export type AgentUpdate = components["schemas"]["AgentUpdate"];
 
 /** The schema Approval of the API. */
 export type Approval = components["schemas"]["Approval"];

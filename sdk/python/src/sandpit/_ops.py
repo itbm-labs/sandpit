@@ -13,6 +13,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 
+from ._generated.api.agents import list_agents as _list_agents
+from ._generated.api.agents import update_agent as _update_agent
 from ._generated.api.approvals import answer_approval as _answer_approval
 from ._generated.api.approvals import list_approvals as _list_approvals
 from ._generated.api.execs import create_exec as _create_exec
@@ -99,6 +101,8 @@ from ._generated.api.templates import list_templates as _list_templates
 from ._generated.api.templates import pull_template as _pull_template
 from ._generated.api.templates import save_template as _save_template
 from ._generated.models import (
+    AgentInfo,
+    AgentUpdate,
     Approval,
     ApprovalAnswer,
     CustomSecretSpec,
@@ -534,6 +538,18 @@ def list_approvals() -> Call[list[Approval]]:
 
 def answer_approval(id: str, a: ApprovalAnswer | Mapping[str, Any]) -> Call[Approval]:
     return _json(_answer_approval._get_kwargs(id, body=model(ApprovalAnswer, a)), 200, Approval.from_dict)
+
+
+# Agents.
+
+
+def list_agents(check: bool) -> Call[list[AgentInfo]]:
+    return _json(_list_agents._get_kwargs(check=check or UNSET), 200, _list(AgentInfo.from_dict))
+
+
+def update_agent(name: str, version: str | None, key: str) -> Call[Operation]:
+    body = AgentUpdate(version=_u(version))
+    return _json(_update_agent._get_kwargs(name, body=body, **_key(key)), 202, Operation.from_dict)
 
 
 # Templates.

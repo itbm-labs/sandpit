@@ -72,6 +72,7 @@ export const operations = {
   importSandbox: { method: "POST", path: "/v1/sandboxes/import", scope: "admin", idempotencyKey: true },
   importTemplate: { method: "POST", path: "/v1/templates/import", scope: "run", idempotencyKey: true },
   inspectKit: { method: "POST", path: "/v1/kits/inspect", scope: "read", idempotencyKey: true },
+  listAgents: { method: "GET", path: "/v1/agents", scope: "read", idempotencyKey: false },
   listApprovals: { method: "GET", path: "/v1/approvals", scope: "read", idempotencyKey: false },
   listDriverPlugins: { method: "GET", path: "/v1/system/plugins", scope: "read", idempotencyKey: false },
   listEventSinks: { method: "GET", path: "/v1/system/sinks", scope: "read", idempotencyKey: false },
@@ -112,6 +113,7 @@ export const operations = {
   stopSandbox: { method: "POST", path: "/v1/sandboxes/{id}/stop", scope: "run", idempotencyKey: true },
   submitOperationCode: { method: "POST", path: "/v1/operations/{id}/code", scope: "admin", idempotencyKey: true },
   unpublishPort: { method: "DELETE", path: "/v1/sandboxes/{id}/ports", scope: "run", idempotencyKey: false },
+  updateAgent: { method: "POST", path: "/v1/agents/{name}/update", scope: "admin", idempotencyKey: true },
   updateDaemonSettings: { method: "PUT", path: "/v1/system/settings", scope: "admin", idempotencyKey: false },
   updatePolicy: { method: "PUT", path: "/v1/policy", scope: "admin", idempotencyKey: false },
 } as const satisfies Record<string, OperationInfo>;

@@ -79,6 +79,8 @@ const cases: Case[] = [
   { op: "listServices", status: 200, call: (s) => s.listServices(), path: "/v1/services" },
   { op: "listApprovals", status: 200, call: (s) => s.listApprovals(), path: "/v1/approvals" },
   { op: "answerApproval", status: 200, call: (s) => s.answerApproval("ap1", { decision: "allow", scope: "once" }), path: "/v1/approvals/ap1" },
+  { op: "listAgents", status: 200, call: (s) => s.listAgents({ check: true }), path: "/v1/agents", query: "check=true" },
+  { op: "updateAgent", status: 202, call: (s) => s.updateAgent("a/b", { version: "1.2.3" }), path: "/v1/agents/a%2Fb/update", body: { version: "1.2.3" } },
   { op: "listTemplates", status: 200, call: (s) => s.listTemplates(), path: "/v1/templates" },
   { op: "pullTemplate", status: 202, call: (s) => s.pullTemplate("ghcr.io/x/y:1"), path: "/v1/templates/pull", body: { ref: "ghcr.io/x/y:1" } },
   { op: "importTemplate", status: 202, call: (s) => s.importTemplate(tar, { format: "oci-layout", tag: "t:1" }), path: "/v1/templates/import", query: "format=oci-layout&tag=t%3A1" },
