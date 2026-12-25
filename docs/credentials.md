@@ -87,6 +87,9 @@ Choice [1]:
 - The command asks nothing when you give the agent a credential or another
   provider with `--env`, for example `--env CLAUDE_CODE_USE_BEDROCK=1`. It
   also asks nothing for a sandbox with kits.
+- For an agent of an [agent file](agents.md#your-own-agents), the command
+  does not ask. When the host has no secret for the `services` of the file,
+  it shows a warning with the command, and makes the sandbox.
 
 ## Built-in services
 

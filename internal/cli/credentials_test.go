@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -117,6 +118,57 @@ func TestCreateNoCredential(t *testing.T) {
 				t.Errorf("a question with no terminal: %q", h.errs())
 			}
 		})
+	}
+}
+
+// TestCreateFileAgentCredential checks the warning for an agent of an agent
+// file, also in a terminal, where the CLI asks nothing.
+func TestCreateFileAgentCredential(t *testing.T) {
+	const (
+		set  = "sandpit secret set "
+		head = "version: 1\nname: mine\n"
+		own  = head + "image: example.com/mine:1\ncommand: [mine]\n"
+	)
+	for _, c := range []struct {
+		name, file string
+		secret     string
+		args       []string
+		want       []string
+	}{
+		{name: "one service", file: own + "services: [openai]\n", want: []string{"the agent mine has no credential: the host has no secret for the service openai. Set an API key with: " + set + "openai\n"}},
+		{name: "two services", file: own + "services: [github, anthropic, openai]\n", want: []string{"any of the services anthropic, openai. ", set + "anthropic\n"}},
+		{name: "a key", file: own + "services: [anthropic, openai]\n", secret: "openai"},
+		{name: "a key of github only", file: own + "services: [anthropic, github]\n", secret: "github", want: []string{set + "anthropic\n"}},
+		{name: "github", file: own + "services: [github]\n", want: []string{set + "github\n"}},
+		{name: "no services", file: own},
+		{name: "a key in the environment", file: own + "services: [openai]\n", args: []string{"--env", "OPENAI_API_KEY=x"}},
+		{name: "extends claude", file: head + "extends: claude\n", want: []string{"sandpit secret login anthropic", set + "anthropic\n"}},
+		{name: "extends claude with a key", file: head + "extends: claude\n", secret: "anthropic"},
+		{name: "extends claude with another provider", file: head + "extends: claude\n", args: []string{"--env", "CLAUDE_CODE_USE_BEDROCK=1"}},
+		{name: "extends the shell", file: head + "extends: shell\n"},
+	} {
+		for _, terminal := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/%v", c.name, terminal), func(t *testing.T) {
+				h := newHarness(t)
+				h.allServices()
+				h.srv.AddAgentFile(c.file)
+				h.term.isTerm = terminal
+				if c.secret != "" {
+					h.setSecret(c.secret, nil)
+				}
+				h.mustRun(0, append([]string{"create", "mine", h.workspace("app")}, c.args...)...)
+				if n := h.creates(); n != 1 {
+					t.Errorf("%d creates", n)
+				}
+				if len(c.want) == 0 && strings.Contains(h.errs(), "credential") {
+					t.Errorf("a warning: %q", h.errs())
+				}
+				hasAll(t, "stderr", h.errs(), c.want...)
+				if strings.Contains(h.errs(), "Choice") {
+					t.Errorf("a question: %q", h.errs())
+				}
+			})
+		}
 	}
 }
 
