@@ -8,7 +8,7 @@ import { jobPath, resultPath } from "../../components/JobWatch.tsx";
 import { Page } from "../../components/Page.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { dismissJob, type JobItem, jobName, useJobs, useJobsLoaded } from "../../lib/jobs.ts";
-import { href, navigate } from "../../lib/router.ts";
+import { currentPath, href, navigate } from "../../lib/router.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { closeToastKey, showToast } from "../../lib/toasts.ts";
 import type { ScreenProps } from "../../routes.tsx";
@@ -57,7 +57,10 @@ export default function JobScreen({ params, path }: ScreenProps) {
   // left is the ID of the job whose end the page handled.
   const left = useRef("");
   useEffect(() => {
-    if (!job || left.current === job.id) {
+    // The user can open another page just before the job ends: the address
+    // changes before this page goes away. Then the message of <JobWatch>
+    // tells the end.
+    if (!job || left.current === job.id || currentPath() !== path) {
       return;
     }
     if (job.state === "cancelled") {
@@ -67,7 +70,7 @@ export default function JobScreen({ params, path }: ScreenProps) {
       left.current = job.id;
       openSandbox(job);
     }
-  }, [job]);
+  }, [job, path]);
 
   const list = path.startsWith("/templates/") ? "/templates" : "/sandboxes";
   return (

@@ -67,6 +67,21 @@ describe("Job page", () => {
     expect(mockState().sandboxes).toHaveLength(4);
   });
 
+  it("does not take the user back when the job ends just after a change of the page", async () => {
+    mockState().jobHold = "create";
+    const id = await open(() => JobService.CreateSandbox({ agent: "claude", workspace: "/home/dev/src/api", mode: direct }));
+    const job = mockState().jobs.find((j) => j.id === id)!;
+    act(() => {
+      // The page still shows, because the browser sends the event of the
+      // new address later.
+      window.location.hash = "#/policy";
+      emit("sandpit:job", { ...job, rev: job.rev + 1000, state: "succeeded", sandbox: "sb-7f3a9c", name: "claude-api" });
+    });
+    expect(await screen.findByTestId("screen-policy")).toBeTruthy();
+    expect(window.location.hash).toBe("#/policy");
+    expect(screen.getByTestId("toast").textContent).toContain("The sandbox claude-api is ready.");
+  });
+
   it("shows the error of the phase and tries again", async () => {
     const st = mockState();
     st.jobError = { phase: "build", code: "internal", message: "the build failed: no network", hint: "Check the network." };
