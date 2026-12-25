@@ -848,7 +848,11 @@ textarea.input.mono {
 
 /* Tables */
 
+/* The columns of a table depend on the width of the table, not of the
+   window. The attributes data-low and data-mid of a table name its columns
+   that go away first: data-low="3 5" are the third and the fifth column. */
 .table-wrap {
+  container-type: inline-size;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -885,8 +889,48 @@ table.table {
   border-bottom: 0;
 }
 
+.table tbody tr {
+  background: var(--panel);
+}
+
 .table tbody tr:hover {
   background: var(--hover);
+}
+
+/* The actions of a row stay in view when the table is wider than the
+   window. */
+.table .actions-cell {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+}
+
+.table tbody .actions-cell {
+  background: inherit;
+}
+
+@container (max-width: 899px) {
+  .table[data-low~="2"] tr > :nth-child(2),
+  .table[data-low~="3"] tr > :nth-child(3),
+  .table[data-low~="4"] tr > :nth-child(4),
+  .table[data-low~="5"] tr > :nth-child(5),
+  .table[data-low~="6"] tr > :nth-child(6) {
+    display: none;
+  }
+}
+
+@container (max-width: 799px) {
+  .table[data-mid~="2"] tr > :nth-child(2),
+  .table[data-mid~="3"] tr > :nth-child(3),
+  .table[data-mid~="4"] tr > :nth-child(4),
+  .table[data-mid~="5"] tr > :nth-child(5),
+  .table[data-mid~="6"] tr > :nth-child(6) {
+    display: none;
+  }
+
+  .table .actions {
+    flex-wrap: wrap;
+  }
 }
 
 .table td.num,
@@ -896,12 +940,12 @@ table.table {
   font-variant-numeric: tabular-nums;
 }
 
-/* The clipped cells get narrower in a narrow window, so that the actions
-   of a table stay in view. */
+/* A clipped cell gets narrower with its table, so that the actions stay in
+   view. */
 .cell-clip {
   display: inline-block;
   vertical-align: middle;
-  max-width: clamp(120px, 17vw, 260px);
+  max-width: clamp(110px, 20cqi, 420px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -912,11 +956,67 @@ table.table {
 }
 
 .cell-clip.wide {
-  max-width: clamp(160px, 32vw, 520px);
+  max-width: clamp(160px, 34cqi, 640px);
 }
 
 .cell-clip.name {
-  max-width: clamp(110px, 14vw, 220px);
+  max-width: clamp(110px, 18cqi, 320px);
+}
+
+/* A text that a user must read, for example a rule: at most three lines. */
+.cell-wrap {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.cell-wrap.host {
+  min-width: 26ch;
+}
+
+/* The reference of a template or a kit. */
+.ref-name {
+  display: inline-flex;
+  flex-direction: column;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+.ref-main {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.ref-place {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.copy-btn {
+  flex: none;
+  display: inline-flex;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.copy-btn:hover {
+  background: var(--badge);
+  color: var(--text);
+}
+
+.copy-btn .icon {
+  width: 14px;
+  height: 14px;
 }
 
 .actions {

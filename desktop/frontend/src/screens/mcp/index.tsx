@@ -202,10 +202,10 @@ export default function McpScreen() {
           <table className="table" data-testid="mcp-table">
             <thead>
               <tr>
-                <th scope="col">Name and scope</th>
-                <th scope="col">Server and authentication</th>
+                <th scope="col">Name</th>
+                <th scope="col">Server</th>
                 <th scope="col">State</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -306,7 +306,7 @@ function McpRow({ m, disabled, onShow, onLogin, onLogout, onToggle, onRemove }: 
   const fromEnv = m.source === "env";
   return (
     <tr data-testid="mcp-row" data-name={m.name} data-scope={m.scope} data-approved={m.approved ? "true" : "false"}>
-      <td className="nowrap">
+      <td>
         <strong>
           <Untrusted value={m.name} max={64} />
         </strong>
@@ -336,7 +336,7 @@ function McpRow({ m, disabled, onShow, onLogin, onLogout, onToggle, onRemove }: 
           ))}
         </span>
       </td>
-      <td>
+      <td className="actions-cell">
         <div className="actions">
           {!m.approved ? (
             <button type="button" className="btn small primary" disabled={disabled} onClick={() => onShow(true)} aria-label={`Check and approve ${m.name}`}>

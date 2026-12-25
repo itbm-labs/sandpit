@@ -11,13 +11,13 @@
 // through <Untrusted>.
 
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
+import { Ago } from "../../components/Ago.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
 import type { AppError } from "../../lib/errors.ts";
-import { formatAgo, formatTime } from "../../lib/format.ts";
 import { type api, type SinkHeader, SystemService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import {
@@ -216,7 +216,6 @@ function SinkRow({
   const st = stateText(SinkStateText, sink.state);
   const help = SinkStateText[String(sink.state ?? "")]?.help;
   const detail = [sink.protocol, sink.format].filter((x) => typeof x === "string" && x !== "").join(" · ");
-  const ok = formatAgo(sink.last_success);
   const name = cleanText(sink.name, 64);
   return (
     <tr data-testid="sink-row" data-name={name} data-state={cleanText(sink.state, 32)}>
@@ -237,7 +236,7 @@ function SinkRow({
           <Untrusted value={sink.type} max={32} />
         </span>
         {detail ? (
-          <div className="muted nowrap">
+          <div className="muted">
             <Untrusted value={detail} max={Limits.short} />
           </div>
         ) : null}
@@ -256,12 +255,12 @@ function SinkRow({
       </td>
       <td data-testid="sink-counters">
         <span className="nowrap">{`${counterText(sink.delivered)} sent`}</span>
-        <div className="muted nowrap">{`${counterText(sink.failed)} failed · ${counterText(sink.dropped)} dropped · ${counterText(sink.queued)} queued`}</div>
-      </td>
-      <td className="nowrap" title={formatTime(sink.last_success) || undefined}>
-        {ok || <span className="muted">Never</span>}
+        <div className="muted">{`${counterText(sink.failed)} failed · ${counterText(sink.dropped)} dropped · ${counterText(sink.queued)} queued`}</div>
       </td>
       <td>
+        <Ago value={sink.last_success} empty="Never" />
+      </td>
+      <td className="actions-cell">
         {sinkTakesCredential(sink) ? (
           <div className="actions">
             <button type="button" className="btn small" disabled={disabled} onClick={onCredential} aria-label={`Set the credential of ${name}`}>
@@ -272,7 +271,7 @@ function SinkRow({
             </button>
           </div>
         ) : (
-          <span className="muted nowrap">No credential</span>
+          <div className="actions muted nowrap">No credential</div>
         )}
       </td>
     </tr>
@@ -350,7 +349,7 @@ export function SinksSection() {
       ) : null}
       {!loadError ? (
         <div className="table-wrap">
-          <table className="table" data-testid="sinks-table">
+          <table className="table" data-mid="5" data-testid="sinks-table">
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -358,7 +357,7 @@ export function SinksSection() {
                 <th scope="col">State</th>
                 <th scope="col">Events</th>
                 <th scope="col">Last delivery</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Credential</span>
                 </th>
               </tr>

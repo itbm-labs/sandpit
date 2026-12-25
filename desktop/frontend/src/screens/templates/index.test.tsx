@@ -53,7 +53,10 @@ describe("Templates screen", () => {
     expect(within(templateRow(claude)).getByText("5f1c0d9e7a2b")).toBeTruthy();
     const saved = screen.getAllByTestId("saved-row");
     expect(saved.map((r) => r.dataset.ref)).toEqual(["fix-login:1"]);
-    expect(within(saved[0]).getByTestId("saved-base").textContent).toBe(claude);
+    expect(within(saved[0]).getByTestId("saved-base").textContent).toBe("claude-code:3f1c9a7be204Built on this computer");
+    // The full reference is in the tooltip.
+    expect(within(templateRow(claude)).getByTestId("ref-name").title).toBe(claude);
+    expect(within(templateRow(shell)).getByTestId("ref-name").textContent).toBe("base:1ghcr.io/itbm-labs/sandpit");
     expect(screen.getByText("3 templates, 1 saved template")).toBeTruthy();
     expect(screen.getByTestId("builds-empty")).toBeTruthy();
     expect(mockCalls("TemplateService.List").length).toBe(1);
@@ -291,11 +294,11 @@ describe("Templates screen", () => {
     const select = within(dialog).getByTestId("save-sandbox") as HTMLSelectElement;
     expect(select.value).toBe("sb-7f3a9c");
     expect((within(dialog).getByTestId("save-ref") as HTMLInputElement).value).toBe("claude-sandpit:1");
-    // The sandbox runs: the save must stop it first.
-    const save = within(dialog).getByRole("button", { name: "Save" }) as HTMLButtonElement;
-    expect(save.disabled).toBe(true);
+    // The sandbox runs: the save must stop it first. That is not an error.
+    expect(within(dialog).getByTestId("save-stops").textContent).toContain("Sandpit stops it for the save, then starts it again.");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    const save = within(dialog).getByRole("button", { name: "Stop and save" }) as HTMLButtonElement;
     expect((within(dialog).getByTestId("save-workspace") as HTMLInputElement).disabled).toBe(true);
-    fireEvent.click(within(dialog).getByTestId("save-stop"));
     fireEvent.change(within(dialog).getByTestId("save-exclude"), { target: { value: "~/.cache\n/opt/big\n" } });
     expect(save.disabled).toBe(false);
     fireEvent.click(save);
@@ -305,7 +308,7 @@ describe("Templates screen", () => {
     ]);
     await waitFor(() => expect(screen.getAllByTestId("saved-row").map((r) => r.dataset.ref)).toEqual(["claude-sandpit:1"]));
     // The base is the template of the sandbox.
-    expect(within(screen.getByTestId("saved-row")).getByTestId("saved-base").textContent).toBe("sandpit.invalid/claude-code:3f1c9a7be204");
+    expect(within(screen.getByTestId("saved-row")).getByTestId("saved-base").querySelector("[data-ref]")?.getAttribute("data-ref")).toBe("sandpit.invalid/claude-code:3f1c9a7be204");
     expect(screen.getByTestId("templates-note").textContent).toContain("Saved the sandbox claude-sandpit as claude-sandpit:1");
   });
 
@@ -336,7 +339,7 @@ describe("Templates screen", () => {
     const dialog = await screen.findByTestId("save-dialog");
     fireEvent.change(within(dialog).getByTestId("save-sandbox"), { target: { value: "sb-c4e512" } });
     expect((within(dialog).getByTestId("save-ref") as HTMLInputElement).value).toBe("gemini-docs:1");
-    expect(within(dialog).queryByTestId("save-stop")).toBeNull();
+    expect(within(dialog).queryByTestId("save-stops")).toBeNull();
     const ws = within(dialog).getByTestId("save-workspace") as HTMLInputElement;
     expect(ws.disabled).toBe(false);
     fireEvent.click(ws);

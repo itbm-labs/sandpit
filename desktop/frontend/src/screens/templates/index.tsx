@@ -16,15 +16,17 @@
 
 import { Events } from "@wailsio/runtime";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Ago } from "../../components/Ago.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
+import { RefName } from "../../components/RefName.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, isCode, toAppError } from "../../lib/errors.ts";
 import { EventNames, EventTypes, useEvents } from "../../lib/events.ts";
-import { formatAgo, formatBytes, formatTime, plural } from "../../lib/format.ts";
+import { formatBytes, plural } from "../../lib/format.ts";
 import { onJobEnd, useJobs } from "../../lib/jobs.ts";
 import { type api, type BuildInfo, type BuildRequest, SandboxService, TemplateService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
@@ -390,7 +392,7 @@ export default function TemplatesScreen() {
       <section className="tpl-section" aria-labelledby="tpl-pulled-title">
         <h2 id="tpl-pulled-title">Templates</h2>
         <div className="table-wrap">
-          <table className="table" data-testid="templates-table">
+          <table className="table" data-low="3" data-mid="5" data-testid="templates-table">
             <thead>
               <tr>
                 <th scope="col">Template</th>
@@ -401,7 +403,7 @@ export default function TemplatesScreen() {
                 </th>
                 <th scope="col">Pulled</th>
                 <th scope="col">Use</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -435,7 +437,7 @@ export default function TemplatesScreen() {
         <h2 id="tpl-saved-title">Saved templates</h2>
         <p className="muted">A saved template is a sandbox that you saved. Its base is the template of that sandbox.</p>
         <div className="table-wrap">
-          <table className="table" data-testid="saved-table">
+          <table className="table" data-low="4" data-testid="saved-table">
             <thead>
               <tr>
                 <th scope="col">Template</th>
@@ -445,7 +447,7 @@ export default function TemplatesScreen() {
                 </th>
                 <th scope="col">Saved</th>
                 <th scope="col">Use</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -454,21 +456,17 @@ export default function TemplatesScreen() {
               {saved.map((t) => (
                 <tr key={t.id} data-testid="saved-row" data-ref={cleanText(t.ref, Limits.path)}>
                   <td>
-                    <span className="cell-clip mono">
-                      <Untrusted value={t.ref} max={Limits.path} />
-                    </span>
+                    <RefName value={t.ref} />
                   </td>
-                  <td>
-                    <span className="cell-clip mono" data-testid="saved-base">
-                      <Untrusted value={baseOf(t)} max={Limits.path} />
-                    </span>
+                  <td data-testid="saved-base">
+                    <RefName value={baseOf(t)} label="the reference of the base" />
                   </td>
                   <td className="num nowrap">{formatBytes(t.size_bytes)}</td>
-                  <td className="nowrap" title={formatTime(t.pulled_at)}>
-                    {formatAgo(t.pulled_at) || <span className="muted">-</span>}
+                  <td>
+                    <Ago value={t.pulled_at} />
                   </td>
                   <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>}</td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <RemoveButton t={t} offline={offline} onRemove={() => setDialog({ kind: "remove", template: t })} />
                     </div>
@@ -497,7 +495,7 @@ export default function TemplatesScreen() {
                 <th scope="col">Build</th>
                 <th scope="col">Started</th>
                 <th scope="col">State</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -511,8 +509,8 @@ export default function TemplatesScreen() {
                     <td>
                       <span className="cell-clip mono">{name}</span>
                     </td>
-                    <td className="nowrap" title={formatTime(b.started_at)}>
-                      {formatAgo(b.started_at) || <span className="muted">-</span>}
+                    <td>
+                      <Ago value={b.started_at} />
                     </td>
                     <td>
                       <span className={`badge ${stateBadge[st]}`}>{BuildStateText[st]}</span>
@@ -523,7 +521,7 @@ export default function TemplatesScreen() {
                         </span>
                       ) : null}
                     </td>
-                    <td>
+                    <td className="actions-cell">
                       <div className="actions">
                         <button type="button" className="btn small" onClick={() => void showLog(b.id)} aria-label={`Show the output of ${name}`}>
                           Output
@@ -639,9 +637,7 @@ function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boole
   return (
     <tr data-testid="template-row" data-ref={cleanText(t.ref, Limits.path)}>
       <td>
-        <span className="cell-clip mono">
-          <Untrusted value={t.ref} max={Limits.path} />
-        </span>
+        <RefName value={t.ref} />
       </td>
       <td>
         <Untrusted value={t.agent} max={64} empty="-" />
@@ -650,11 +646,11 @@ function TemplateRow({ t, offline, onRemove }: { t: api.Template; offline: boole
         <Untrusted value={shortDigest(t.digest)} max={12} empty="-" />
       </td>
       <td className="num nowrap">{formatBytes(t.size_bytes)}</td>
-      <td className="nowrap" title={formatTime(t.pulled_at)}>
-        {formatAgo(t.pulled_at) || <span className="muted">-</span>}
+      <td>
+        <Ago value={t.pulled_at} />
       </td>
       <td>{t.in_use ? <span className="badge ok">In use</span> : <span className="muted">Not used</span>}</td>
-      <td>
+      <td className="actions-cell">
         <div className="actions">
           <RemoveButton t={t} offline={offline} onRemove={onRemove} />
         </div>

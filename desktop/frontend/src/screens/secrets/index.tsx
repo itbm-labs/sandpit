@@ -8,6 +8,7 @@
 // no value in its state: the password fields are cleared at once.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Ago } from "../../components/Ago.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
@@ -16,7 +17,6 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventTypes, useEvents } from "../../lib/events.ts";
-import { formatAgo, formatTime } from "../../lib/format.ts";
 import { type api, SandboxService, SecretService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
 import { CustomSecretDialog } from "./CustomSecretDialog.tsx";
@@ -167,14 +167,14 @@ export default function SecretsScreen() {
           gateway puts the real value into the requests to the hosts of the service.
         </p>
         <div className="table-wrap">
-          <table className="table" data-testid="services-table">
+          <table className="table" data-low="2" data-mid="3" data-testid="services-table">
             <thead>
               <tr>
                 <th scope="col">Service</th>
                 <th scope="col">Variables</th>
                 <th scope="col">Hosts</th>
                 <th scope="col">State</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -207,7 +207,7 @@ export default function SecretsScreen() {
       <section className="secrets-section" aria-labelledby="secrets-custom">
         <h2 id="secrets-custom">Custom secrets</h2>
         <div className="table-wrap">
-          <table className="table" data-testid="custom-table">
+          <table className="table" data-low="5" data-mid="4" data-testid="custom-table">
             <thead>
               <tr>
                 <th scope="col">Name</th>
@@ -215,7 +215,7 @@ export default function SecretsScreen() {
                 <th scope="col">Host</th>
                 <th scope="col">Variables</th>
                 <th scope="col">Changed</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -248,10 +248,10 @@ export default function SecretsScreen() {
                       </span>
                     ) : null}
                   </td>
-                  <td className="nowrap" title={formatTime(sec.updated_at)}>
-                    {formatAgo(sec.updated_at) || <span className="muted">-</span>}
-                  </td>
                   <td>
+                    <Ago value={sec.updated_at} />
+                  </td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <button
                         type="button"
@@ -315,7 +315,7 @@ export default function SecretsScreen() {
                   <th scope="col">Sandbox</th>
                   <th scope="col">State</th>
                   <th scope="col">Changed</th>
-                  <th scope="col" className="num">
+                  <th scope="col" className="num actions-cell">
                     <span className="muted">Actions</span>
                   </th>
                 </tr>
@@ -334,10 +334,10 @@ export default function SecretsScreen() {
                     <td>
                       <SecretBadge secret={sec} />
                     </td>
-                    <td className="nowrap" title={formatTime(sec.updated_at)}>
-                      {formatAgo(sec.updated_at) || <span className="muted">-</span>}
-                    </td>
                     <td>
+                      <Ago value={sec.updated_at} />
+                    </td>
+                    <td className="actions-cell">
                       <div className="actions">
                         <button
                           type="button"
@@ -466,7 +466,7 @@ function ServiceRow({ svc, secrets, disabled, onSet, onLogin, onHelper, onRemove
       <td data-testid="service-state">
         {!available ? <span className="muted">Not in this version</span> : sec ? <SecretBadge secret={sec} /> : <span className="muted">Not set</span>}
       </td>
-      <td>
+      <td className="actions-cell">
         <div className="actions">
           <button
             type="button"

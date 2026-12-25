@@ -2,7 +2,7 @@
    Secrets screen. */
 
 .mcp-target {
-  max-width: clamp(140px, 20vw, 320px);
+  max-width: clamp(140px, 26cqi, 420px);
 }
 
 .mcp-sub {

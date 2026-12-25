@@ -15,6 +15,7 @@
 // only as text. The screen never loads the icon of a kit.
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Ago } from "../../components/Ago.tsx";
 import { ConfirmDialog } from "../../components/ConfirmDialog.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Page } from "../../components/Page.tsx";
@@ -23,7 +24,7 @@ import { attempt } from "../../lib/call.ts";
 import { checkDaemon, useDaemon } from "../../lib/daemon.ts";
 import { type AppError, Codes, toAppError } from "../../lib/errors.ts";
 import { EventNames, EventTypes, useEvents } from "../../lib/events.ts";
-import { formatAgo, formatBytes, formatTime, plural } from "../../lib/format.ts";
+import { formatBytes, plural } from "../../lib/format.ts";
 import { acceptedTypes, formatKitLine, kitName, shortType, sortKits } from "../../lib/kits.ts";
 import { type api, type BuildInfo, KitService, type KitGrant, type KitInspection, SandboxService } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
@@ -288,7 +289,7 @@ export default function KitsScreen() {
           A kit adds tools and permissions to a sandbox. A sandbox with kits asks for an approval when the kits need permissions that no grant covers.
         </p>
         <div className="table-wrap">
-          <table className="table" data-testid="kits-table">
+          <table className="table" data-low="2 4" data-mid="5" data-testid="kits-table">
             <thead>
               <tr>
                 <th scope="col">Kit</th>
@@ -299,7 +300,7 @@ export default function KitsScreen() {
                 </th>
                 <th scope="col">Pulled</th>
                 <th scope="col">Use</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -339,13 +340,13 @@ export default function KitsScreen() {
                       </span>
                     </td>
                     <td className="num nowrap">{formatBytes(k.size_bytes)}</td>
-                    <td className="nowrap" title={formatTime(k.pulled_at)}>
-                      {formatAgo(k.pulled_at) || <span className="muted">-</span>}
+                    <td>
+                      <Ago value={k.pulled_at} />
                     </td>
                     <td>
                       <InUse inUse={k.in_use} />
                     </td>
-                    <td>
+                    <td className="actions-cell">
                       <div className="actions">
                         <button
                           type="button"
@@ -407,14 +408,14 @@ export default function KitsScreen() {
           ask again. Revoke a grant to be asked again.
         </p>
         <div className="table-wrap">
-          <table className="table" data-testid="grants-table">
+          <table className="table" data-mid="2" data-testid="grants-table">
             <thead>
               <tr>
                 <th scope="col">Kits</th>
                 <th scope="col">Approved</th>
                 <th scope="col">Turned off</th>
                 <th scope="col">Permissions</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -427,8 +428,8 @@ export default function KitsScreen() {
                       <Untrusted value={g.identity} max={Limits.path} />
                     </span>
                   </td>
-                  <td className="nowrap" title={formatTime(g.approved_at)}>
-                    {formatAgo(g.approved_at) || <span className="muted">-</span>}
+                  <td>
+                    <Ago value={g.approved_at} />
                   </td>
                   <td>
                     <span className="mono">
@@ -451,7 +452,7 @@ export default function KitsScreen() {
                       </details>
                     )}
                   </td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <button
                         type="button"
@@ -485,7 +486,7 @@ export default function KitsScreen() {
           gets it again.
         </p>
         <div className="table-wrap">
-          <table className="table" data-testid="volumes-table">
+          <table className="table" data-low="4" data-mid="3" data-testid="volumes-table">
             <thead>
               <tr>
                 <th scope="col">Volume</th>
@@ -496,7 +497,7 @@ export default function KitsScreen() {
                   Used
                 </th>
                 <th scope="col">Use</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -525,7 +526,7 @@ export default function KitsScreen() {
                   <td>
                     <InUse inUse={v.in_use} />
                   </td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <button
                         type="button"
@@ -557,7 +558,7 @@ export default function KitsScreen() {
         <h2 id="mounts-title">Host folders</h2>
         <p className="muted">A kit can ask for a folder on this computer (host-mount@1). The daemon makes the folder and keeps it for the kit.</p>
         <div className="table-wrap">
-          <table className="table" data-testid="mounts-table">
+          <table className="table" data-low="3" data-mid="4" data-testid="mounts-table">
             <thead>
               <tr>
                 <th scope="col">Guest path</th>
@@ -567,7 +568,7 @@ export default function KitsScreen() {
                   Size
                 </th>
                 <th scope="col">Use</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -594,7 +595,7 @@ export default function KitsScreen() {
                   <td>
                     <InUse inUse={m.in_use} />
                   </td>
-                  <td>
+                  <td className="actions-cell">
                     <div className="actions">
                       <button
                         type="button"
@@ -632,7 +633,7 @@ export default function KitsScreen() {
                 <th scope="col">Build</th>
                 <th scope="col">Started</th>
                 <th scope="col">State</th>
-                <th scope="col" className="num">
+                <th scope="col" className="num actions-cell">
                   <span className="muted">Actions</span>
                 </th>
               </tr>
@@ -646,8 +647,8 @@ export default function KitsScreen() {
                     <td>
                       <span className="cell-clip mono">{name}</span>
                     </td>
-                    <td className="nowrap" title={formatTime(b.started_at)}>
-                      {formatAgo(b.started_at) || <span className="muted">-</span>}
+                    <td>
+                      <Ago value={b.started_at} />
                     </td>
                     <td>
                       <span className={`badge ${stateBadge[st]}`}>{BuildStateText[st]}</span>
@@ -658,7 +659,7 @@ export default function KitsScreen() {
                         </span>
                       ) : null}
                     </td>
-                    <td>
+                    <td className="actions-cell">
                       <div className="actions">
                         <button type="button" className="btn small" onClick={() => void builds.showLog(b.id)} aria-label={`Show the output of ${name}`}>
                           Output

@@ -23,7 +23,7 @@ export function columnsFor(width: number): SortKey[] {
         return width >= 860;
       case "cpu":
       case "memory":
-        return width >= 780;
+        return width >= 800;
       case "folder":
         return width >= 670;
       default:
