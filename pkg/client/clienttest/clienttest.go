@@ -1082,7 +1082,12 @@ func (s *Server) GetPolicyLog(w http.ResponseWriter, _ *http.Request, params api
 		}
 		out = append(out, rec)
 	}
-	writeJSON(w, http.StatusOK, out)
+	// As in the daemon, 0 is the default, and the newest records win.
+	limit := 100
+	if params.Limit != nil && *params.Limit > 0 {
+		limit = min(*params.Limit, 10000)
+	}
+	writeJSON(w, http.StatusOK, out[max(0, len(out)-limit):])
 }
 
 // ListPolicyConnections implements api.ServerInterface.

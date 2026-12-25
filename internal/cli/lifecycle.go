@@ -686,6 +686,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 			return nil, err
 		}
 	}
+	a.started = sb.CreatedAt
 	a.showWarnings(sb)
 	if sb.Clone != nil {
 		a.cloneNotes(sb)
@@ -744,6 +745,9 @@ func (a *app) ensureRunning(ctx context.Context, c *client.Client, sb *api.Sandb
 		} else if sb, err = c.GetSandbox(ctx, sb.Name); err != nil {
 			return nil, err
 		}
+		if sb.StartedAt != nil {
+			a.started = *sb.StartedAt
+		}
 		a.warnFailedPorts(sb)
 	}
 	if sb.State != api.SandboxStateRunning {
@@ -782,6 +786,7 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if cols, rows, err := a.term.Size(); err == nil {
 		req.Cols, req.Rows = &cols, &rows
 	}
+	blocks := a.watchBlocks(ctx, c, sb)
 	x, err := c.CreateExec(ctx, sb.Name, req)
 	if err != nil {
 		return err
@@ -795,6 +800,9 @@ func (a *app) attachAgent(ctx context.Context, c *client.Client, sb *api.Sandbox
 	if sb.Mode == api.Review && (err == nil || errors.As(err, &ex)) {
 		// The attach ended: the agent exited, or the user detached.
 		a.reviewHint(ctx, c, sb.Name)
+	}
+	if err == nil || errors.As(err, &ex) {
+		blocks.report()
 	}
 	return err
 }

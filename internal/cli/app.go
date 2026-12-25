@@ -98,6 +98,10 @@ type app struct {
 	hosts *hostcreds.Store
 	// tgt is the daemon of c.
 	tgt target
+	// started is the time at which this command made or started the sandbox,
+	// on the clock of the daemon. It is zero when the sandbox ran before
+	// (see blockWatch).
+	started time.Time
 }
 
 func newApp(d Deps) *app {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -325,7 +326,7 @@ func (a *app) policyCheckCmd() *cobra.Command {
 
 // parseSince reads an RFC 3339 time or a duration before now.
 func parseSince(s string, now time.Time) (time.Time, error) {
-	if d, err := time.ParseDuration(s); err == nil {
+	if d, err := parseDays(s); err == nil {
 		if d < 0 {
 			d = -d
 		}
@@ -336,7 +337,7 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 			return t, nil
 		}
 	}
-	return time.Time{}, fmt.Errorf("bad --since %q: use a duration such as 10m, or a time such as 2026-11-28T10:00:00Z", s)
+	return time.Time{}, fmt.Errorf("bad --since %q: use a duration such as 10m or 2d, or a time such as 2026-11-28T10:00:00Z", s)
 }
 
 func recordKey(r api.NetworkRecord) string {
@@ -350,13 +351,24 @@ func (a *app) policyLogCmd() *cobra.Command {
 		decision       string
 		limit          int
 		format         string
+		dest, rule     string
+		summary, wide  bool
 	)
 	cmd := &cobra.Command{
 		Use:   "log",
 		Short: "Show network decisions",
 		Long: `Log shows the network decision records, newest last. With --follow, it
 waits for new records. With --format json, each record is one JSON object;
---follow writes one object on each line.
+--follow writes one object on each line. TIME has the date when the record is
+of another day.
+
+With --summary, log counts the records with the same sandbox, decision,
+destination and rule, and gives the commands that allow the denied
+destinations. It reads the newest 10000 records, unless --limit gives another
+number.
+
+With --limit 0, log shows no records of the history. Use it with --follow to
+see only new records. An allowed connection gets its record after its end.
 
 A record of a request to the MCP gateway has the MCP server and the tool in
 TOOL, as SCOPE/NAME:TOOL. DETAILS has the MCP method, for example
@@ -367,7 +379,9 @@ With --format ocsf, each record is one OCSF 1.10.0 record on one line, for a
 SIEM. The records are the same as GET /v1/policy/log/ocsf gives. See
 docs/network-policy.md for the mapping.`,
 		Example: `  sandpit policy log --sandbox claude-my-app --decision deny
-  sandpit policy log --follow --format json
+  sandpit policy log --summary --decision deny --since 1d
+  sandpit policy log --dest '*.example.com' --wide
+  sandpit policy log --follow --limit 0
   sandpit policy log --format ocsf --limit 100000 > decisions.ocsf.jsonl`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -409,13 +423,43 @@ docs/network-policy.md for the mapping.`,
 				}
 				params.Limit = &limit
 			}
+			filter, dest, err := newLogFilter(dest, rule)
+			if err != nil {
+				return usagef(cmd, "%v", err)
+			}
+			if dest != "" {
+				params.Host = &dest
+			}
+			if filter.rule != "" {
+				params.Rule = &filter.rule
+			}
+			// For the daemon, the limit 0 means its default. So with
+			// --limit 0, the CLI asks for one record and does not show it.
+			noHistory := params.Limit != nil && limit == 0
+			if noHistory {
+				params.Limit = ptr(1)
+			}
+			if summary {
+				if follow || ocsfOut || wide {
+					return usagef(cmd, "--summary does not work with --follow, --wide or --format ocsf")
+				}
+				if params.Limit == nil {
+					params.Limit = ptr(maxLogRecords)
+				}
+			}
+			if wide && ocsfOut {
+				return usagef(cmd, "--wide does not work with --format ocsf")
+			}
 			c, err := a.client()
 			if err != nil {
 				return err
 			}
 			ctx := cmd.Context()
 			if ocsfOut {
-				return a.policyLogOCSF(ctx, c, params, limit, follow)
+				if noHistory {
+					limit = 1
+				}
+				return a.policyLogOCSF(ctx, c, params, limit, follow, &ocsfHistory{filter: filter, skip: noHistory})
 			}
 			var stream *client.EventStream
 			if follow {
@@ -438,7 +482,17 @@ docs/network-policy.md for the mapping.`,
 			if err != nil {
 				return err
 			}
-			p := a.recordPrinter(follow)
+			records = slices.DeleteFunc(records, func(r api.NetworkRecord) bool { return !filter.record(r) })
+			if len(records) == 0 {
+				a.warnNoSandbox(ctx, c, sandbox)
+			}
+			if noHistory {
+				records = nil
+			}
+			if summary {
+				return a.printLogSummary(records)
+			}
+			p := a.recordPrinter(follow, wide)
 			seen := map[string]bool{}
 			var last time.Time
 			for _, r := range records {
@@ -468,7 +522,7 @@ docs/network-policy.md for the mapping.`,
 				if r.Time.Before(last) || (r.Time.Equal(last) && seen[recordKey(r)]) {
 					continue
 				}
-				if params.Decision != nil && string(r.Decision) != string(*params.Decision) {
+				if params.Decision != nil && string(r.Decision) != string(*params.Decision) || !filter.record(r) {
 					continue
 				}
 				p.print(r)
@@ -478,9 +532,13 @@ docs/network-policy.md for the mapping.`,
 	}
 	cmd.Flags().BoolVarP(&follow, "follow", "f", false, "wait for new records")
 	cmd.Flags().StringVar(&sandbox, "sandbox", "", "show only the records of this sandbox")
-	cmd.Flags().StringVar(&since, "since", "", "show records after this time (2026-11-28T10:00:00Z) or duration (10m)")
+	cmd.Flags().StringVar(&since, "since", "", "show records after this time (2026-11-28T10:00:00Z) or duration (10m, 2d)")
+	cmd.Flags().StringVar(&dest, "dest", "", "show only the records of this host pattern, IP address or range, for example '*.example.com' or example.com:443")
+	cmd.Flags().StringVar(&rule, "rule", "", "show only the records of this rule ID, for example preset:default-deny")
+	cmd.Flags().BoolVar(&summary, "summary", false, "count the records for each destination and rule")
+	cmd.Flags().BoolVar(&wide, "wide", false, "also show the IP address, the bytes and the duration")
 	cmd.Flags().StringVar(&decision, "decision", "", "show only allow or deny records")
-	cmd.Flags().IntVar(&limit, "limit", 100, "the most records of the history to show")
+	cmd.Flags().IntVar(&limit, "limit", 100, "the most records of the history to show (0: none)")
 	cmd.Flags().StringVar(&format, "format", "table", "output format: table, json or ocsf")
 	return cmd
 }
@@ -490,8 +548,8 @@ docs/network-policy.md for the mapping.`,
 // stream. The stream opens first, so that no record is lost between the
 // history and the stream, and a record of the history that comes again
 // from the stream is not shown two times.
-func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPolicyLogParams, limit int, follow bool) error {
-	op := &api.GetPolicyLogOCSFParams{Sandbox: p.Sandbox, Since: p.Since, Limit: &limit}
+func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPolicyLogParams, limit int, follow bool, h *ocsfHistory) error {
+	op := &api.GetPolicyLogOCSFParams{Sandbox: p.Sandbox, Since: p.Since, Limit: &limit, Host: p.Host, Rule: p.Rule}
 	var wantAction int
 	if p.Decision != nil {
 		d := api.GetPolicyLogOCSFParamsDecision(*p.Decision)
@@ -522,8 +580,11 @@ func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPol
 		return err
 	}
 	w := &ocsfLines{a: a}
-	err = readOCSFLines(rc, w.history)
+	err = readOCSFLines(rc, h.lines(w.history))
 	rc.Close()
+	if h.records == 0 && err == nil {
+		a.warnNoSandbox(ctx, c, str(p.Sandbox))
+	}
 	if err != nil || !follow {
 		return err
 	}
@@ -535,7 +596,7 @@ func (a *app) policyLogOCSF(ctx context.Context, c *client.Client, p *api.GetPol
 			}
 			return err
 		}
-		if wantAction != 0 && ocsfAction(raw) != wantAction {
+		if wantAction != 0 && ocsfAction(raw) != wantAction || !h.filter.ocsf(raw) {
 			continue
 		}
 		if err := w.write(raw); err != nil {
@@ -558,14 +619,19 @@ func recordFromEvent(ev api.Event) (api.NetworkRecord, bool) {
 type recordPrinter struct {
 	a      *app
 	stream bool
+	wide   bool
 	list   []api.NetworkRecord
 	t      *table
 }
 
-func (a *app) recordPrinter(stream bool) *recordPrinter {
-	p := &recordPrinter{a: a, stream: stream, list: []api.NetworkRecord{}}
+func (a *app) recordPrinter(stream, wide bool) *recordPrinter {
+	p := &recordPrinter{a: a, stream: stream, wide: wide, list: []api.NetworkRecord{}}
 	if !a.jsonOut() {
-		p.t = newTable(a.out, "TIME", "SANDBOX", "DECISION", "HOST", "PORT", "PATH", "RULE", "TOOL", "DETAILS")
+		cols := []string{"TIME", "SANDBOX", "DECISION", "HOST", "PORT", "PATH", "RULE", "TOOL"}
+		if wide {
+			cols = append(cols, "IP", "SENT", "RECEIVED", "DURATION")
+		}
+		p.t = newTable(a.out, append(cols, "DETAILS")...)
 	}
 	return p
 }
@@ -578,10 +644,6 @@ func (p *recordPrinter) print(r api.NetworkRecord) {
 			p.list = append(p.list, r)
 		}
 		return
-	}
-	host := r.Host
-	if host == "" {
-		host = str(r.Ip)
 	}
 	var details []string
 	if m := str(r.Method); m != "" {
@@ -604,8 +666,11 @@ func (p *recordPrinter) print(r api.NetworkRecord) {
 	if reason := str(r.Reason); reason != "" && r.Decision == api.NetworkRecordDecisionDeny {
 		details = append(details, reason)
 	}
-	p.t.row(r.Time.Local().Format("15:04:05"), r.Sandbox, string(r.Decision), host, strconv.Itoa(r.Port), string(r.PathType), r.RuleId,
-		mcpRecordTool(r), oneLine(strings.Join(details, "; ")))
+	row := []string{recordTime(r.Time, time.Now()), r.Sandbox, string(r.Decision), recordHost(r), strconv.Itoa(r.Port), string(r.PathType), r.RuleId, mcpRecordTool(r)}
+	if p.wide {
+		row = append(row, str(r.Ip), optSize(r.BytesSent), optSize(r.BytesReceived), optDuration(r.DurationMs))
+	}
+	p.t.row(append(row, oneLine(strings.Join(details, "; ")))...)
 }
 
 func (p *recordPrinter) done() error {
