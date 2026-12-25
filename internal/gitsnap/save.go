@@ -38,7 +38,10 @@ const (
 	// maxExclude is the largest info/exclude file that a Save copies.
 	maxExclude = 1 << 20
 	// maxMessage is the longest commit message of the store.
-	maxMessage = 16 << 20
+	maxMessage = 64 << 20
+	// maxIgnored is the largest number of ignored paths that a Save reads.
+	// A folder that Git ignores is one path.
+	maxIgnored = 500_000
 	// changeTries is the number of times that a Save reads a file that
 	// changes.
 	changeTries = 3
@@ -57,6 +60,8 @@ const (
 	SkipSpecial    = "not a file, a folder or a symbolic link"
 	SkipChanging   = "a file that changed during the copy"
 	SkipName       = "a name that this computer does not allow"
+	SkipLimit      = "no more space in the copy"
+	SkipIgnored    = "Git ignores it"
 )
 
 // SaveOptions are the options of Save.
@@ -68,6 +73,18 @@ type SaveOptions struct {
 	MaxFileBytes int64
 	// Exclude are relative slash paths of folders that the copy leaves out.
 	Exclude []string
+	// Include are relative slash paths that the copy has also when Git
+	// ignores them. A path with no file is only in the description, so that
+	// a restore deletes a file that comes later. The limits never stop a
+	// Save because of these paths: the copy leaves out the files that do
+	// not fit.
+	Include []string
+	// With is the name of a copy that the caller compares with the new copy
+	// or restores after it, or "". The new copy also has the files at the
+	// Include paths of that copy. It does not have the files that Git
+	// ignored at the time of that copy, because a restore does not touch
+	// them.
+	With string
 	// Progress gets the number of files and bytes that Save read until now.
 	Progress func(files int, bytes int64)
 }
@@ -96,10 +113,24 @@ type Snapshot struct {
 	// NoIndex tells that Save could not read the index of the user, so a
 	// file that Git tracks and also ignores is not in the copy.
 	NoIndex bool `json:"no_index,omitempty"`
+	// Ignored are the files and the folders that Git ignored. A folder ends
+	// with "/". IgnoredMore tells that there were too many for the list.
+	Ignored     []rawPath `json:"ignored,omitempty"`
+	IgnoredMore bool      `json:"ignored_more,omitempty"`
+	// Included are the paths of SaveOptions.Include that Git ignored or
+	// that had no file.
+	Included []rawPath `json:"included,omitempty"`
+	// IncludedMore tells that there were too many for the list.
+	IncludedMore bool `json:"included_more,omitempty"`
+	// Modes are the permission bits, or nil on Windows.
+	Modes *fileModes `json:"modes,omitempty"`
 
 	// keys are the states of the files that Save read. Only the Snapshot of
 	// Save has them.
 	keys map[string]fileKey
+	// left, ignored and included are the data of Missing.
+	left              map[string]string
+	ignored, included pathSet
 }
 
 // fileKey is the state of a file for a check of a later change.
@@ -131,7 +162,11 @@ func (s *Store) Save(ctx context.Context, name, dir string, o SaveOptions) (*Sna
 	if err != nil {
 		return nil, err
 	}
-	sv := &saver{s: s, ctx: ctx, o: o, snap: snap, dirs: dirCache{root: root}, old: s.readCache(ctx)}
+	paths, include, err := s.selectPaths(ctx, snap, paths, o)
+	if err != nil {
+		return nil, err
+	}
+	sv := &saver{s: s, ctx: ctx, o: o, snap: snap, dirs: dirCache{root: root, modes: map[string]fs.FileMode{}}, old: s.readCache(ctx)}
 	defer sv.dirs.close()
 	if err := sv.start(); err != nil {
 		return nil, err
@@ -142,6 +177,19 @@ func (s *Store) Save(ctx context.Context, name, dir string, o SaveOptions) (*Sna
 			return nil, sv.fail(err)
 		}
 	}
+	sv.extra = true
+	for _, p := range include {
+		if snap.Files >= o.MaxFiles {
+			snap.skip(p, SkipLimit)
+			continue
+		}
+		if err := sv.add(p); errors.Is(err, ErrTooLarge) {
+			snap.skip(p, SkipLimit)
+		} else if err != nil {
+			return nil, sv.fail(err)
+		}
+	}
+	snap.Modes = newModes(snap.keys, sv.dirs.modes)
 	if err := sv.commit(refPrefix + name); err != nil {
 		return nil, err
 	}
@@ -164,7 +212,66 @@ func (n *Snapshot) skip(p, reason string) {
 	n.Skipped = append(n.Skipped, sk)
 }
 
-// list returns the relative slash paths of the files to copy, sorted.
+// selectPaths takes the paths that the copy o.With ignored out of paths,
+// and returns the paths of o.Include that are not in paths. It writes both to
+// the description of the new copy.
+func (s *Store) selectPaths(ctx context.Context, snap *Snapshot, paths []string, o SaveOptions) (list, include []string, err error) {
+	include = o.Include
+	if o.With != "" {
+		with, err := s.Load(ctx, o.With)
+		if err != nil {
+			return nil, nil, err
+		}
+		ignored, included := newPathSet(with.Ignored), newPathSet(with.Included)
+		used := pathSet{}
+		paths = slices.DeleteFunc(paths, func(p string) bool {
+			p = strings.TrimSuffix(p, "/")
+			if included[p] {
+				return false
+			}
+			q := ignored.find(p)
+			if q != "" {
+				used[q] = true
+			}
+			return q != ""
+		})
+		for _, p := range with.Ignored {
+			if used[strings.TrimSuffix(string(p), "/")] {
+				snap.Ignored = append(snap.Ignored, p)
+			}
+		}
+		slices.Sort(snap.Ignored)
+		snap.Ignored = slices.Compact(snap.Ignored)
+		include = slices.Clone(include)
+		for _, p := range with.Included {
+			include = append(include, string(p))
+		}
+	}
+	var more bool
+	snap.Ignored, more = capPaths(snap.Ignored)
+	snap.IgnoredMore = snap.IgnoredMore || more
+	have := make(pathSet, len(paths))
+	for _, p := range paths {
+		have[strings.TrimSuffix(p, "/")] = true
+	}
+	var add []rawPath
+	for _, p := range include {
+		if validPath(p) && len(p) <= maxPath && !have[p] && !excluded(p, o.Exclude) {
+			have[p] = true
+			add = append(add, rawPath(p))
+		}
+	}
+	slices.Sort(add)
+	snap.Included, snap.IncludedMore = capPaths(add)
+	include = make([]string, len(snap.Included))
+	for i, p := range snap.Included {
+		include[i] = string(p)
+	}
+	return paths, include, nil
+}
+
+// list returns the relative slash paths of the files to copy, sorted. It
+// writes the ignored paths to snap.
 func (s *Store) list(ctx context.Context, dir string, snap *Snapshot, o SaveOptions) ([]string, error) {
 	top, index := dir, ""
 	exclude := []byte{}
@@ -194,27 +301,54 @@ func (s *Store) list(ctx context.Context, dir string, snap *Snapshot, o SaveOpti
 	if err := os.WriteFile(filepath.Join(s.dir, "info", "exclude"), exclude, 0o600); err != nil {
 		return nil, err
 	}
-	paths, err := s.lsFiles(ctx, dir, top, index, o.MaxFiles)
+	ls := lister{s: s, dir: dir, top: top, index: index, excludes: workspace.UserExcludes(ctx), limit: o.MaxFiles}
+	paths, err := ls.files(ctx, "--cached", "--others")
 	if err != nil && index != "" && ctx.Err() == nil && !errors.Is(err, ErrTooLarge) {
 		// The private repository cannot read this index, for example a split
 		// index or the index of a repository with SHA-256.
 		snap.NoIndex = true
-		paths, err = s.lsFiles(ctx, dir, top, "", o.MaxFiles)
+		ls.index = ""
+		paths, err = ls.files(ctx, "--cached", "--others")
 	}
-	return paths, err
+	if err != nil {
+		return nil, err
+	}
+	ls.limit = maxIgnored
+	ignored, err := ls.files(ctx, "--others", "--ignored", "--directory")
+	if errors.Is(err, ErrTooLarge) {
+		snap.IgnoredMore = true
+	} else if err != nil {
+		return nil, err
+	}
+	snap.Ignored = ignoredPaths(ignored)
+	return paths, nil
 }
 
-// lsFiles lists the files of dir that the index has and the files that Git
-// does not ignore.
-func (s *Store) lsFiles(ctx context.Context, dir, top, index string, limit int) ([]string, error) {
+// lister lists files of the workspace with "git ls-files".
+type lister struct {
+	s *Store
+	// dir is the workspace, top is the top folder of its work tree, and
+	// index is a copy of the index of the user, or "".
+	dir, top, index string
+	// excludes is the file with the ignore patterns of the user for all
+	// repositories, or "".
+	excludes string
+	// limit is the largest number of paths.
+	limit int
+}
+
+// files lists the files of the kinds args.
+func (l *lister) files(ctx context.Context, args ...string) ([]string, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	index := l.index
 	if index == "" {
-		index = filepath.Join(s.dir, "index-none")
+		index = filepath.Join(l.s.dir, "index-none")
 	}
-	cmd := s.command(ctx, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-	cmd.Dir = dir
-	cmd.Env = append(cmd.Env, "GIT_WORK_TREE="+top, "GIT_INDEX_FILE="+index)
+	// An empty value turns off the file $XDG_CONFIG_HOME/git/ignore.
+	cmd := l.s.command(ctx, append([]string{"-c", "core.excludesFile=" + l.excludes, "ls-files", "-z", "--exclude-standard"}, args...)...)
+	cmd.Dir = l.dir
+	cmd.Env = append(cmd.Env, "GIT_WORK_TREE="+l.top, "GIT_INDEX_FILE="+index)
 	stderr := capBuffer{limit: 4 << 10}
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
@@ -224,21 +358,22 @@ func (s *Store) lsFiles(ctx context.Context, dir, top, index string, limit int) 
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	paths, rerr := readPaths(out, limit)
+	paths, rerr := readPaths(out, l.limit)
 	if rerr != nil {
 		cancel()
 	}
 	if err := cmd.Wait(); rerr == nil && err != nil {
 		return nil, gitError(ctx, "ls-files", err, stderr.String())
 	}
-	if rerr != nil {
+	if rerr != nil && !errors.Is(rerr, ErrTooLarge) {
 		return nil, rerr
 	}
 	slices.Sort(paths)
-	return slices.Compact(paths), nil
+	return slices.Compact(paths), rerr
 }
 
-// readPaths reads paths that end with a zero byte.
+// readPaths reads paths that end with a zero byte. With the error
+// ErrTooLarge, it also returns the first limit paths.
 func readPaths(r io.Reader, limit int) ([]string, error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	var out []string
@@ -251,7 +386,7 @@ func readPaths(r io.Reader, limit int) ([]string, error) {
 			return nil, err
 		}
 		if len(out) >= limit {
-			return nil, fmt.Errorf("%w: it has more than %d files", ErrTooLarge, limit)
+			return out, fmt.Errorf("%w: it has more than %d files", ErrTooLarge, limit)
 		}
 		if p != "" {
 			out = append(out, p)
@@ -390,6 +525,8 @@ type saver struct {
 	done   bool
 	marks  int
 	buf    []byte
+	// extra tells that the path is one of SaveOptions.Include.
+	extra bool
 	// files are the "M" lines of the commit.
 	files bytes.Buffer
 }
@@ -490,6 +627,9 @@ func (sv *saver) add(p string) error {
 		return nil
 	case fi.IsDir():
 		// The index has a submodule at p, or a file that is now a folder.
+		if sv.extra {
+			return nil
+		}
 		if _, err := r.Lstat(name + "/.git"); err == nil {
 			sv.snap.skip(p, SkipRepository)
 		}
@@ -611,11 +751,11 @@ func fileMode(fi fs.FileInfo) string {
 
 // keep adds the file to the commit. ref is a mark or an object ID.
 func (sv *saver) keep(p, mode, ref string, size int64, fi fs.FileInfo) error {
-	sv.snap.Files++
-	sv.snap.Bytes += size
-	if sv.snap.Bytes > sv.o.MaxBytes {
+	if sv.snap.Bytes+size > sv.o.MaxBytes {
 		return tooManyBytes(sv.o.MaxBytes)
 	}
+	sv.snap.Files++
+	sv.snap.Bytes += size
 	sv.snap.keys[p], _ = keyOf(fi)
 	fmt.Fprintf(&sv.files, "M %s %s %s\n", mode, ref, quotePath(p))
 	if sv.o.Progress != nil && sv.snap.Files%256 == 0 {
@@ -645,10 +785,14 @@ func quotePath(p string) string {
 
 // commit writes the commit and ends fast-import.
 func (sv *saver) commit(ref string) error {
-	msg, err := json.Marshal(sv.snap)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	err := enc.Encode(sv.snap)
 	if err != nil {
 		return err
 	}
+	msg := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
 	if len(msg) > maxMessage {
 		return fmt.Errorf("%w: the copy cannot have %d of its paths", ErrTooLarge, len(sv.snap.Skipped))
 	}
@@ -730,6 +874,9 @@ type dirCache struct {
 	root *os.Root
 	path string
 	r    *os.Root
+	// modes gets the mode of each folder that open opened, when it is not
+	// nil.
+	modes map[string]fs.FileMode
 }
 
 func (dc *dirCache) open(dir string) (*os.Root, error) {
@@ -740,9 +887,9 @@ func (dc *dirCache) open(dir string) (*os.Root, error) {
 		return dc.r, nil
 	}
 	dc.close()
-	cur := dc.root
+	cur, n := dc.root, 0
 	for el := range strings.SplitSeq(dir, "/") {
-		next, err := openDir(cur, el)
+		next, mode, err := openDir(cur, el)
 		if cur != dc.root {
 			cur.Close()
 		}
@@ -750,6 +897,10 @@ func (dc *dirCache) open(dir string) (*os.Root, error) {
 			return nil, err
 		}
 		cur = next
+		if n += len(el); dc.modes != nil {
+			dc.modes[dir[:n]] = mode
+		}
+		n++
 	}
 	dc.path, dc.r = dir, cur
 	return cur, nil
@@ -762,34 +913,34 @@ func (dc *dirCache) close() {
 	}
 }
 
-// openDir opens the folder name of r. The error is errNoDir when name is not
-// a real folder, or changes while openDir opens it.
-func openDir(r *os.Root, name string) (*os.Root, error) {
+// openDir opens the folder name of r, and returns its mode too. The error is
+// errNoDir when name is not a real folder, or changes while openDir opens it.
+func openDir(r *os.Root, name string) (*os.Root, fs.FileMode, error) {
 	fi, err := r.Lstat(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errNoDir
+		return nil, 0, errNoDir
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !fi.IsDir() {
-		return nil, errNoDir
+		return nil, 0, errNoDir
 	}
 	sub, err := r.OpenRoot(name)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, errNoDir
+		return nil, 0, errNoDir
 	}
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	cur, err := sub.Stat(".")
 	if err != nil {
 		sub.Close()
-		return nil, err
+		return nil, 0, err
 	}
 	if !os.SameFile(fi, cur) {
 		sub.Close()
-		return nil, errNoDir
+		return nil, 0, errNoDir
 	}
-	return sub, nil
+	return sub, cur.Mode(), nil
 }

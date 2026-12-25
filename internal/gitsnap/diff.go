@@ -7,9 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 )
+
+// maxExcludeArgs limits the size of the paths that Patch leaves out: they are
+// arguments of the git command.
+const maxExcludeArgs = 256 << 10
 
 // ErrPatchLimit tells that a patch is larger than the limit of the caller.
 var ErrPatchLimit = errors.New("the patch is too large")
@@ -55,17 +60,57 @@ func (s *Store) Load(ctx context.Context, name string) (*Snapshot, error) {
 }
 
 // Changes compares the copies from and to, and returns at most limit
-// changes, sorted by path. more tells that there are others.
+// changes, sorted by path. more tells that there are others. It leaves out
+// a file that only one copy has because of SaveOptions.Include: the other
+// copy cannot tell if the file was there.
 func (s *Store) Changes(ctx context.Context, from, to string, limit int) (list []Change, more bool, err error) {
-	a, err := s.resolve(ctx, from)
+	c, err := s.compare(ctx, from, to)
 	if err != nil {
 		return nil, false, err
 	}
-	b, err := s.resolve(ctx, to)
-	if err != nil {
+	if len(c.added) == 0 && len(c.deleted) == 0 {
+		return s.changes(ctx, c.from, c.to, limit, true)
+	}
+	if list, _, err = s.changes(ctx, c.from, c.to, 0, true); err != nil {
 		return nil, false, err
 	}
-	return s.changes(ctx, a, b, limit, true)
+	list = slices.DeleteFunc(list, c.unknown)
+	if limit > 0 && len(list) > limit {
+		list, more = list[:limit], true
+	}
+	return list, more, nil
+}
+
+// comparison is a comparison of the commits from and to.
+type comparison struct {
+	from, to string
+	// added and deleted are the paths of SaveOptions.Include that only the
+	// copy to or only the copy from has.
+	added, deleted pathSet
+}
+
+func (s *Store) compare(ctx context.Context, from, to string) (*comparison, error) {
+	a, err := s.Load(ctx, from)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.Load(ctx, to)
+	if err != nil {
+		return nil, err
+	}
+	c := &comparison{from: a.Commit, to: b.Commit, added: newPathSet(b.Included), deleted: newPathSet(a.Included)}
+	for p := range c.added {
+		if c.deleted[p] {
+			delete(c.added, p)
+			delete(c.deleted, p)
+		}
+	}
+	return c, nil
+}
+
+// unknown tells if the change is only a path that one copy did not look at.
+func (c *comparison) unknown(ch Change) bool {
+	return ch.Status == 'A' && c.added[ch.Path] || ch.Status == 'D' && c.deleted[ch.Path]
 }
 
 // changes compares two commits. stat also counts the lines. limit 0 means
@@ -180,19 +225,33 @@ func parseRaw(s string) (c Change, ok bool) {
 
 // Patch writes the difference between the copies from and to in the format
 // of "git diff" to w, at most limit bytes. The error is ErrPatchLimit when
-// there is more. The patch is data of the guest.
+// there is more. It has the files of Changes. The patch is data of the guest.
 func (s *Store) Patch(ctx context.Context, from, to string, w io.Writer, limit int64) error {
-	a, err := s.resolve(ctx, from)
+	c, err := s.compare(ctx, from, to)
 	if err != nil {
 		return err
 	}
-	b, err := s.resolve(ctx, to)
-	if err != nil {
-		return err
+	args := []string{"diff-tree", "-r", "-p", "--full-index", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", c.from, c.to}
+	if len(c.added) > 0 || len(c.deleted) > 0 {
+		list, _, err := s.changes(ctx, c.from, c.to, 0, false)
+		if err != nil {
+			return err
+		}
+		size := 0
+		args = append(args, "--", ".")
+		for _, ch := range list {
+			if c.unknown(ch) {
+				size += len(ch.Path) + 32
+				args = append(args, ":(top,exclude,literal)"+ch.Path)
+			}
+		}
+		if size > maxExcludeArgs {
+			return ErrPatchLimit
+		}
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd := s.command(ctx, "diff-tree", "-r", "-p", "--full-index", "--binary", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", a, b)
+	cmd := s.command(ctx, args...)
 	stderr := capBuffer{limit: 4 << 10}
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()

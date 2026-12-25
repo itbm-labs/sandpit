@@ -27,6 +27,7 @@ const (
 	ConflictExists  = "a file that no checkpoint has is at this path"
 	ConflictFolder  = "a folder of the path is not a folder"
 	ConflictLeftOut = "the checkpoint does not have this path"
+	ConflictIgnored = "Git ignored this path at the time of the checkpoint"
 )
 
 // tempPrefix starts the names of the temporary files of Restore.
@@ -37,6 +38,11 @@ type RestoreOptions struct {
 	// Progress gets the number of the changed files and of all files to
 	// change.
 	Progress func(done, total int)
+	// NewFolder tells that dir is a new folder, and not the folder of the
+	// copy: no file in it is a file that only the user has. Restore then
+	// does not write the files that Git ignored, and it deletes each file
+	// that the copy could have and does not have.
+	NewFolder bool
 }
 
 // RestoreResult tells what a Restore did.
@@ -54,6 +60,11 @@ type RestoreResult struct {
 // is the result of a Save of dir just before: Restore changes only files
 // that are still as that Save read them, so nothing is lost. After an error,
 // some files have the new state; the result tells how many.
+//
+// Restore does not delete a file that the copy left out or that Git ignored
+// at the time of the copy, because the copy cannot bring it back. The rules
+// for ignored files can be different now. Save with SaveOptions.With gives a
+// now that does not have most of these files.
 //
 // Restore writes each file to a temporary name first, and then renames it.
 func (s *Store) Restore(ctx context.Context, dir string, now *Snapshot, name string, o RestoreOptions) (RestoreResult, error) {
@@ -74,17 +85,18 @@ func (s *Store) Restore(ctx context.Context, dir string, now *Snapshot, name str
 		return res, err
 	}
 	defer root.Close()
-	rs := &restorer{s: s, ctx: ctx, now: now, res: &res, dirs: dirCache{root: root}}
+	rs := &restorer{s: s, ctx: ctx, now: now, res: &res, dirs: dirCache{root: root}, modes: to.Modes.index()}
 	defer rs.dirs.close()
 	defer rs.stop()
 	rs.uid, rs.gid, rs.owned = owner(root)
-	left := map[string]bool{}
+	left := pathSet{}
 	for _, sk := range to.Skipped {
-		if sk.Raw != nil {
-			sk.Path = string(sk.Raw)
-		}
-		left[sk.Path] = true
+		left[sk.path()] = true
 	}
+	ignored, included := newPathSet(to.Ignored), newPathSet(to.Included)
+	// With a list that is not complete, each file that the rules of now do
+	// not ignore can be one that the old rules did.
+	unknown := to.IgnoredMore && slices.ContainsFunc(changes, func(c Change) bool { return isRules(c.Path) })
 	step := func() {
 		if o.Progress != nil {
 			o.Progress(res.Written+res.Deleted+len(res.Kept), len(changes))
@@ -99,8 +111,12 @@ func (s *Store) Restore(ctx context.Context, dir string, now *Snapshot, name str
 		if err := ctx.Err(); err != nil {
 			return res, err
 		}
-		if left[c.Path] {
+		if left.find(c.Path) != "" {
 			rs.keep(c.Path, ConflictLeftOut)
+			continue
+		}
+		if !o.NewFolder && !included[c.Path] && (unknown || ignored.find(c.Path) != "") {
+			rs.keep(c.Path, ConflictIgnored)
 			continue
 		}
 		if err := rs.remove(c); err != nil {
@@ -109,7 +125,7 @@ func (s *Store) Restore(ctx context.Context, dir string, now *Snapshot, name str
 		step()
 	}
 	for _, c := range changes {
-		if c.Status == 'D' {
+		if c.Status == 'D' || o.NewFolder && included[c.Path] {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -132,6 +148,8 @@ type restorer struct {
 	uid   int
 	gid   int
 	owned bool
+	// modes has the permission bits of the copy.
+	modes *modeIndex
 
 	// cat is "git cat-file --batch".
 	cat    *exec.Cmd
@@ -243,7 +261,7 @@ func (rs *restorer) write(c Change) error {
 		err = rs.endBlob()
 	}
 	if err == nil {
-		if err = f.Chmod(newMode(old, c.NewMode == 0o100755)); err != nil {
+		if err = f.Chmod(rs.newMode(old, c)); err != nil {
 			err = hostError("change the mode of a file", err)
 		}
 	}
@@ -338,30 +356,42 @@ func (rs *restorer) makeDirs(dir string) (*os.Root, error) {
 		if err != nil {
 			return nil, err
 		}
-		switch err := up.Mkdir(path.Base(p), 0o755); {
+		switch err := up.Mkdir(path.Base(p), 0o700); {
 		case errors.Is(err, fs.ErrExist):
 		case err != nil:
 			return nil, err
-		case rs.owned:
-			if err := up.Lchown(path.Base(p), rs.uid, rs.gid); err != nil {
+		default:
+			// Not the umask of the daemon: the folder can be private.
+			if err := up.Chmod(path.Base(p), rs.modes.folder(p)); err != nil && runtime.GOOS != "windows" {
 				return nil, err
+			}
+			if rs.owned {
+				if err := up.Lchown(path.Base(p), rs.uid, rs.gid); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}
 	return rs.dirs.open(dir)
 }
 
-// newMode returns the mode of a restored file. A file that replaces another
-// one keeps its read and write bits.
-func newMode(old fs.FileInfo, exec bool) fs.FileMode {
-	m := fs.FileMode(0o644)
+// newMode returns the mode of a restored file: the bits of the copy. The
+// group and the other users get no right that they do not have for the file
+// old, which the restored file replaces.
+func (rs *restorer) newMode(old fs.FileInfo, c Change) fs.FileMode {
+	exec := c.NewMode == 0o100755
+	m := rs.modes.file(c.Path, exec) | 0o400
 	if old != nil && old.Mode().IsRegular() && runtime.GOOS != "windows" {
-		m = old.Mode().Perm() | 0o600
+		now := old.Mode().Perm()&0o066 | 0o600
+		if rs.modes == nil {
+			m = now
+		}
+		m &= now
 	}
 	if exec {
-		return m | m&0o444>>2
+		m |= (m & 0o444) >> 2
 	}
-	return m &^ 0o111
+	return m
 }
 
 func createTemp(r *os.Root) (*os.File, string, error) {

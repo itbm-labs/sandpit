@@ -260,7 +260,7 @@ func (t *Tree) setup(ctx context.Context) error {
 		"GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_ATTR_NOSYSTEM=1",
 	)
 	t.args = append(slices.Clone(safeGitArgs), "-c", "core.protectHFS=true", "-c", "core.protectNTFS=true", "-c", "core.safecrlf=false")
-	if f := userExcludes(ctx); f != "" {
+	if f := UserExcludes(ctx); f != "" {
 		t.args = append(t.args, "-c", "core.excludesFile="+f)
 	}
 	if set := repoBool(filepath.Join(t.s.common, "config"), "core.filemode"); set != "" {
@@ -652,8 +652,9 @@ func repoBool(file, key string) string {
 	return v
 }
 
-// userExcludes returns the file with the ignore patterns of the user, or "".
-func userExcludes(ctx context.Context) string {
+// UserExcludes returns the file with the ignore patterns of the user for all
+// repositories (core.excludesFile), or "".
+func UserExcludes(ctx context.Context) string {
 	out, err := runGit(ctx, identTimeout, "", "config", "--includes", "--global", "--type=path", "--get", "core.excludesFile")
 	f := strings.TrimRight(out, "\r\n")
 	if err != nil || f == "" {
