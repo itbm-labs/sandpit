@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -30,8 +31,6 @@ const (
 	// the longest stop timeout of the daemon, which also limits the call,
 	// so that the guest never cuts a timeout that the user asked for.
 	maxShutdownTimeout = 24 * time.Hour
-	// readyTimeout limits how long a request waits for the boot steps.
-	readyTimeout = 5 * time.Minute
 	// defaultAgentID is the agent UID and GID when the config has none.
 	defaultAgentID = guestproto.DefaultAgentUID
 )
@@ -124,7 +123,10 @@ type agent struct {
 	displayMu sync.Mutex
 	display   *displaySup
 
+	// ready closes when the boot steps ended. booting is the name of the
+	// boot step that runs, or nil (ready.go).
 	ready    chan struct{}
+	booting  atomic.Pointer[string]
 	quit     chan struct{}
 	quitOnce sync.Once
 	shutOnce sync.Once
@@ -319,18 +321,18 @@ func (a *agent) setHostname() {
 // boot runs the boot steps. An error in a step is logged, and the other
 // steps still run, so that the sandbox stays usable.
 func (a *agent) boot() {
-	a.step("install the Sandpit CA", a.bootCA)
-	a.step("prepare the agent user", a.bootUser)
-	a.step("make the working folder", a.bootWorkdir)
-	a.step("write the Git identity", a.bootGit)
-	a.step("prepare the SSH agent socket", a.bootSSHAgent)
-	a.step("start the BROWSER shim", a.startBrowser)
-	a.step("make the xdg-open helper of open-url", a.bootKitOpenURL)
-	a.step("make the clipboard helpers of clipboard", a.bootKitClipboard)
-	a.step("make the kit folder", a.bootKitDir)
-	a.step("write the agent files", a.writeAgentFiles)
-	a.step("start the display", a.bootDisplay)
-	close(a.ready)
+	a.bootStep("install the Sandpit CA", a.bootCA)
+	a.bootStep("prepare the agent user", a.bootUser)
+	a.bootStep("make the working folder", a.bootWorkdir)
+	a.bootStep("write the Git identity", a.bootGit)
+	a.bootStep("prepare the SSH agent socket", a.bootSSHAgent)
+	a.bootStep("start the BROWSER shim", a.startBrowser)
+	a.bootStep("make the xdg-open helper of open-url", a.bootKitOpenURL)
+	a.bootStep("make the clipboard helpers of clipboard", a.bootKitClipboard)
+	a.bootStep("make the kit folder", a.bootKitDir)
+	a.bootStep("write the agent files", a.writeAgentFiles)
+	a.bootStep("start the display", a.bootDisplay)
+	a.bootDone()
 	a.bootTrust()
 	if a.cfg.AgentAutostart {
 		a.step("start the agent session", func() {
@@ -530,19 +532,14 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 			Agent:    version.String(),
 			Features: a.featureList(),
 			Limited:  a.limited.list(),
+			Boot:     a.bootStepName(),
 		})
 		return
 	case guestproto.OpShutdown:
 		a.opShutdown(req, st)
 		return
 	}
-	select {
-	case <-a.ready:
-	case <-a.quit:
-		_ = guestproto.WriteJSON(st, errResp("the guest is shutting down"))
-		return
-	case <-time.After(readyTimeout):
-		_ = guestproto.WriteJSON(st, errResp("the guest is not ready"))
+	if st = a.waitReady(req, st); st == nil {
 		return
 	}
 	if a.opts.build != nil && req.Op != guestproto.OpDiskBuild {

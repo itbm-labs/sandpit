@@ -78,11 +78,18 @@
 // and health answers also list the features that work only in part in
 // Response.Limited, for example LimitedDockerNetwork.
 //
+// The guest agent answers hello, health and shutdown at once. Each other
+// request waits until the boot steps end. When its stream closes in that
+// time, the guest agent drops the request: the client has gone, and its
+// command must not run later. The daemon closes the stream of a call that
+// it does not wait for any more.
+//
 // A frame is a 4-byte big-endian length and the payload. Request and
 // Response are JSON. All data from the guest is untrusted.
 package guestproto
 
 import (
+	"context"
 	"io"
 	"net"
 )
@@ -362,6 +369,10 @@ type Response struct {
 	// health before its boot steps end, and a boot step can add a name.
 	// Thus a later answer can have more names than the first hello.
 	Limited []string `json:"limited,omitempty"`
+	// Boot is the boot step that runs now, for example "install the
+	// Sandpit CA". It is empty when the boot steps ended, and an older
+	// guest agent never sends it. The text is untrusted.
+	Boot string `json:"boot,omitempty"`
 
 	// Exec status.
 	Running  bool `json:"running,omitempty"`
@@ -560,12 +571,30 @@ func NewClient(conn net.Conn) (*Client, Response, error) { return newClient(conn
 
 // Call sends a request on a new stream and reads the response. For calls
 // that carry more data, use Stream.
-func (c *Client) Call(req Request) (Response, error) { return c.impl.call(req) }
+func (c *Client) Call(req Request) (Response, error) {
+	return c.impl.call(context.Background(), req)
+}
+
+// CallContext is Call with a context. When ctx ends before the response, it
+// closes the stream and returns the error of ctx. The guest agent drops a
+// request that waits for the boot steps when its stream closes, so that a
+// command of a client that has gone does not run later.
+func (c *Client) CallContext(ctx context.Context, req Request) (Response, error) {
+	return c.impl.call(ctx, req)
+}
 
 // Stream sends a request on a new stream, reads the response and returns the
 // open stream for more data. The caller closes it. If the response has
 // OK false, Stream closes the stream and returns an error.
-func (c *Client) Stream(req Request) (net.Conn, Response, error) { return c.impl.stream(req) }
+func (c *Client) Stream(req Request) (net.Conn, Response, error) {
+	return c.impl.stream(context.Background(), req)
+}
+
+// StreamContext is Stream with a context, as CallContext. The end of ctx
+// after the return does not change the stream.
+func (c *Client) StreamContext(ctx context.Context, req Request) (net.Conn, Response, error) {
+	return c.impl.stream(ctx, req)
+}
 
 // Close closes the session.
 func (c *Client) Close() error { return c.impl.close() }
