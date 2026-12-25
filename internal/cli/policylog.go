@@ -363,6 +363,10 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 		return allowHint{text: a.sandpitCmd(cmd + scope), isCommand: true}
 	case id == policy.RulePrivateAddress:
 		ip, _ := netip.ParseAddr(host)
+		if r.PathType == api.PathTypeMcp && ip.IsLoopback() {
+			// The MCP gateway connects from the host.
+			return network
+		}
 		if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() {
 			return allowHint{text: "The address is the sandbox itself. For a service on the host, use " + netconf.HostName + "."}
 		}

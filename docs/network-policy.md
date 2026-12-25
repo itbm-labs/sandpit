@@ -1607,7 +1607,8 @@ $ sandpit policy check https://api.github.com/user --sandbox claude-my-app
 ```
 
 The result also tells you if the gateway decrypts TLS for the host. To
-check an HTTP rule, give the method, for example `--method POST`.
+check an HTTP rule, give the method, for example `--method POST`. For a
+denied destination, the command that allows it follows on standard error.
 
 The check uses the rules only. It does not know the published ports. So
 it can show `allow` for the host address of a published port, but the

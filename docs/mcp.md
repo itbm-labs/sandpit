@@ -417,6 +417,17 @@ sandbox. These rules apply:
 The allow applies to the gateway only. The agent in the sandbox cannot
 connect to the host of the server, unless a rule allows it.
 
+A server on your computer or in your private network needs a network rule
+for its IP address and its port. `sandpit mcp add` tells you the command:
+
+```sh
+sandpit mcp add notes http://127.0.0.1:3000/mcp
+sandpit policy allow network 127.0.0.1:3000
+```
+
+The gateway connects from the host, so `127.0.0.1` is your computer here,
+and not the sandbox.
+
 When `mcp.gateway` is off, a connection to port 8811 is denied with the
 rule `builtin:gateway`.
 
@@ -697,7 +708,7 @@ or a header value of an MCP server.
 | The agent gets HTTP 401 from the gateway. | The token is missing, or it is the token of another sandbox. | Use the variable `MCP_SENTINEL_TOKEN_NAME` of the same sandbox. |
 | The agent gets HTTP 403 on `/mcp/<server>`. | The definition waits for an approval. | Run `sandpit mcp approve NAME`. |
 | The agent gets HTTP 404 on `/mcp/<server>`. | The server is unknown, disabled or for another agent. | Run `sandpit mcp ls --sandbox SANDBOX`. |
-| The state is `denied`. | The network policy denies the host of the server. | Run `sandpit policy check`, and remove the deny rule. |
+| The state is `denied`. | A deny rule or the organisation policy denies the host, or the URL has a private address. | Run `sandpit policy log --summary --decision deny`. It gives the command that allows the server. |
 | The state is `needs_login`. | The server needs an OAuth login, or it refused the OAuth token. | Run `sandpit mcp login NAME`. |
 | The state is `failed` for a remote server. | The server refused the secret (HTTP 401), or it gave an error. | Examine ERROR. Set the secret again. |
 | The state is `failed` for a local server. | The program is not in the image, or it stops. | Examine ERROR. Use an image with the program. |

@@ -308,6 +308,7 @@ func TestAllowHint(t *testing.T) {
 		{"IPv6", rec("preset:default-deny", "2001:db8::1", 22, nil), "sandpit policy allow network [2001:db8::1]:22 --sandbox box", true, ""},
 		{"private", rec("builtin:private-address", "10.0.0.5", 22, nil), "sandpit policy allow network 10.0.0.5:22 --sandbox box", true, ""},
 		{"loopback", rec("builtin:private-address", "127.0.0.1", 22, nil), "host.sandpit.internal", false, ""},
+		{"loopback for the MCP gateway", rec("builtin:private-address", "127.0.0.1", 3000, path(api.PathTypeMcp)), "sandpit policy allow network 127.0.0.1:3000 --sandbox box", true, ""},
 		{"localhost", rec("builtin:private-address", "localhost", 22, nil), "host.sandpit.internal", false, ""},
 		{"blocked range", rec("builtin:private-address", "169.254.169.254", 80, nil), "blocked range", false, ""},
 		{"host service", rec("builtin:host-services", "host.sandpit.internal", 3000, nil), "sandpit policy allow network host.sandpit.internal:3000 --sandbox box", true, ""},

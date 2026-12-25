@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"net/netip"
+	"net/url"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -28,6 +30,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/mcpserve"
 	"github.com/itbm-labs/sandpit/internal/nearest"
 	"github.com/itbm-labs/sandpit/internal/paths"
+	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/internal/version"
@@ -1008,6 +1011,7 @@ func (a *app) mcpAdd(cmd *cobra.Command, name string, spec api.McpServerSpec, f 
 		a.warnf("the definition came from an environment file. It now has the source user, so sandpit env down does not remove it.")
 	}
 	a.mcpNoSandbox(ctx, c, name, f.sandbox)
+	a.mcpPrivateAddress(ctx, c, str(spec.Url), f.sandbox)
 	a.mcpNextSteps(srv, f.sandbox)
 	return nil
 }
@@ -1034,6 +1038,29 @@ func (a *app) mcpNoSandbox(ctx context.Context, c *client.Client, name, sandbox 
 	}
 	a.warnf("no sandbox %s exists.%s The definition applies when you make a sandbox with this name. To remove the definition, run: sandpit mcp rm %s%s",
 		clean(sandbox), near, name, mcpScopeFlag(sandbox))
+}
+
+// mcpPrivateAddress warns when the URL of a remote server has a private or
+// loopback address that no rule allows. The gateway needs no rule for the
+// other servers. A check that fails gives no warning.
+func (a *app) mcpPrivateAddress(ctx context.Context, c *client.Client, u, sandbox string) {
+	p, err := url.Parse(u)
+	if err != nil {
+		return
+	}
+	if ip, err := netip.ParseAddr(p.Hostname()); err != nil || !ip.IsPrivate() && !ip.IsLoopback() {
+		return
+	}
+	req := api.PolicyCheckRequest{Url: &u}
+	if sandbox != "" {
+		req.Sandbox = &sandbox
+	}
+	res, err := c.CheckPolicy(ctx, req)
+	if err != nil || res.Decision != api.PolicyCheckResultDecisionDeny || res.RuleId != policy.RulePrivateAddress {
+		return
+	}
+	h := a.allowHint(api.NetworkRecord{Host: res.Host, Port: res.Port, RuleId: res.RuleId, PathType: api.PathTypeMcp, Sandbox: sandbox})
+	a.warnf("the network policy blocks private addresses, so the gateway cannot connect to %s. To allow it, run: %s", clean(net.JoinHostPort(res.Host, strconv.Itoa(res.Port))), h.text)
 }
 
 // mcpNextSteps tells the user what a definition needs before the gateway
@@ -1762,7 +1789,7 @@ take up to 30 seconds. The sandbox must run.`,
 				return err
 			}
 			for _, s := range m.Servers {
-				if h := mcpStateHint(s); h != "" {
+				if h := mcpStateHint(s, args[0]); h != "" {
 					a.infof("%s", h)
 				}
 			}
@@ -1809,7 +1836,7 @@ Use --format json to see the full descriptions.`,
 			defer func() {
 				for _, s := range m.Servers {
 					if server == "" || s.Name == server || s.Scope+"/"+s.Name == server {
-						a.mcpNoTools(s)
+						a.mcpNoTools(s, args[0])
 					}
 				}
 			}()
