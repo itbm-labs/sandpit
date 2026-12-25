@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -37,7 +38,7 @@ func (d *fakeDriver) installs(run func(line string) (string, int)) {
 }
 
 func (te *testEnv) builtAgent(lines string) string {
-	return "version: 1\nname: built\nbuild:\n  base: \"oci-layout:" + te.layout + ":codex\"\n  install: [" + lines + "]\n" +
+	return "version: 1\nname: built\nbuild:\n  base: " + strconv.Quote("oci-layout:"+te.layout+":codex") + "\n  install: [" + lines + "]\n" +
 		"  hosts: [dl.example.com]\ncommand: [built]\nservices: [openai]\nhosts: [api.example.com]\n"
 }
 
