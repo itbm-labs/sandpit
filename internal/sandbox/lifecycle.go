@@ -432,9 +432,41 @@ func (m *manager) startError(sb *Sandbox, err error, ctx context.Context) *Error
 	}
 	if m.hostDiskFull(err) {
 		return newError(CodeUnavailable, diskspace.Hint, "sandbox %s did not start: %s: %s",
-			sb.Name, diskspace.Message, cleanText(err.Error(), maxErrText))
+			sb.Name, diskspace.Message, startReason(err))
 	}
-	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, cleanText(err.Error(), maxErrText))
+	return newError(CodeInternal, hint, "sandbox %s did not start: %s", sb.Name, startReason(err))
+}
+
+// logTailMark is the text between the error of a driver and the end of the
+// helper log (helperproc.LogTail).
+const logTailMark = "\nthe end of "
+
+// startReason returns the text of an error of Driver.Start for a message.
+// The error can have the end of the helper log, with one entry in each
+// line. The cause is in the last lines, so a long log loses its first
+// lines. The lines that only tell what the helper does go too.
+func startReason(err error) string {
+	head, tail, ok := strings.Cut(err.Error(), logTailMark)
+	head = cleanText(head, maxErrText)
+	if !ok {
+		return head
+	}
+	_, tail, _ = strings.Cut(tail, "\n") // The path of the log.
+	lines := slices.DeleteFunc(strings.Split(tail, "\n"), func(l string) bool {
+		return strings.TrimSpace(l) == "" || strings.HasPrefix(l, "time=") && strings.Contains(l, " level=INFO ")
+	})
+	if len(lines) == 0 {
+		return head
+	}
+	const sep = "; "
+	room := maxErrText - len(head)
+	first := len(lines) - 1
+	for n := len(lines[first]); first > 0; first-- {
+		if n += len(sep) + len(lines[first-1]); n > room {
+			break
+		}
+	}
+	return head + ". The log of the helper ends with: " + cleanText(strings.Join(lines[first:], sep), max(room, maxErrText/4))
 }
 
 // lockedError returns the error for a disk that another process still uses
