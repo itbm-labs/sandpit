@@ -1337,7 +1337,8 @@ jobs:
         if: env.HAVE_AUR_KEY != 'true'
         run: |
           echo "::notice::The secret SANDPIT_AUR_KEY is not set: the job does not push the package to the AUR. The files are in the artefact sandpit-bin-aur."
-      # The host key is the ed25519 key that https://aur.archlinux.org shows.
+      # The host key is the ed25519 key that https://aur.archlinux.org shows. A
+      # version that is older than the version in the AUR does not go there.
       - name: Push the package to the AUR
         if: env.HAVE_AUR_KEY == 'true'
         env:
@@ -1350,6 +1351,14 @@ jobs:
           echo "aur.archlinux.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEuBKrPzbawxA/k2g6NcyV5jmqwJ2s+zpgZGZ7tpLIcN" > "$RUNNER_TEMP/aur-hosts"
           export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$RUNNER_TEMP/aur-hosts"
           git clone ssh://aur@aur.archlinux.org/sandpit-bin.git "$RUNNER_TEMP/aur"
+          version="${GITHUB_REF_NAME#v}"
+          if [ -f "$RUNNER_TEMP/aur/PKGBUILD" ]; then
+            old="$(sed -n 's/^pkgver=//p' "$RUNNER_TEMP/aur/PKGBUILD")"
+            if [ "$(printf '%s\n%s\n' "$old" "$version" | sort -V | tail -n 1)" != "$version" ]; then
+              echo "::notice::The AUR has the newer version $old, so $version does not go to the AUR."
+              exit 0
+            fi
+          fi
           cp "$RUNNER_TEMP"/sandpit-bin/* "$RUNNER_TEMP/sandpit-bin/.SRCINFO" "$RUNNER_TEMP/aur/"
           cd "$RUNNER_TEMP/aur"
           git add -A
@@ -1358,7 +1367,7 @@ jobs:
             exit 0
           fi
           git -c user.name='The Sandpit Authors' -c user.email='itbm-labs@users.noreply.github.com' \
-            commit -m "sandpit-bin ${GITHUB_REF_NAME#v}"
+            commit -m "sandpit-bin $version"
           git push origin HEAD:master
 
   desktop-update-manifest:
