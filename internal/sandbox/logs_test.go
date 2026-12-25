@@ -531,6 +531,40 @@ func TestAgentLogLateReplay(t *testing.T) {
 	}
 }
 
+// TestAgentLogLateBusy checks a slow guest with a program that writes all the
+// time: the log goes on soon after the output that the guest agent kept.
+func TestAgentLogLateBusy(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rt := &runtime{ctx: t.Context(), run: time.Now()}
+		b := &logBook{dir: t.TempDir(), helperDir: t.TempDir(), warn: func(msg string, err error) { t.Error(msg, err) }}
+		defer func() { _ = b.remove() }()
+		b.session(rt.run, 7, []byte("one\r\n"))
+		frames, readErr, done := make(chan []byte), make(chan error, 1), make(chan error, 1)
+		go func() { done <- rt.recordFrames(b, 7, frames, readErr) }()
+		for _, p := range []string{"o", "n", "e\r\n"} {
+			time.Sleep(logReplayMax * 2 / 3)
+			frames <- []byte(p)
+		}
+		for i := range 300 {
+			frames <- fmt.Appendf(nil, "line %d\r\n", i)
+			time.Sleep(logReplayWait / 3)
+		}
+		list, _, stop, err := b.open(LogRequest{Source: LogAgent, Tail: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stop()
+		if len(list) < 200 || list[0].Message != "one" || list[1].Message != "line 0" {
+			t.Errorf("the log has %d lines while the program writes", len(list))
+		}
+		readErr <- errAgentEnded
+		close(frames)
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	})
+}
+
 // TestFollowSlow checks a client that does not read: the log goes on, and
 // the client gets a note.
 func TestFollowSlow(t *testing.T) {

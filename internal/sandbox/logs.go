@@ -59,7 +59,7 @@ const (
 	// logReplayWait and logReplayMax limit the wait for the output that the
 	// guest agent kept: the time with no output, and the time in all. Before
 	// the output has all that the log has already, logReplayMax is the time
-	// with no output.
+	// with no output. Then the time in all starts again.
 	logReplayWait = 300 * time.Millisecond
 	logReplayMax  = 3 * time.Second
 
@@ -840,19 +840,24 @@ func (rt *runtime) recordFrames(b *logBook, pid int, frames <-chan []byte, readE
 		}
 		return logReplayWait
 	}
-	quiet, latest := time.NewTimer(pause()), time.After(logReplayMax)
+	quiet, latest := time.NewTimer(pause()), time.NewTimer(logReplayMax)
 	defer quiet.Stop()
+	defer latest.Stop()
 	for wait := true; wait && open; {
 		select {
 		case p, ok := <-frames:
 			if open = ok; ok {
+				if n := len(replay); n < kept && n+len(p) >= kept {
+					// A program that writes all the time has no quiet time.
+					latest.Reset(logReplayMax)
+				}
 				replay = append(replay, p...)
 				wait = len(replay) < 2*agentRing
 				quiet.Reset(pause())
 			}
 		case <-quiet.C:
 			wait = false
-		case <-latest:
+		case <-latest.C:
 			wait = len(replay) < kept
 		}
 	}
