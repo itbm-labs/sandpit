@@ -407,12 +407,19 @@ func (a *applier) discard(ctx context.Context, key string, op *api.Operation, ri
 	if op.State != api.OperationStateSucceeded {
 		a.out.Progress(key, "Waiting for the end of the create, to remove the new sandbox")
 		wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), createWait)
+		// The daemon then stops the create and removes the sandbox. An older
+		// daemon cannot: it completes the create first.
+		_, _ = a.c.CancelOperation(wctx, op.Id)
 		done, err := a.c.Wait(wctx, op.Id)
 		cancel()
 		switch {
-		case done != nil && done.State == api.OperationStateFailed:
+		case done != nil && done.State == api.OperationStateFailed && done.Sandbox == nil:
 			// The daemon removed the sandbox.
 			return
+		case done != nil && done.State == api.OperationStateFailed:
+			// The daemon could not remove the sandbox of the cancelled
+			// create.
+			name = done.Sandbox.Name
 		case err != nil:
 			a.warn(ri, "the new sandbox "+cleanText(name, 128)+" stays, and the next env up does not run its setup lines. Remove it (sandpit rm -f "+
 				cleanText(name, 128)+"): "+cleanText(err.Error(), 512))

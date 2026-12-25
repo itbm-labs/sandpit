@@ -649,7 +649,8 @@ func (a *app) findSandbox(ctx context.Context, c *client.Client, req api.Sandbox
 //
 // The image of a sandbox with kits comes from its workload kit, so it
 // needs no official template. When its kits need a kit approval, the wait
-// shows the new permissions and asks (see waitKitOp).
+// shows the new permissions and asks (see waitKitOp). Ctrl-C cancels the
+// create (see runCreateOp).
 func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.SandboxCreate) (*api.Sandbox, error) {
 	hasKits := req.Kits != nil && len(*req.Kits) > 0
 	if !hasKits {
@@ -666,15 +667,7 @@ func (a *app) createSandbox(ctx context.Context, c *client.Client, req api.Sandb
 	} else {
 		a.infof("%s for the agent %s...", what, req.Agent)
 	}
-	op, err := c.CreateSandbox(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	if hasKits {
-		op, err = a.waitKitOp(ctx, c, op.Id, "create", str(req.Name))
-	} else {
-		op, err = a.waitOp(ctx, c, op.Id, "create")
-	}
+	op, err := a.runCreateOp(ctx, c, req)
 	if err != nil {
 		return nil, err
 	}
@@ -884,7 +877,10 @@ the server. Give absolute paths. With no PATH, the sandbox is mountless.
 
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. When the daemon restarts, run connects to the agent again.
-Run returns the exit code of the agent.`,
+Run returns the exit code of the agent.
+
+Press Ctrl-C during the create to cancel it. The daemon then removes the new
+sandbox.`,
 		Example: `  sandpit run claude
   sandpit run codex ~/src/api ~/src/shared
   sandpit run claude --mode mountless --name scratch
@@ -986,7 +982,10 @@ approval. In a terminal, create shows the new permissions and asks. With
 --no-input, create denies the approval and stops. To make a sandbox with no
 question, store a grant first (sandpit kit grant). Use --reject-capability
 to turn off an optional capability. The kits are fixed when create makes
-the sandbox. To change them, use sandpit recreate.`,
+the sandbox. To change them, use sandpit recreate.
+
+Press Ctrl-C to cancel the create. The daemon then removes the new sandbox.
+A sandbox that existed before stays.`,
 		Example: `  sandpit create claude
   sandpit create codex ~/src/api --mode clone
   sandpit create claude --mode review --shadow node_modules

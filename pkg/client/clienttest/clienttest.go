@@ -77,6 +77,9 @@ type Server struct {
 	opDone  map[string]func(*api.Operation)
 	// FailCreate, if set, makes create operations fail with this error.
 	FailCreate *api.Error
+	// NoCreateCancel makes the fake an older daemon, which cannot cancel a
+	// create.
+	NoCreateCancel bool
 	// FailLogin, if set, makes the OAuth logins on the host fail with this
 	// error at their end. See login.go for the login rules.
 	FailLogin *api.Error

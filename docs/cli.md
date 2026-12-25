@@ -103,6 +103,9 @@ question, store a grant first (sandpit kit grant). Use --reject-capability
 to turn off an optional capability. The kits are fixed when create makes
 the sandbox. To change them, use sandpit recreate.
 
+Press Ctrl-C to cancel the create. The daemon then removes the new sandbox.
+A sandbox that existed before stays.
+
 Options:
 
 | Option | Description |
@@ -343,6 +346,9 @@ the server. Give absolute paths. With no PATH, the sandbox is mountless.
 Press Ctrl-P Ctrl-Q to detach. The agent keeps running, also when the
 terminal closes. When the daemon restarts, run connects to the agent again.
 Run returns the exit code of the agent.
+
+Press Ctrl-C during the create to cancel it. The daemon then removes the new
+sandbox.
 
 Options:
 

@@ -10,8 +10,7 @@
 // save) run in the background. They return an Operation at once.
 // RunHostOp runs a long operation that belongs to no sandbox, for example
 // an OAuth login on the host (OpSecretLogin). CancelOperation cancels an
-// operation of the kind OpSecretLogin or OpTemplateSave that has not
-// ended.
+// operation that has not ended, for example a create or a template save.
 //
 // # Backends
 //

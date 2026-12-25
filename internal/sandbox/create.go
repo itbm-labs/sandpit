@@ -465,6 +465,9 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	}
 	fail := func(err error) (*Sandbox, *templates.Template, error) {
 		failed = true
+		if opCancelled(ctx) {
+			err = cancelledError()
+		}
 		m.rollback(e, p.drv, err)
 		return nil, nil, err
 	}
@@ -593,10 +596,16 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if err := p.drv.Prepare(ctx, m.buildSpec(ctx, sb, ags, tpl)); err != nil {
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", name, cleanText(err.Error(), maxErrText)))
 	}
+	if p.start && opCancelled(ctx) {
+		return fail(cancelledError())
+	}
 	m.setState(e, StateStopped, "")
 	m.runHooks(hookCreate, e)
 	if p.start {
 		if err := m.doStart(ctx, e, opID); err != nil {
+			if p.move == nil && opCancelled(ctx) {
+				return m.removeCancelled(e)
+			}
 			sb, _ := m.snapshot(e)
 			return sb, nil, err
 		}
@@ -605,7 +614,23 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	return sb, nil, nil
 }
 
-// runReuse is the create operation for a sandbox that exists.
+// removeCancelled removes the new sandbox of a create that CancelOperation
+// cancelled during the first start. The caller holds the operation lock of
+// e. When the remove fails, the sandbox stays in the state error, and the
+// result shows it.
+func (m *manager) removeCancelled(e *entry) (*Sandbox, *templates.Template, error) {
+	ctx, cancel := context.WithTimeout(m.ctx, time.Minute)
+	defer cancel()
+	if _, err := m.doRemove(ctx, e, true); err != nil {
+		sb, _ := m.snapshot(e)
+		m.log.Warn("cannot remove the sandbox of a cancelled create", "sandbox", sb.Name, "err", err)
+		return sb, nil, err
+	}
+	return nil, nil, cancelledError()
+}
+
+// runReuse is the create operation for a sandbox that exists. A cancel
+// stops the start, and the sandbox stays.
 func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID string) (*Sandbox, *templates.Template, error) {
 	if err := lockEntry(ctx, e); err != nil {
 		return nil, nil, err
@@ -616,6 +641,13 @@ func (m *manager) runReuse(ctx context.Context, e *entry, start bool, opID strin
 	}
 	if start {
 		if err := m.doStart(ctx, e, opID); err != nil {
+			if opCancelled(ctx) {
+				m.update(e, func(s *Sandbox) {
+					if s.State == StateError {
+						s.State, s.Error, s.StartedAt = StateStopped, "", time.Time{}
+					}
+				})
+			}
 			sb, _ := m.snapshot(e)
 			return sb, nil, err
 		}

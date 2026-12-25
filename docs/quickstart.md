@@ -140,6 +140,9 @@ Git to review and undo its changes. To examine the changes before they
 reach your files, use review mode. See
 [Review the changes before they reach your files](#review-the-changes-before-they-reach-your-files).
 
+To cancel the create of the sandbox, press Ctrl-C before the agent starts.
+The daemon then removes the new sandbox.
+
 To detach your terminal, press Ctrl-P, then Ctrl-Q. The agent continues to
 run. When the agent exits, `sandpit run` stops with the exit code of the
 agent.

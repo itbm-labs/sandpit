@@ -306,12 +306,14 @@ the event stream. The daemon keeps a finished operation for 1 hour.
   the `admin` scope. The `operation` events never have it. See
   [OAuth logins](#oauth-logins).
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
-  has not ended: `secret.login`, `mcp.login`, `template.save`,
-  `template.import`, `kit.pull` and `sandbox.import`. A cancel of a login
-  needs the `admin` scope. The answer is `202` with the operation. The
-  operation then ends in the state `failed`, with the code `conflict` and
-  the message "the operation was cancelled". An operation of another kind,
-  or an operation that has ended, gives `409 conflict`.
+  has not ended: `sandbox.create`, `secret.login`, `mcp.login`,
+  `template.save`, `template.import`, `kit.pull` and `sandbox.import`. A
+  cancel of a login needs the `admin` scope. The answer is `202` with the
+  operation. The operation then ends in the state `failed`, with the code
+  `conflict` and the message "the operation was cancelled". An operation of
+  another kind, or an operation that has ended, gives `409 conflict`.
+- The cancel of a `sandbox.create` removes the new sandbox. When the create
+  found a sandbox that exists, the sandbox stays, and only its start stops.
 
 ## Sandboxes
 
@@ -1669,7 +1671,7 @@ endpoints:
 | Apply or discard changes | `ApplySandboxChanges(ctx, sandbox, api.ReviewApply{...})` |
 | Start an OAuth login | `StartSecretLogin(ctx, scope, name, api.SecretLoginRequest{Method: api.SecretLoginMethodManual})` |
 | Give the code of a manual login | `SubmitOperationCode(ctx, operationID, code)` |
-| Cancel a login, a template save, an import or a kit pull | `CancelOperation(ctx, operationID)` |
+| Cancel a create, a login, a template save, an import or a kit pull | `CancelOperation(ctx, operationID)` |
 | Save a sandbox as a template | `SaveTemplate(ctx, api.TemplateSave{...})` |
 | Empty the cache of the registry mirror | `ClearMirror(ctx)`, which returns the freed bytes |
 | Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |
