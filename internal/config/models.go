@@ -58,9 +58,9 @@ func (s Settings) AskFor(agent string) (ask, exact bool) {
 	return s.AgentAsk[AnyAgent], false
 }
 
-// validateAgents checks agent_models and agent_ask. It does not tell if an
+// validateAgentModels checks agent_models and agent_ask. It does not tell if an
 // agent exists, because the agents of the user come from other files.
-func (s Settings) validateAgents() error {
+func (s Settings) validateAgentModels() error {
 	if n := max(len(s.AgentModels), len(s.AgentAsk)); n > MaxAgentSettings {
 		return fmt.Errorf("agent_models and agent_ask can have %d entries at most, not %d", MaxAgentSettings, n)
 	}

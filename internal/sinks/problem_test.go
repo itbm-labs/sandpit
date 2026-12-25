@@ -14,9 +14,9 @@ func TestSpecsProblems(t *testing.T) {
 		return config.EventSink{Name: name, Type: config.SinkJSONL, Path: path}
 	}
 	user := []config.EventSink{
-		jsonl("good", "/tmp/a"),
+		jsonl("good", absPath("/tmp/a")),
 		jsonl("no-path", ""),
-		jsonl("good", "/tmp/b"),
+		jsonl("good", absPath("/tmp/b")),
 		{Name: "broken", LoadError: "line 4: cannot unmarshal"},
 	}
 	specs, replaced := Specs(user, nil)
@@ -33,7 +33,7 @@ func TestSpecsProblems(t *testing.T) {
 func TestManagerProblems(t *testing.T) {
 	m, bus, fs := testManager(t, nil)
 	bad := jsonlSpec("a")
-	bad.Path = "/second"
+	bad.Path = absPath("/second")
 	bad.Problem = "another sink has the same name"
 	m.Apply([]Spec{jsonlSpec("a"), bad})
 	bus.Publish(events.Event{Type: events.TypeOperation})

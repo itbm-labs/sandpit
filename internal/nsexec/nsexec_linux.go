@@ -27,6 +27,8 @@ type Options struct {
 	Args []string
 	// NewNet adds new network and mount namespaces.
 	NewNet bool
+	// NewMount adds a new mount namespace.
+	NewMount bool
 	// Plan.Rootless adds a new user namespace with the outer maps.
 	Plan           userns.Plan
 	Stdin          io.Reader
@@ -61,6 +63,9 @@ func Start(vmmPath string, o Options) (*exec.Cmd, error) {
 	if o.NewNet {
 		flags |= unix.CLONE_NEWNET | unix.CLONE_NEWNS
 	}
+	if o.NewMount {
+		flags |= unix.CLONE_NEWNS
+	}
 	if o.Plan.Rootless {
 		flags |= unix.CLONE_NEWUSER
 	}
@@ -69,7 +74,9 @@ func Start(vmmPath string, o Options) (*exec.Cmd, error) {
 		r.Close()
 		w.Close()
 		if errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.ENOSPC) || errors.Is(err, syscall.EUSERS) {
-			return nil, fmt.Errorf("%w; the host does not allow new namespaces for this user", err)
+			// Here ENOSPC is the limit of the user for namespaces, and not
+			// a full disk, so the error does not keep its kind.
+			return nil, fmt.Errorf("%v; the host does not allow new namespaces for this user", err)
 		}
 		return nil, err
 	}
@@ -111,9 +118,28 @@ const (
 	maxStderr = 64 << 10
 )
 
+// CommandError is the error of a command of Run that failed.
+type CommandError struct {
+	// Command is the name of the sandpit-vmm command.
+	Command string
+	// Stderr is the standard error output, with no space around it.
+	Stderr string
+	// Err is the error of the process, for example an *exec.ExitError.
+	Err error
+}
+
+func (e *CommandError) Error() string {
+	if e.Stderr != "" {
+		return fmt.Sprintf("sandpit-vmm %s: %v: %s", e.Command, e.Err, e.Stderr)
+	}
+	return fmt.Sprintf("sandpit-vmm %s: %v", e.Command, e.Err)
+}
+
+func (e *CommandError) Unwrap() error { return e.Err }
+
 // Run runs a short sandpit-vmm command and returns its standard output, at
-// most 1 MiB. It kills the command when ctx ends. An error of the command has
-// its standard error output.
+// most 1 MiB. It kills the command when ctx ends. The error of a command that
+// failed is a *CommandError.
 func Run(ctx context.Context, vmmPath string, o Options) ([]byte, error) {
 	if len(o.Args) == 0 {
 		return nil, errors.New("no sandpit-vmm command to run")
@@ -138,10 +164,7 @@ func Run(ctx context.Context, vmmPath string, o Options) ([]byte, error) {
 		return nil, ctx.Err()
 	}
 	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return nil, fmt.Errorf("sandpit-vmm %s: %w: %s", o.Args[0], err, msg)
-		}
-		return nil, fmt.Errorf("sandpit-vmm %s: %w", o.Args[0], err)
+		return nil, &CommandError{Command: o.Args[0], Stderr: strings.TrimSpace(stderr.String()), Err: err}
 	}
 	return stdout.Bytes(), nil
 }

@@ -18,6 +18,7 @@ import {
   refProblem,
   saveWarnings,
   shortDigest,
+  spaceOf,
   splitTemplates,
   suggestRef,
   suggestTag,
@@ -67,6 +68,19 @@ describe("splitTemplates", () => {
     const { pulled, saved } = splitTemplates([tpl("b"), tpl("mine:1", "ghcr.io/x/codex:latest"), tpl("a")]);
     expect(pulled.map((t) => t.ref)).toEqual(["a", "b"]);
     expect(saved.map((t) => t.ref)).toEqual(["mine:1"]);
+  });
+});
+
+describe("spaceOf", () => {
+  it("gives the disk space and the shared part", () => {
+    expect(spaceOf({ ...tpl("a"), disk_bytes: 100, shared_bytes: 70 })).toEqual({ disk: 100, shared: 70 });
+    expect(spaceOf({ ...tpl("a"), disk_bytes: 100 })).toEqual({ disk: 100, shared: 0 });
+    expect(spaceOf({ ...tpl("a"), disk_bytes: 100, shared_bytes: 170 })).toEqual({ disk: 100, shared: 100 });
+  });
+
+  it("adds the sizes of an older daemon", () => {
+    expect(spaceOf({ ...tpl("a"), size_bytes: 5, base_disk_bytes: 7 })).toEqual({ disk: 12, shared: 0 });
+    expect(spaceOf(tpl("a"))).toEqual({ disk: 1, shared: 0 });
   });
 });
 

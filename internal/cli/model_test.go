@@ -112,21 +112,23 @@ func TestCompleteModelFlags(t *testing.T) {
 	}
 }
 
-// A model server that does not run stops the run before the build of the
-// template, which can take some minutes.
-func TestRunModelBeforeBuild(t *testing.T) {
+// A model server that does not run stops the run before the create: there, the
+// daemon can make the template, which can take some minutes.
+func TestRunModelBeforeCreate(t *testing.T) {
 	h := newHarness(t)
 	base := officialtemplates.DefaultBaseImage()
-	firstUse(t, h, base, mustOfficialRef(t, "claude-code", base))
+	officialHost(t, h, base, mustOfficialRef(t, "claude-code", base))
 	ws := h.workspace("app")
 	h.mustRun(125, "run", "claude", ws, "-d", "--provider", "ollama", "--model", "coder")
-	if strings.Contains(h.errs(), "Building") {
-		t.Errorf("a build for a server that does not run: %s", h.errs())
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
+		t.Errorf("%d creates for a server that does not run: %s", n, h.errs())
 	}
 	hasAll(t, "stderr", h.errs(), "Ollama does not answer")
 	h.srv.Lock()
 	h.srv.Models = map[string][]api.ModelInfo{"ollama": {{Name: "coder"}}}
 	h.srv.Unlock()
 	h.mustRun(0, "run", "claude", ws, "-d", "--provider", "ollama", "--model", "coder")
-	hasAll(t, "stderr", h.errs(), "Building the claude-code template.")
+	if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 1 {
+		t.Errorf("%d creates", n)
+	}
 }

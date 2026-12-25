@@ -448,6 +448,44 @@ func TestBackendCheckCached(t *testing.T) {
 	}
 }
 
+// TestCheckBackend checks that a create uses the result of the check for the
+// system information, and not an older bad result.
+func TestCheckBackend(t *testing.T) {
+	te := newTestEnv(t)
+	set := func(c backend.Check) {
+		te.drv.mu.Lock()
+		te.drv.check = c
+		te.drv.mu.Unlock()
+	}
+	good := te.drv.check
+	set(backend.Check{Name: "gvisor", Reason: "runsc is missing"})
+	req := CreateRequest{Agent: "claude", Workspace: workspaceDir(t, "w")}
+	if c := te.m.CheckBackend(bg, "gvisor"); c.Available {
+		t.Fatalf("check: %+v", c)
+	}
+	_, err := te.m.Create(bg, req)
+	wantCode(t, err, CodeUnavailable)
+
+	set(good)
+	if c := te.m.CheckBackend(bg, "gvisor"); !c.Available {
+		t.Fatalf("check after the correction: %+v", c)
+	}
+	n := te.drv.checks.Load()
+	te.create(req)
+	if got := te.drv.checks.Load(); got != n {
+		t.Errorf("the create ran %d more checks", got-n)
+	}
+	// A check that began before the call can have an old result, so the call
+	// starts its own.
+	te.m.CheckBackend(bg, "gvisor")
+	if got := te.drv.checks.Load(); got != n+1 {
+		t.Errorf("%d checks, want %d", got, n+1)
+	}
+	if c := te.m.CheckBackend(bg, "none"); c.Available || c.Name != "none" || c.Reason == "" {
+		t.Errorf("an unknown backend: %+v", c)
+	}
+}
+
 func TestGuestConfig(t *testing.T) {
 	te := newTestEnv(t)
 	if err := te.sec.Set(secrets.ScopeGlobal, "anthropic", []byte("sk-ant-real")); err != nil {
@@ -478,6 +516,7 @@ func TestGuestConfig(t *testing.T) {
 		"https_proxy":         netconf.ProxyURL,
 		"NO_PROXY":            netconf.NoProxyDocker,
 		"no_proxy":            netconf.NoProxyDocker,
+		"TZ":                  "Asia/Tokyo",
 		"ANTHROPIC_API_KEY":   placeholder,
 		"DISABLE_AUTOUPDATER": "1",
 		// The built-in claude adapter sets this one.

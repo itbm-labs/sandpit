@@ -13,7 +13,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -59,9 +58,9 @@ const (
 )
 
 // systemPaths are guest paths that a mount must not cover, because the
-// guest needs them. Sandpit makes the SSH agent, BROWSER, review and kit
-// folders in the guest.
-var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, guestproto.KitDir, "/etc/resolv.conf", "/etc/hosts"}
+// guest needs them. Sandpit makes the SSH agent, BROWSER, review, kit and
+// agent configuration folders in the guest.
+var systemPaths = []string{"/proc", "/sys", "/dev", "/.sandpit", "/run/sandpit", cloneSourceParent, guestproto.SSHAgentSocketDir, guestproto.BrowserSocketDir, guestproto.ReviewDir, guestproto.KitDir, guestproto.AgentConfigDir, "/etc/resolv.conf", "/etc/hosts"}
 
 // createPlan is a checked create request.
 type createPlan struct {
@@ -86,6 +85,9 @@ type createPlan struct {
 	// kits is the checked kit request of a kit sandbox, or nil (kits.go).
 	// tplRef is then empty until the kits are composed.
 	kits *kitRequest
+	// version is the version of the agent that the create asks the vendor
+	// for, or nil (agentversions.go). tplRef is then empty until the answer.
+	version *agentVersion
 	// move is the move import that makes the sandbox, or nil
 	// (move_import.go).
 	move *moveCreate
@@ -107,6 +109,7 @@ func (m *manager) create(ctx context.Context, req CreateRequest) (*Operation, er
 // mv.e and mv.plan. The caller then holds the operation lock of mv.e, and
 // runs runCreate.
 func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCreate) (*Operation, error) {
+	from := ctx
 	m.mu.Lock()
 	closed := m.closed
 	m.mu.Unlock()
@@ -158,6 +161,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	}
 	args, xerr := checkArgs(req.AgentArgs)
 	if xerr != nil {
+		return nil, xerr
+	}
+	if xerr := checkAgentConfigRequest(req, ag); xerr != nil {
 		return nil, xerr
 	}
 	sshCfg, xerr := checkSSHRequest(req.SSHAgent)
@@ -235,24 +241,34 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			return nil, xerr
 		}
 	}
-	tplRef := ""
-	var build *agentBuild
+	tplRef, wantBase := "", ""
+	var (
+		version *agentVersion
+		build   *agentBuild
+	)
 	if mv != nil {
 		// The import put the template in the store.
 		tplRef = mv.tplRef
 	} else if kitReq == nil {
 		ref := req.Template
+		if b, ok := officialtemplates.LookupBase(ref); ok {
+			ref, wantBase = "", b.Name
+		}
 		if ref == "" {
-			if ref, build, xerr = defaultTemplate(ag, def, s); xerr != nil {
+			c, xerr := m.defaultTemplate(ag, def, s, wantBase, disp)
+			if xerr != nil {
 				return nil, xerr
 			}
+			ref, version, build = c.ref, c.version, c.build
 		}
-		r, err := templates.NormaliseRef(ref)
-		if err != nil {
-			return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
-				"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
+		if version == nil {
+			r, err := templates.NormaliseRef(ref)
+			if err != nil {
+				return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
+					"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
+			}
+			tplRef = r
 		}
-		tplRef = r
 	}
 	if xerr := checkPullPolicy(req.Pull, len(req.Kits) > 0); xerr != nil {
 		return nil, xerr
@@ -268,7 +284,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 	if xerr := checkStartDir(req.Workdir); xerr != nil {
 		return nil, xerr
 	}
-	extra, xerr := m.checkMounts(req.Mounts)
+	extra, xerr := m.checkMounts(req.Mounts, m.guestHome(req, mode))
 	if xerr != nil {
 		return nil, xerr
 	}
@@ -330,9 +346,13 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		}
 		req.Shadows = first.typed
 		if req.Worktree != "" {
+			// A refused create leaves no worktree.
+			if sensitive := m.checkSensitive(req, "", extra); sensitive != nil {
+				return nil, sensitive
+			}
 			if kitReq != nil {
 				// A sandbox with kits has no official agent template.
-			} else if xerr := m.checkOfficialWorktree(m.neededTemplate(tplRef, build), s.BaseImage(), ws, req.Worktree); xerr != nil {
+			} else if xerr := m.checkOfficialWorktree(m.neededTemplate(tplRef, build), ws, req.Worktree); xerr != nil {
 				return nil, xerr
 			}
 			// Before the worktree exists.
@@ -395,13 +415,16 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, xerr
 	}
 	plan := &createPlan{agent: ag, mode: mode, drv: drv, tplRef: tplRef, ws: ws, shadows: shadows.paths, start: req.Start,
-		workdir: req.Workdir, pull: req.Pull, helper: req.helper, def: def, build: build, kits: kitReq, move: mv, model: model}
-	// A missing official agent template stops a new sandbox, not the
-	// reuse of an existing one.
+		workdir: req.Workdir, pull: req.Pull, helper: req.helper, def: def, version: version, build: build, kits: kitReq, move: mv, model: model}
+	// An official agent template that the daemon cannot make stops a new
+	// sandbox, not the reuse of an existing one.
 	var missing *Error
 	if kitReq == nil && mv == nil {
-		missing = m.checkOfficial(m.neededTemplate(tplRef, build), s.BaseImage())
+		missing = m.checkOfficial(m.neededTemplate(tplRef, build))
 	}
+	// A sensitive folder also stops only a new sandbox: the user accepted
+	// the folder of a sandbox that exists.
+	sensitive := m.checkSensitive(req, ws.RealPath, extra)
 	// A mount over the Docker folder of a microVM guest also stops only a
 	// new sandbox. A reuse keeps the backend and the mounts of the sandbox
 	// that exists.
@@ -452,6 +475,12 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			m.mu.Unlock()
 			return nil, xerr
 		}
+		// The template is fixed at create. Only a short name asks for one
+		// that has something.
+		if xerr := checkReuseBase(reuse.sb, wantBase); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
 		// The SSH agent settings are fixed at create.
 		if xerr := checkReuseSSH(reuse.sb, req.SSHAgent != nil, sshCfg); xerr != nil {
 			m.mu.Unlock()
@@ -463,6 +492,10 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 			return nil, xerr
 		}
 		if xerr := checkReuseAccounts(reuse.sb, accounts); xerr != nil {
+			m.mu.Unlock()
+			return nil, xerr
+		}
+		if xerr := m.checkReuseAgentConfig(reuse.sb, req.AgentConfig); xerr != nil {
 			m.mu.Unlock()
 			return nil, xerr
 		}
@@ -484,10 +517,15 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		id, name := reuse.sb.ID, reuse.sb.Name
 		m.mu.Unlock()
 		add := reuseAdds{ports: ports, rules: rules, def: def, ask: req.Ask, start: req.Start}
+		m.noteTerminal(ctx, reuse)
 		reused := true
-		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runReuse(ctx, reuse, add, opID)
-		})
+		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(reuse, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+			return m.runReuse(keepWithoutAgent(from, ctx), reuse, add, opID)
+		}))
+	}
+	if sensitive != nil {
+		m.mu.Unlock()
+		return nil, sensitive
 	}
 	if model != nil && !model.checked {
 		// A sandbox for the workspace existed, and somebody removed it
@@ -554,6 +592,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		RestartPolicy: normalPolicy(req.RestartPolicy),
 		IdleTimeout:   req.IdleTimeout,
 		AutoRemove:    req.AutoRemove,
+		AgentConfig:   copyBool(req.AgentConfig),
 
 		// The store made the definition for this request, so nobody else
 		// changes it.
@@ -614,10 +653,11 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		m.mu.Unlock()
 		// The operation makes the sandbox, as for a new one.
 		add := reuseAdds{ports: ports, rules: rules, def: def, ask: req.Ask, start: req.Start}
+		m.noteTerminal(ctx, broken)
 		reused := false
-		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-			return m.runRepair(ctx, broken, sb, plan, add, opID)
-		})
+		return m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(broken, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+			return m.runRepair(keepWithoutAgent(from, ctx), broken, sb, plan, add, opID)
+		}))
 	}
 	e := newEntry(sb, agentState{})
 	if sb.Builder != nil {
@@ -640,6 +680,7 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, nil
 	}
 
+	m.noteTerminal(ctx, e)
 	// drop removes the entry of a create that does not run.
 	drop := func() {
 		m.mu.Lock()
@@ -666,9 +707,9 @@ func (m *manager) createWith(ctx context.Context, req CreateRequest, mv *moveCre
 		return nil, xerr
 	}
 	reused := false
-	op, err := m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-		return m.runCreate(ctx, e, plan, opID)
-	})
+	op, err := m.startOp(&Operation{Kind: OpCreate, Target: id, Reused: &reused}, name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		return m.runCreate(keepWithoutAgent(from, ctx), e, plan, opID)
+	}))
 	if err != nil {
 		undoRules()
 		drop()
@@ -775,6 +816,22 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		cp      *composed
 		err     error
 	)
+	var warnings []string
+	if p.version != nil {
+		var warning string
+		if p.tplRef, warning, err = m.resolveVersion(ctx, e, p.version, progress); err != nil {
+			return fail(err)
+		}
+		if warning != "" {
+			warnings = append(warnings, warning)
+		}
+		if p.build != nil {
+			// The agent file adds its install lines to this version.
+			if p.tplRef, err = p.build.setBase(p.tplRef); err != nil {
+				return fail(err)
+			}
+		}
+	}
 	if p.kits != nil {
 		// The composed image of the kits is the template.
 		if cp, err = m.composeKits(ctx, e, p.kits, false, nil, progress); err != nil {
@@ -787,8 +844,15 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		if tpl, release, err = m.buildAgentTemplate(ctx, e, p.build, p.tplRef, p.pull, progress); err != nil {
 			return fail(err)
 		}
-	} else if tpl, release, err = m.resolveTemplate(ctx, e, p.tplRef, p.pull, progress); err != nil {
-		return fail(err)
+	} else {
+		var got pulled
+		if got, release, err = m.resolveTemplate(ctx, e, p.tplRef, p.pull, progress); err != nil {
+			return fail(err)
+		}
+		tpl, p.tplRef = got.tpl, got.ref
+		if got.warning != "" && !got.stored {
+			warnings = append(warnings, got.warning)
+		}
 	}
 	// The lease keeps the template until the sandbox records its digest:
 	// from then on, digestInUse reports it.
@@ -829,9 +893,8 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 	if m.custom != nil && !snap.NoCredentials {
 		creds.EnsureCustom(m.customFor(snap.Helper))
 	}
-	var warnings []string
 	if p.helper != nil {
-		warnings = m.helperWarnings(&p.helper.info)
+		warnings = append(warnings, m.helperWarnings(&p.helper.info)...)
 	}
 	for _, s := range skipped {
 		warnings = append(warnings, fmt.Sprintf("The template asks for the credential service %q, which this Sandpit version does not support.", s))
@@ -875,7 +938,7 @@ func (m *manager) runCreate(ctx context.Context, e *entry, p *createPlan, opID s
 		}
 	}
 	m.mu.Lock()
-	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest}
+	e.sb.Template = TemplateRef{Ref: p.tplRef, Digest: tpl.Digest, Base: baseOf(tpl)}
 	if p.mode == ModeMountless {
 		e.sb.Workdir = templateWorkdir(tpl)
 		if p.move != nil && p.move.workdir != "" {
@@ -1091,35 +1154,52 @@ func (m *manager) rollback(e *entry, drv backend.Driver, cause error) {
 // stopped.
 var errPullRemoved = errors.New("the sandbox is being removed")
 
+// pulled is the result of a pull.
+type pulled struct {
+	tpl *templates.Template
+	// ref is the reference of the template. It is not the one of the
+	// request when the registry does not have the base image (baseFallback).
+	ref string
+	// warning tells the user why the pull made another template than the
+	// one of the request. Empty means that there is nothing to tell.
+	warning string
+	// stored is true when the store had that other template already. A new
+	// sandbox then does not repeat the warning.
+	stored bool
+}
+
 // resolveTemplate finds a template in the store, or pulls it for the
 // sandbox e. It holds the template (templates.Store.Acquire) until release
-// runs, so that no removal deletes it before the sandbox records its
-// digest. pull tells when it pulls.
-func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pull PullPolicy, progress func(string)) (t *templates.Template, release func(), err error) {
+// runs, so that no removal deletes it before the sandbox records its digest.
+// pull tells when it pulls.
+func (m *manager) resolveTemplate(ctx context.Context, e *entry, ref string, pull PullPolicy, progress func(string)) (got pulled, release func(), err error) {
 	if m.tpl == nil {
-		return nil, nil, newError(CodeUnavailable, "", "the template store is not available")
+		return pulled{}, nil, newError(CodeUnavailable, "", "the template store is not available")
 	}
-	_, _, official := officialtemplates.ParseRef(ref)
+	name, _, official := officialtemplates.ParseRef(ref)
 	if _, built := agentdef.IsBuildRef(ref); pull != PullAlways || official || built {
 		if t, release, err := m.tpl.Acquire(ctx, ref); err == nil {
-			return t, release, nil
+			return pulled{tpl: t, ref: ref}, release, nil
 		}
 	}
 	if pull == PullNever {
-		return nil, nil, newError(CodeNotFound, "Pull it first: sandpit template pull "+ref+". Or make the sandbox with no pull policy.",
+		get := "sandpit template pull " + ref
+		if official {
+			get = "sandpit template build --official " + name
+		}
+		return pulled{}, nil, newError(CodeNotFound, "Get it first: "+get+". Or make the sandbox with no pull policy.",
 			"the template %s is not on this host, and the pull policy is never", cleanText(ref, 256))
 	}
-	progress("pulling the template " + ref)
-	pulled, err := m.pull(ctx, e, ref, progress)
-	if err != nil {
-		return nil, nil, err
+	progress(fetchText(ref))
+	if got, err = m.pull(ctx, e, ref, pull == PullAlways && !official, progress); err != nil {
+		return pulled{}, nil, err
 	}
 	// A removal can delete the template between the pull and Acquire.
-	t, release, err = m.tpl.Acquire(ctx, pulled.Digest)
+	got.tpl, release, err = m.tpl.Acquire(ctx, got.tpl.Digest)
 	if err != nil {
-		return nil, nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(ref, 256))
+		return pulled{}, nil, newError(CodeConflict, "Make the sandbox again.", "the template %s was removed while the sandbox was being made", cleanText(got.ref, 256))
 	}
-	return t, release, nil
+	return got, release, nil
 }
 
 // checkPullPolicy checks the pull policy of a create request.
@@ -1138,42 +1218,82 @@ func checkPullPolicy(p PullPolicy, hasKits bool) *Error {
 	return nil
 }
 
-// pull pulls a template. It stops after pullTimeout, because a registry
-// can accept a connection and then send nothing. When e is not nil, a
-// forced remove of e stops the pull, because the operation that pulls
-// holds the operation lock of e.
+// pull pulls a template, or makes it when ref is the name of an official
+// agent template (makeOfficial). With refresh, it looks for a new base
+// image of an official template; a pull always asks the registry. It stops
+// after pullTimeout, because a registry can accept a connection and then
+// send nothing. When e is not nil, a forced remove of e stops the pull,
+// because the operation that pulls holds the operation lock of e.
+//
+// The base image is the one that this Sandpit version pins, or with refresh
+// the one that its tag names. When the registry does not have it, pull can
+// use the full base template (baseFallback).
 //
 // The pull makes the artefact that the backend of e starts a sandbox from
 // (pullOptions).
-func (m *manager) pull(ctx context.Context, e *entry, ref string, progress func(string)) (*templates.Template, error) {
+func (m *manager) pull(ctx context.Context, e *entry, ref string, refresh bool, progress func(string)) (pulled, error) {
 	if xerr := refuseAgentPull(ref); xerr != nil {
-		return nil, xerr
+		return pulled{}, xerr
 	}
-	if xerr := refuseOfficialPull(ref, m.settings().BaseImage()); xerr != nil {
-		return nil, xerr
+	base := ref
+	var tp *officialtemplates.Template
+	if _, _, ok := officialtemplates.ParseRef(ref); ok {
+		o, b, ok := m.officialTemplate(ref)
+		if !ok {
+			return pulled{}, officialStale(ref)
+		}
+		tp, base = &o, b
 	}
 	cctx, done, ok := m.stopOnRemove(ctx, e)
 	if !ok {
-		return nil, newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
+		return pulled{}, newError(CodeUnavailable, "", "the pull of the template %s did not start: %v", ref, errPullRemoved)
 	}
 	defer done()
 	pctx, cancel := context.WithTimeout(cctx, m.pullTimeout)
 	defer cancel()
-	opts := m.pullOptions(ctx, e)
-	opts.Bytes = m.downloadBytes(ctx)
-	t, err := m.tpl.PullWith(pctx, ref, opts, progress)
+	get := func(ref, base string) (*templates.Template, error) {
+		opts := m.pullOptions(ctx, e)
+		opts.Bytes = m.downloadBytes(ctx)
+		if tp != nil {
+			return m.makeOfficial(pctx, *tp, ref, base, refresh, opts, progress)
+		}
+		if !refresh {
+			opts.Digest = basePin(ref)
+		}
+		return m.tpl.PullWith(pctx, ref, opts, progress)
+	}
+	t, err := get(ref, base)
+	warning := ""
+	if err != nil && pctx.Err() == nil {
+		if f, ok := m.baseFallback(tp, base, refresh, err); ok {
+			m.log.Warn(f.warn)
+			progress(f.warn)
+			if f.stored != nil {
+				return pulled{tpl: f.stored, ref: f.ref, warning: f.warn, stored: true}, nil
+			}
+			ref, base, warning = f.ref, f.base, f.warn
+			t, err = get(ref, base)
+		}
+	}
 	if err == nil {
-		return t, nil
+		return pulled{tpl: t, ref: ref, warning: warning}, nil
 	}
 	switch {
 	case ctx.Err() != nil:
 	case errors.Is(context.Cause(cctx), errPullRemoved):
-		return nil, newError(CodeUnavailable, "", "the pull of the template %s stopped: %v", ref, errPullRemoved)
+		return pulled{}, newError(CodeUnavailable, "", "the pull of the template %s stopped: %v", ref, errPullRemoved)
 	case errors.Is(pctx.Err(), context.DeadlineExceeded):
-		return nil, newError(CodeUnavailable, "Check the network and the registry, then try again: sandpit template pull "+ref,
+		return pulled{}, newError(CodeUnavailable, "Check the network and the registry, then try again: sandpit template pull "+ref,
 			"the pull of the template %s did not finish in %s", ref, m.pullTimeout)
 	}
-	return nil, pullError(ref, err)
+	if tp != nil {
+		return pulled{}, asError(officialError(*tp, base, err), CodeUnavailable)
+	}
+	xerr := pullError(ref, err)
+	if xerr.Code == CodeNotFound && !refresh && basePin(ref) != "" {
+		xerr.Hint = goneHint(ref)
+	}
+	return pulled{}, xerr
 }
 
 // pullError maps an error of a template pull.
@@ -1186,8 +1306,7 @@ func pullError(ref string, err error) *Error {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return asError(err, CodeUnavailable)
 	}
-	if isDiskFull(err) || strings.Contains(err.Error(), syscall.ENOSPC.Error()) {
-		// The unpack runs in a helper process, whose error is only text.
+	if isDiskFullText(err) {
 		return newError(CodeUnavailable, diskspace.Hint, "cannot pull the template %s: %s: %s", ref, diskspace.Message, cleanText(err.Error(), maxErrText))
 	}
 	msg := fmt.Sprintf("cannot pull the template %s: %s", ref, cleanText(err.Error(), maxErrText))
@@ -1266,6 +1385,20 @@ func usesBaseDisk(drv backend.Driver) bool {
 	return ok && d.UsesBaseDisk()
 }
 
+// stacksRootfs tells if drv can start a sandbox from a root file system in
+// several folders (backend.RootfsStacker).
+func stacksRootfs(drv backend.Driver) bool {
+	d, ok := drv.(backend.RootfsStacker)
+	return ok && d.StacksRootfs()
+}
+
+// stacksDisks tells if drv can start a sandbox with this number of mounts
+// from a base disk and a layers disk (backend.DiskStacker).
+func stacksDisks(drv backend.Driver, mounts int) bool {
+	d, ok := drv.(backend.DiskStacker)
+	return ok && d.StacksDisks(mounts)
+}
+
 // diskBuilder returns drv as the builder of base disks, when drv starts a
 // sandbox from a base disk and can make one.
 func diskBuilder(drv backend.Driver) (templates.DiskBuilder, bool) {
@@ -1283,29 +1416,44 @@ func diskBuilder(drv backend.Driver) (templates.DiskBuilder, bool) {
 // pull), the default backend decides.
 func (m *manager) pullOptions(ctx context.Context, e *entry) templates.PullOptions {
 	var name string
+	mounts := 0
 	if e != nil {
 		m.mu.Lock()
-		name = e.sb.Backend
+		name, mounts = e.sb.Backend, len(e.sb.Mounts)
 		m.mu.Unlock()
 	} else {
 		name = m.defaultBackend(ctx)
 	}
-	if b, ok := diskBuilder(m.drivers[name]); ok {
-		return templates.PullOptions{NoRootfs: true, Disk: b}
+	drv := m.drivers[name]
+	if b, ok := diskBuilder(drv); ok {
+		return templates.PullOptions{NoRootfs: true, Disk: b, OneDisk: !stacksDisks(drv, mounts)}
 	}
-	return templates.PullOptions{}
+	return templates.PullOptions{OneFolder: !stacksRootfs(drv)}
 }
 
 // templateArtefact returns tpl with the artefact that drv starts the
-// sandbox e from. A driver that uses a base disk gets the base disk:
-// templates.Store.EnsureDisk makes it with the driver when the store has
-// none. The other drivers get the unpacked root file system:
+// sandbox e with this number of mounts from. A driver that uses a base disk
+// gets the base disk, and the layers disk when the template has one:
+// templates.Store.EnsureDisk makes them with the driver when the store has
+// none. When the driver cannot give the sandbox a second disk
+// (backend.DiskStacker), the base disk has all the layers
+// (templates.Store.EnsureOneDisk).
+//
+// The other drivers get the unpacked root file system:
 // templates.Store.EnsureRootfs unpacks it when the store has none, for
-// example for a template that a microVM backend pulled. A forced remove
-// of e stops the work. The caller holds the operation lock of e.
-func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Driver, tpl *templates.Template, progress func(string)) (*templates.Template, error) {
+// example for a template that a microVM backend pulled. A driver that is
+// no backend.RootfsStacker gets it in one folder
+// (templates.Store.EnsureRootfsDir).
+//
+// A forced remove of e stops the work. The caller holds the operation lock
+// of e.
+func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Driver, tpl *templates.Template, mounts int, progress func(string)) (*templates.Template, error) {
 	disk := usesBaseDisk(drv)
-	if disk && tpl.BaseDisk != "" || !disk && tpl.RootfsDir != "" {
+	stacks := stacksRootfs(drv)
+	if disk {
+		stacks = stacksDisks(drv, mounts)
+	}
+	if disk && tpl.BaseDisk != "" && (stacks || tpl.LayersDisk == "") || !disk && (tpl.RootfsDir != "" || stacks && len(tpl.Rootfs()) > 0) {
 		return tpl, nil
 	}
 	var b templates.DiskBuilder
@@ -1324,10 +1472,15 @@ func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Dr
 	defer done()
 	var t *templates.Template
 	var err error
-	if disk {
+	switch {
+	case disk && stacks:
 		t, err = m.tpl.EnsureDisk(cctx, tpl.Digest, b, progress)
-	} else {
+	case disk:
+		t, err = m.tpl.EnsureOneDisk(cctx, tpl.Digest, b, progress)
+	case stacks:
 		t, err = m.tpl.EnsureRootfs(cctx, tpl.Digest, progress)
+	default:
+		t, err = m.tpl.EnsureRootfsDir(cctx, tpl.Digest, progress)
 	}
 	switch {
 	case err == nil:
@@ -1338,16 +1491,25 @@ func (m *manager) templateArtefact(ctx context.Context, e *entry, drv backend.Dr
 		return nil, newError(CodeUnavailable, "", "%s of the template %s was not made: %v", what, tpl.ID, errPullRemoved)
 	case errors.Is(err, templates.ErrNotFound):
 		return nil, asError(err, CodeInternal)
+	case isDiskFullText(err):
+		return nil, diskFullError("to make "+what+" of the template "+tpl.ID, err)
 	}
 	return nil, newError(CodeInternal, "Run: sandpit doctor",
 		"cannot make %s of the template %s: %s", what, tpl.ID, cleanText(err.Error(), maxErrText))
 }
 
-// setBaseDisk gives spec the base disk of tpl when drv starts a sandbox
-// from a base disk. The other drivers get no base disk.
-func setBaseDisk(spec *backend.Spec, drv backend.Driver, tpl *templates.Template) {
-	if usesBaseDisk(drv) {
-		spec.Image.BaseDisk = tpl.BaseDisk
+// setArtefact gives spec the artefact of tpl that drv starts a sandbox
+// from. A driver that uses a base disk gets the base disk, and the layers
+// disk when the template has one. The other drivers get the root file
+// system: one folder when the template has one, else the folders of the
+// layers, for a backend.RootfsStacker. templateArtefact made sure that tpl
+// has it.
+func setArtefact(spec *backend.Spec, drv backend.Driver, tpl *templates.Template) {
+	switch {
+	case usesBaseDisk(drv):
+		spec.Image.BaseDisk, spec.Image.LayersDisk = tpl.BaseDisk, tpl.LayersDisk
+	case tpl.RootfsDir == "" && stacksRootfs(drv):
+		spec.Image.RootfsDirs = tpl.Rootfs()
 	}
 }
 
@@ -2041,8 +2203,7 @@ func (m *manager) checkProtected(real string) *Error {
 				"the folder %s is in the Sandpit folder %s, which a sandbox must not see", real, d)
 		}
 		if within(d, real) {
-			return newError(CodeForbidden, "Use a folder that does not hold "+d+".",
-				"the folder %s holds the Sandpit folder %s, which a sandbox must not see", real, d)
+			return m.holdsProtected(real, d)
 		}
 	}
 	return nil
@@ -2115,9 +2276,27 @@ func checkDestination(dst string) *Error {
 	return nil
 }
 
+// guestHome returns the home folder of the user that runs the agent in the
+// sandbox of a create request (agentIdentity).
+func (m *manager) guestHome(req CreateRequest, mode Mode) string {
+	sb := &Sandbox{Mode: mode}
+	if hasWorkspace(mode) && req.Workspace != "" {
+		if req.Worktree != "" && m.uid == 0 {
+			// The new worktree belongs to the user of the daemon.
+			return "/root"
+		}
+		if real, err := realpath.Eval(filepath.Clean(req.Workspace)); err == nil {
+			sb.Mounts = []backend.Mount{{Source: real}}
+		}
+	}
+	_, home, _, _ := m.agentIdentity(sb)
+	return home
+}
+
 // checkMounts checks the extra mounts. The sources are host paths that
-// exist; they become real paths.
-func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
+// exist; they become real paths. A destination that starts with "~/" is in
+// the home folder home of the sandbox.
+func (m *manager) checkMounts(in []backend.Mount, home string) ([]backend.Mount, *Error) {
 	if len(in) > maxMounts {
 		return nil, errInvalid("", "too many mounts: %d (the limit is %d)", len(in), maxMounts)
 	}
@@ -2144,10 +2323,19 @@ func (m *manager) checkMounts(in []backend.Mount) ([]backend.Mount, *Error) {
 		if xerr := m.checkProtected(real); xerr != nil {
 			return nil, xerr
 		}
-		if !path.IsAbs(mt.Destination) {
-			return nil, errInvalid("Give an absolute guest path.", "mount %d: the destination %q is not an absolute path", n, cleanText(mt.Destination, 256))
+		dst := mt.Destination
+		if rest, ok := strings.CutPrefix(dst, "~/"); ok && home != "" {
+			// "/" stops a path such as ~/../etc at the home folder.
+			if rest = path.Clean("/" + rest); rest == "/" {
+				return nil, errInvalid("Give a folder in the home folder, for example ~/data.", "mount %d: a mount cannot cover the home folder of the sandbox", n)
+			}
+			dst = home + rest
 		}
-		dst := path.Clean(mt.Destination)
+		if !path.IsAbs(dst) {
+			return nil, errInvalid("Give an absolute guest path, or a path that starts with ~/ for the home folder of the sandbox.",
+				"mount %d: the destination %q is not an absolute path", n, cleanText(mt.Destination, 256))
+		}
+		dst = path.Clean(dst)
 		if xerr := checkDestination(dst); xerr != nil {
 			xerr.Message = fmt.Sprintf("mount %d: %s", n, xerr.Message)
 			return nil, xerr
@@ -2386,14 +2574,17 @@ func builtinBackend(name string) bool {
 // daemon. Such a guest agent can refuse all the agent files, or write an
 // entry at the wrong place. The check runs in the background, so the start
 // does not wait for the guest agent. The log line has no file content.
-func (m *manager) warnPluginGuest(e *entry, files []guestproto.AgentFile) {
+//
+// later are the files that pluginFiles took out of the guest config. The
+// guest gets them now when its agent has guestproto.FeatureAgentFiles3.
+func (m *manager) warnPluginGuest(e *entry, files, later []guestproto.AgentFile) {
 	n := 0
 	for _, f := range files {
 		if f.NeedsFiles2() {
 			n++
 		}
 	}
-	if n == 0 {
+	if n == 0 && len(later) == 0 {
 		return
 	}
 	sb, _ := m.snapshot(e)
@@ -2424,13 +2615,49 @@ func (m *manager) warnPluginGuest(e *entry, files []guestproto.AgentFile) {
 				// Other parts of the manager report that.
 				return
 			}
-			if !slices.Contains(features, guestproto.FeatureAgentFiles2) {
+			if len(later) > 0 {
+				m.sendPluginFiles(ctx, rt, sb.Name, features, later)
+			}
+			if n > 0 && !slices.Contains(features, guestproto.FeatureAgentFiles2) {
 				m.log.Warn("the guest agent of the driver plug-in is too old for some agent files; it can refuse the agent files or write them at the wrong place",
 					"sandbox", sb.Name, "backend", cleanText(sb.Backend, 64), "files", n)
 			}
 			return
 		}
 	})
+}
+
+// pluginFiles splits the agent files of a start for a sandbox on a driver
+// plug-in. The guest agent of a plug-in can be older than the daemon, and an
+// older guest agent writes a file with a Rule over the values of the user.
+// So the guest config has no such file (later), and warnPluginGuest sends
+// it when the guest agent can write it. A built-in backend boots the guest
+// agent of the daemon and gets all files in its config.
+func pluginFiles(backend string, files []guestproto.AgentFile) (now, later []guestproto.AgentFile) {
+	if builtinBackend(backend) {
+		return files, nil
+	}
+	for _, f := range files {
+		if f.NeedsFiles3() {
+			later = append(later, f)
+		} else {
+			now = append(now, f)
+		}
+	}
+	return now, later
+}
+
+// sendPluginFiles sends the files that pluginFiles left out to the guest
+// agent of a driver plug-in with the features features.
+func (m *manager) sendPluginFiles(ctx context.Context, rt *runtime, name string, features []string, files []guestproto.AgentFile) {
+	if !slices.Contains(features, guestproto.FeatureAgentFiles) || !slices.Contains(features, guestproto.FeatureAgentFiles3) {
+		m.log.Info("the guest agent of the driver plug-in cannot write the answers to the first questions of the agent", "sandbox", name)
+		return
+	}
+	resp, err := rt.call(ctx, guestproto.Request{Op: guestproto.OpAgentFiles, Files: files})
+	if err != nil || !resp.OK {
+		m.log.Warn("the guest agent did not write the answers to the first questions of the agent", "sandbox", name, "err", cleanText(resp.Error, maxErrText))
+	}
 }
 
 // checkOrgBackend checks a backend against the organisation policy: the

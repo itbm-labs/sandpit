@@ -18,6 +18,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/portfwd"
 	"github.com/itbm-labs/sandpit/internal/sandbox"
+	"github.com/itbm-labs/sandpit/internal/termenv"
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
@@ -35,6 +36,12 @@ const (
 // background returns a context for the start of a long operation. The
 // operation runs after the response, so it must not end with the request.
 func background(r *http.Request) context.Context { return context.WithoutCancel(r.Context()) }
+
+// withTerminal gives the terminal of the client (the Sandpit-Terminal
+// header) to the manager.
+func withTerminal(ctx context.Context, header *api.ClientTerminal) context.Context {
+	return sandbox.WithTerminal(ctx, termenv.Parse(deref(header)))
+}
 
 // writeOperation writes 202 and the operation.
 func (s *server) writeOperation(w http.ResponseWriter, op *sandbox.Operation) {
@@ -81,7 +88,7 @@ func (s *server) ListSandboxes(w http.ResponseWriter, r *http.Request, params ap
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.CreateSandboxParams) {
+func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, params api.CreateSandboxParams) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
@@ -111,7 +118,11 @@ func (s *server) CreateSandbox(w http.ResponseWriter, r *http.Request, _ api.Cre
 	if req.Worktree != "" {
 		req.WorktreeAllowed = worktreeCheck(r)
 	}
-	op, err := m.Create(background(r), req)
+	ctx := withTerminal(background(r), params.SandpitTerminal)
+	if body.StartAgent != nil && !*body.StartAgent {
+		ctx = sandbox.WithoutAgent(ctx)
+	}
+	op, err := m.Create(ctx, req)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -181,6 +192,9 @@ func createRequest(b api.SandboxCreate) (sandbox.CreateRequest, error) {
 		Include:            deref(b.Include),
 		IncludeUncommitted: deref(b.IncludeUncommitted),
 		CloneOrigin:        b.CloneOrigin,
+
+		AllowSensitive: deref(b.AllowSensitiveFolders),
+		AgentConfig:    b.AgentConfig,
 	}
 	if b.Start != nil {
 		req.Start = *b.Start
@@ -276,8 +290,8 @@ func mountsRequest(name string, list []api.Mount) ([]backend.Mount, error) {
 		if !filepath.IsAbs(mt.Source) {
 			return nil, invalid("%s[%d].source must be an absolute host path", name, i)
 		}
-		if !path.IsAbs(mt.Destination) {
-			return nil, invalid("%s[%d].destination must be an absolute guest path", name, i)
+		if !path.IsAbs(mt.Destination) && !strings.HasPrefix(mt.Destination, "~/") {
+			return nil, invalid("%s[%d].destination must be an absolute guest path, or start with ~/ for the home folder of the sandbox", name, i)
 		}
 		out = append(out, backend.Mount{Source: mt.Source, Destination: mt.Destination, ReadOnly: deref(mt.ReadOnly)})
 	}
@@ -305,6 +319,8 @@ func updateRequest(b api.SandboxUpdate) (sandbox.UpdateRequest, error) {
 		AddShadows:    deref(b.AddShadows),
 		RemoveShadows: deref(b.RemoveShadows),
 		AutoRemove:    b.AutoRemove,
+
+		AllowSensitive: deref(b.AllowSensitiveFolders),
 	}
 	var err error
 	if req.Resources, err = resourcesRequest(b.Resources); err != nil {
@@ -380,7 +396,12 @@ func (s *server) GetSandbox(w http.ResponseWriter, r *http.Request, id api.Sandb
 		s.writeError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, apiSandbox(sb))
+	out := apiSandbox(sb)
+	switch sb.State {
+	case sandbox.StateCreating, sandbox.StateStarting, sandbox.StateStopping, sandbox.StateRemoving:
+		out.Operation = ptrIf(m.SandboxOperation(sb.ID))
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (s *server) DeleteSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.DeleteSandboxParams) {
@@ -404,12 +425,16 @@ func (s *server) DeleteSandbox(w http.ResponseWriter, r *http.Request, id api.Sa
 	s.writeOperation(w, op)
 }
 
-func (s *server) StartSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.StartSandboxParams) {
+func (s *server) StartSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.StartSandboxParams) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
 	}
-	op, err := m.Start(background(r), id)
+	ctx := withTerminal(background(r), params.SandpitTerminal)
+	if params.StartAgent != nil && !*params.StartAgent {
+		ctx = sandbox.WithoutAgent(ctx)
+	}
+	op, err := m.Start(ctx, id)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -517,7 +542,7 @@ func (s *server) GetOperation(w http.ResponseWriter, r *http.Request, id string,
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.CreateExecParams) {
+func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.CreateExecParams) {
 	m, ok := s.manager(w, r)
 	if !ok {
 		return
@@ -538,8 +563,16 @@ func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.Sandb
 		Rows:    deref(body.Rows),
 		Cols:    deref(body.Cols),
 		Detach:  deref(body.Detach),
+
+		AgentArgs: body.AgentArgs,
+		Resume:    deref(body.Resume),
+		Headless:  deref(body.Headless),
+		Prompt:    deref(body.Prompt),
 	}
 	switch {
+	case body.Prompt != nil && req.Prompt == "":
+		s.writeError(w, r, invalid("the prompt is empty").withHint("Give the task for the agent."))
+		return
 	case !req.Agent && len(req.Cmd) == 0:
 		s.writeError(w, r, invalid("cmd is required unless agent is true").withHint(`For example {"cmd": ["bash"], "tty": true, "stdin": true}.`))
 		return
@@ -557,7 +590,7 @@ func (s *server) CreateExec(w http.ResponseWriter, r *http.Request, id api.Sandb
 		s.writeError(w, r, err)
 		return
 	}
-	x, err := m.Exec(r.Context(), id, req)
+	x, err := m.Exec(withTerminal(r.Context(), params.SandpitTerminal), id, req)
 	if err != nil {
 		s.writeError(w, r, err)
 		return

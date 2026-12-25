@@ -333,10 +333,13 @@ func (v *validator) mounts(s *Spec, field string) {
 		switch {
 		case m.Target == "":
 			v.add(sub+".target", "the mount has no target")
-		case !strings.HasPrefix(m.Target, "/"):
-			v.add(sub+".target", "the target %s must be an absolute guest path", quote(m.Target, 128))
+		case !strings.HasPrefix(m.Target, "/") && !strings.HasPrefix(m.Target, "~/"):
+			v.add(sub+".target", "the target %s must be an absolute guest path, or start with ~/ for the home folder of the sandbox", quote(m.Target, 128))
 		case v.text(sub+".target", m.Target, maxText, false):
-			t := path.Clean(m.Target)
+			t := cleanTarget(m.Target)
+			if t == "~/" {
+				v.add(sub+".target", "a mount cannot cover the home folder of the sandbox")
+			}
 			if targets[t] {
 				v.add(sub+".target", "another mount has the target %s", quote(t, 128))
 			}

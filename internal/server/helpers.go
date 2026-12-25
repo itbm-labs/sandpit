@@ -95,6 +95,7 @@ func (s *server) PutSecretHelper(w http.ResponseWriter, r *http.Request, scope s
 	if status != nil {
 		out.Status = status
 	}
+	out.Sandboxes = apiCredentialSandboxes(s.pushCredential(r.Context(), sandbox.CredentialChange{Scope: sc, Name: name, Custom: custom}))
 	if len(warnings) > 0 {
 		out.Warnings = &warnings
 	}

@@ -10,6 +10,18 @@ import (
 // isDiskFull tells if err is the error of a disk with no free space.
 func isDiskFull(err error) bool { return diskspace.IsFullOn(hostOS, err) }
 
+// isDiskFullText is isDiskFull for the work of a helper process, for example
+// the unpack of a template: its error is only text.
+func isDiskFullText(err error) bool {
+	return isDiskFull(err) || err != nil && strings.Contains(err.Error(), syscall.ENOSPC.Error())
+}
+
+// diskFullError returns the error for the full disk err. what tells what
+// Sandpit needs the free disk space for, for example "to import an image".
+func diskFullError(what string, err error) *Error {
+	return newError(CodeUnavailable, diskspace.Hint, "not enough free disk space %s: %s", what, cleanText(err.Error(), maxErrText))
+}
+
 // errDiskFull is the error for an operation that failed because the disk of
 // the host is full. msg is the text of the error of the operation.
 func errDiskFull(msg string) *Error {

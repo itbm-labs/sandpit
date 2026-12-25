@@ -8,9 +8,8 @@
  * user opens another screen or when the page loads again. Each change of a
  * job goes to the front end as the event EventJob.
  * 
- * The daemon does not build templates, so the job does what "sandpit run"
- * does: it downloads the base image, builds the official agent template
- * with the CLI, and makes the sandbox.
+ * The daemon does the work, also the build of an official agent template: a
+ * job follows an operation of the daemon and shows its progress.
  * @module
  */
 
@@ -28,14 +27,14 @@ import * as $models from "./models.js";
 
 /**
  * BuildTemplate starts a job that builds the official agent template name,
- * for example claude-code.
+ * for example claude-code, on the newest base image.
  */
 export function BuildTemplate(name: string): $CancellablePromise<$models.Job | null> {
     return $Call.ByID(2557550825, name);
 }
 
 /**
- * Cancel cancels a job. The job then stops the download or the build, or
+ * Cancel cancels a job. The job then stops the operation of the daemon, or
  * removes the new sandbox, and ends in the state cancelled. It never
  * removes a sandbox that the daemon had before the job. Cancel of a
  * finished job does nothing.
@@ -46,12 +45,13 @@ export function Cancel(id: string): $CancellablePromise<void> {
 
 /**
  * CreateSandbox starts a job that makes a sandbox. It returns when the
- * daemon accepted the request, or when only the official agent template is
- * missing. Every other problem of the request, for example a folder that
- * does not exist, is an error here, so that the user can correct the
- * request before a long download.
+ * daemon accepted the request. Each problem of the request, for example a
+ * folder that does not exist, is an error here, so that the user can correct
+ * the request before a long download.
  * 
- * A host path of the request can start with "~", for the home folder.
+ * A host path of the request can start with "~", for the home folder. As
+ * SandboxService.Create, CreateSandbox asks the user in a native dialog
+ * before the sandbox gets a folder with private data.
  * 
  * network is NetworkDefault, or gives the new sandbox a network rule of its
  * own before its first start. A create of a sandbox that exists already does

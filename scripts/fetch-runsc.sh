@@ -26,6 +26,8 @@
 
 set -eu
 
+# With another release, also change TestedRelease in
+# internal/backend/gvisor/runscpath: sandpit doctor names it.
 PINNED_RELEASE=20261116
 # SHA-512 of the release archives of PINNED_RELEASE.
 PIN_ZSTD_AMD64=a34261504066142b6c1cc4d1813bb2d092761675416e350edc98c4cc66469b63b6f41acdeed09681b6c717c00e80e437f5f2f9c8d37705b8a9260632867c2b7d

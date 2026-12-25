@@ -13,9 +13,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // builder is a fake builder sandbox: it records the commands, and "sh"
@@ -97,7 +99,7 @@ func TestTemplateBuild(t *testing.T) {
 	// The daemon gives a builder sandbox its name and its mode, and no
 	// credentials.
 	bc := create.Builder
-	if create.Agent != "shell" || create.Template == nil || *create.Template != defaultBaseTemplate ||
+	if create.Agent != "shell" || create.Template == nil || *create.Template != officialtemplates.BuilderImage("") ||
 		create.Name != nil || create.Workspace != nil || bc == nil {
 		t.Fatalf("builder body = %+v", create)
 	}
@@ -177,7 +179,7 @@ func TestTemplateBuildNoLease(t *testing.T) {
 	if err := json.Unmarshal(reqs[1].Body, &create); err != nil {
 		t.Fatal(err)
 	}
-	if create.Agent != "shell" || create.Mode == nil || *create.Mode != api.Mountless || create.Template == nil || *create.Template != defaultBaseTemplate ||
+	if create.Agent != "shell" || create.Mode == nil || *create.Mode != api.Mountless || create.Template == nil || *create.Template != officialtemplates.BuilderImage("") ||
 		create.Name == nil || !strings.HasPrefix(*create.Name, "sandpit-build-") || create.Workspace != nil || create.Builder != nil {
 		t.Fatalf("builder body = %+v", create)
 	}
@@ -279,7 +281,7 @@ func TestTemplateBuildFails(t *testing.T) {
 	b, _ := buildSetup(t, h)
 	b.code = 2
 	code := h.run("template", "build", "app")
-	if code != 1 || !strings.Contains(h.errs(), "Error: docker build failed with exit code 2") || !strings.Contains(h.errs(), "--keep") {
+	if code != 125 || !strings.Contains(h.errs(), "Error: docker build failed with exit code 2") || !strings.Contains(h.errs(), "--keep") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 	// The builder stays with the steps that worked, for the next build.
@@ -289,7 +291,7 @@ func TestTemplateBuildFails(t *testing.T) {
 	}
 
 	code = h.run("template", "build", "--keep", "app")
-	if code != 1 || !strings.Contains(h.errs(), "The builder sandbox sandpit-build-") {
+	if code != 125 || !strings.Contains(h.errs(), "The builder sandbox sandpit-build-") || strings.Contains(h.errs(), "Use --keep") {
 		t.Errorf("--keep: exit %d, stderr %q", code, h.errs())
 	}
 	if rel = h.srv.BuilderReleases(); len(rel) != 2 || !rel[1].Keep {
@@ -320,7 +322,7 @@ func TestTemplateBuildFails(t *testing.T) {
 		{"template", "build", "nope"},
 		{"template", "build", "-f", "nope/Dockerfile", "app"},
 	} {
-		if code := h.run(args...); code != 1 {
+		if code := h.run(args...); code != 125 {
 			t.Errorf("%v: exit %d, %q", args, code, h.errs())
 		}
 	}
@@ -388,8 +390,9 @@ func TestTemplateLsNames(t *testing.T) {
 	}
 	h.srv.Unlock()
 	h.mustRun(0, "template", "ls")
+	// The last row has the size of the whole store.
 	lines := strings.Split(strings.TrimSpace(h.out()), "\n")
-	if len(lines) != 4 {
+	if len(lines) != 5 || !strings.HasPrefix(lines[4], "total ") {
 		t.Fatalf("ls = %q", h.out())
 	}
 	for i, want := range [][2]string{{"000000000001", "docker.io/library/app:2"}, {"000000000001", "docker.io/library/app:1"}, {"000000000002", "docker.io/library/tools:1"}} {
@@ -436,6 +439,74 @@ func TestTemplateRelativePath(t *testing.T) {
 	h.body("POST", "/v1/sandboxes", &req)
 	if req.Template == nil || *req.Template != "oci-layout:"+dir+":1" {
 		t.Errorf("create template = %v", str(req.Template))
+	}
+}
+
+// TestTemplateLsShared checks that the sizes of ls add up: SHARED is the part
+// of SIZE that other templates use, and the last line counts it one time.
+func TestTemplateLsShared(t *testing.T) {
+	h := newHarness(t)
+	const mib = int64(1) << 20
+	tpl := func(id string, disk int64, shares ...api.TemplateShare) api.Template {
+		tp := api.Template{Id: id, Ref: "example.com/" + id + ":1", Digest: "sha256:" + id, PulledAt: time.Now(), DiskBytes: &disk}
+		var n int64
+		for _, s := range shares {
+			n += s.Bytes
+		}
+		tp.SharedBytes, tp.Shares = &n, &shares
+		return tp
+	}
+	base := api.TemplateShare{Id: "s1", Bytes: 700 * mib}
+	h.srv.Lock()
+	h.srv.Templates = []api.Template{tpl("one", 800*mib, base), tpl("two", 750*mib, base), tpl("three", 10*mib)}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "ls")
+	var got []string
+	for l := range strings.Lines(h.out()) {
+		got = append(got, strings.Join(strings.Fields(l), " "))
+	}
+	want := []string{
+		"ID REFERENCE AGENT VERSION SIZE SHARED PULLED IN USE",
+		"one example.com/one:1 - - 800.0 MiB 700.0 MiB",
+		"two example.com/two:1 - - 750.0 MiB 700.0 MiB",
+		"three example.com/three:1 - - 10.0 MiB 0 B",
+		"total - - - 860.0 MiB 700.0 MiB",
+	}
+	if !slices.EqualFunc(got, want, strings.HasPrefix) {
+		t.Errorf("ls = %q, want lines that start with %q", got, want)
+	}
+	h.mustRun(0, "template", "ls", "-q")
+	if strings.Contains(h.out(), "total") {
+		t.Errorf("ls -q = %q", h.out())
+	}
+}
+
+// TestTemplateLsDocs checks that the example of ls in docs/templates.md is
+// the output of ls. The sizes are the ones of a gVisor host with the Codex
+// and Claude Code templates on the default base template.
+func TestTemplateLsDocs(t *testing.T) {
+	h := newHarness(t)
+	tpl := func(name, id, agent, version string, disk int64, age time.Duration, use bool) api.Template {
+		base := api.TemplateShare{Id: "s1", Bytes: 1252527706}
+		return api.Template{
+			Id: id, Ref: "sandpit.invalid/" + name + ":" + id, Digest: "sha256:" + id, InUse: use,
+			Agent: &agent, AgentVersion: &version, PulledAt: time.Now().Add(-age - time.Minute),
+			DiskBytes: &disk, SharedBytes: &base.Bytes, Shares: &[]api.TemplateShare{base},
+		}
+	}
+	h.srv.Lock()
+	h.srv.Templates = []api.Template{
+		tpl("codex", "3f9a1c2b7d4e", "codex", "0.172.0", 1881563988, time.Hour, false),
+		tpl("claude-code", "a81c55e0f2d9", "claude", "2.1.332", 1849967302, 2*time.Hour, true),
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "template", "ls")
+	doc, err := os.ReadFile(filepath.Join("..", "..", "docs", "templates.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "$ sandpit template ls\n" + h.out(); !strings.Contains(string(doc), want) {
+		t.Errorf("docs/templates.md does not have this example:\n%s", want)
 	}
 }
 
@@ -622,7 +693,7 @@ func TestTemplateSaveCancel(t *testing.T) {
 		return len(ops) == 1 && ops[0].State == api.OperationStateRunning
 	})
 	waitUntil(t, "SIGINT", func() bool { return h.signal(os.Interrupt) })
-	if code := <-done; code != 1 || !strings.Contains(h.errs(), "Error: the template save was cancelled") ||
+	if code := <-done; code != 130 || !strings.Contains(h.errs(), "Error: the template save was cancelled") ||
 		!strings.Contains(h.errs(), "Cancelling the template save.") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}

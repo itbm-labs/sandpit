@@ -405,6 +405,44 @@ export interface CopiedFiles {
 }
 
 /**
+ * CredentialSandbox A running sandbox that uses a credential that changed. The gateway
+ * uses a new value at once. A credential that is new for the sandbox
+ * also needs guest variables or credential files. The daemon gives
+ * them to the sandbox, and each process that starts later has them.
+ */
+export interface CredentialSandbox {
+    "name": string;
+
+    /**
+     * Restart `none`: the agent can use the credential now. `agent`: the agent
+     * runs since before the change. End the agent and start it again:
+     * the sandbox can run on. `sandbox`: only the next start of the
+     * sandbox gives the credential to the agent.
+     */
+    "restart": CredentialSandboxRestart;
+}
+
+/**
+ * CredentialSandboxRestart `none`: the agent can use the credential now. `agent`: the agent
+ * runs since before the change. End the agent and start it again:
+ * the sandbox can run on. `sandbox`: only the next start of the
+ * sandbox gives the credential to the agent.
+ */
+export enum CredentialSandboxRestart {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for CredentialSandboxRestart.
+     */
+    CredentialRestartAgent = "agent",
+    CredentialRestartNone = "none",
+    CredentialRestartSandbox = "sandbox",
+};
+
+/**
  * CustomSecretSpec The definition of a custom secret. The daemon replaces the placeholder
  * with the value only in requests to `hosts`, and only in `places`. The
  * placeholder in a request to another host is a credential misuse, and
@@ -455,7 +493,14 @@ export interface CustomSecretSpec {
  */
 export interface DaemonSettings {
     /**
-     * Agents The template of each agent that the settings change (`agents`): agent name to template reference.
+     * AgentConfig `share` when the sandboxes get the configuration files of the
+     * user for the agent (`agent_config`), else `off`. Not set when the
+     * settings file has no value, which means `off`.
+     */
+    "agent_config"?: string | null;
+
+    /**
+     * Agents The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template reference, or to the short name of a base template.
      */
     "agents"?: { [_ in string]?: string } | null;
 
@@ -516,6 +561,11 @@ export enum DaemonSettingsPortsAutoPublish {
  */
 export interface DaemonSettingsUpdate {
     /**
+     * AgentConfig `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+     */
+    "agent_config"?: DaemonSettingsUpdateAgentConfig | null;
+
+    /**
      * Backend The default backend: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`.
      */
     "backend"?: string | null;
@@ -526,6 +576,22 @@ export interface DaemonSettingsUpdate {
     "mcp_gateway"?: boolean | null;
     "resources"?: Resources | null;
 }
+
+/**
+ * DaemonSettingsUpdateAgentConfig `share` gives the sandboxes the configuration files of the user for the agent, read-only (`agent_config`). `off` does not.
+ */
+export enum DaemonSettingsUpdateAgentConfig {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for DaemonSettingsUpdateAgentConfig.
+     */
+    Off = "off",
+    Share = "share",
+};
 
 /**
  * DiskUsage defines model for DiskUsage.
@@ -667,6 +733,13 @@ export interface Error {
      *   fixed at create.
      * - `builder_lost`: the builder sandbox with the build cache did
      *   not start, and the daemon removed it. Try again one time.
+     * - `host_only`: only a client on the computer of the daemon can
+     *   change the setting.
+     * - `sensitive_folder`: the workspace or a mount is the home folder
+     *   of the user, holds it, or has keys or logins. The message
+     *   names what an agent can read there.
+     * - `agent_running`: the agent session runs already, so a request
+     *   cannot give it arguments.
      */
     "reason"?: string | null;
 }
@@ -1328,6 +1401,24 @@ export interface ListeningPort {
 }
 
 /**
+ * LogLevel defines model for LogLevel.
+ */
+export enum LogLevel {
+    /**
+     * The Go zero value for the underlying type of the enum.
+     */
+    $zero = "",
+
+    /**
+     * Defines values for LogLevel.
+     */
+    LogLevelDebug = "debug",
+    LogLevelError = "error",
+    LogLevelInfo = "info",
+    LogLevelWarn = "warn",
+};
+
+/**
  * MemoryKill The processes in a running sandbox that the kernel of the host
  * stopped because of the memory, since the sandbox started. The sandbox
  * continues to run. Only the gVisor backend can tell it. Not set when
@@ -1424,7 +1515,8 @@ export interface ModelServer {
  */
 export interface Mount {
     /**
-     * Destination Absolute guest path.
+     * Destination Absolute guest path. In a create request, a path that starts
+     * with `~/` is in the home folder of the sandbox user.
      */
     "destination": string;
     "read_only"?: boolean | null;
@@ -1596,12 +1688,21 @@ export interface Operation {
     "state": OperationState;
 
     /**
-     * Target Sandbox ID, template reference or kit reference. For
+     * Target Sandbox ID, template reference or kit reference. For a
+     * `template.pull` of an agent, it can be the name of the agent. For
      * `secret.login`, the secret as `<scope>/<name>`. For `mcp.login`,
-     * the MCP server as `<scope>/<name>`.
+     * the MCP server as `<scope>/<name>`. For `agent.update`, the
+     * name of the agent.
      */
     "target"?: string | null;
     "template"?: Template | null;
+
+    /**
+     * Warnings What is special in the result, for example the reason for
+     * another base image. The warnings of a new sandbox are in
+     * `sandbox.warnings`.
+     */
+    "warnings"?: string[] | null;
 }
 
 /**
@@ -1616,6 +1717,7 @@ export enum OperationKind {
     /**
      * Defines values for OperationKind.
      */
+    OperationKindAgentUpdate = "agent.update",
     OperationKindBuilderRelease = "builder.release",
     OperationKindKitPull = "kit.pull",
     OperationKindMcpLogin = "mcp.login",
@@ -2929,11 +3031,21 @@ export interface Sandbox {
     "agent": string;
 
     /**
+     * AgentArgs The arguments that the sandbox keeps for each start of the agent.
+     */
+    "agent_args"?: string[] | null;
+
+    /**
      * AgentChanged True when the agent file of the agent changed after this sandbox
      * was made. The sandbox keeps the earlier values. A new sandbox
      * gets the new values. Set only in the answer of `getSandbox`.
      */
     "agent_changed"?: boolean | null;
+
+    /**
+     * AgentConfig True when the sandbox gets the configuration files of the user for the agent at its next start.
+     */
+    "agent_config"?: boolean | null;
     "agent_session"?: AgentSession | null;
 
     /**
@@ -3112,6 +3224,14 @@ export interface Sandbox {
     "network_sent_bytes"?: number | null;
 
     /**
+     * Operation The ID of the operation that works on the sandbox now, for
+     * example the create of another client. Only `GET
+     * /v1/sandboxes/{id}` gives it, and only in the states `creating`,
+     * `starting`, `stopping` and `removing`.
+     */
+    "operation"?: string | null;
+
+    /**
      * Pending Settings of an update that wait for the next start of the sandbox. A
      * field that is not set does not change. `resources` has only the limits
      * that change. `mounts` and `shadows` have the full new lists, and
@@ -3275,7 +3395,21 @@ export interface SandboxCreate {
      * Agent Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`, `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`, or an agent of the user (`listAgents`).
      */
     "agent": string;
+
+    /**
+     * AgentArgs Arguments for the command of the agent at each start. The sandbox
+     * keeps them. For the arguments of one run, use `agent_args` of
+     * `createExec`.
+     */
     "agent_args"?: string[] | null;
+
+    /**
+     * AgentConfig Share the configuration files of the user for the agent with the
+     * sandbox, read-only: the instructions, the skills, the commands
+     * and the subagents. Never a login, a hook, a plug-in or an MCP
+     * server. The default comes from the setting `agent_config`.
+     */
+    "agent_config"?: boolean | null;
 
     /**
      * AllowNetwork Hosts that the sandbox can connect to, as in a network rule, for
@@ -3287,6 +3421,14 @@ export interface SandboxCreate {
      * rule does.
      */
     "allow_network"?: string[] | null;
+
+    /**
+     * AllowSensitiveFolders Accept a workspace or a mount that is the home folder of the
+     * user, that holds it, or that has keys or logins. Without it,
+     * such a create gives `forbidden` with the reason
+     * `sensitive_folder`. The default is false.
+     */
+    "allow_sensitive_folders"?: boolean | null;
 
     /**
      * Ask Keep the permission prompts of the agent in its agent session.
@@ -3465,11 +3607,12 @@ export interface SandboxCreate {
      * host does not have it. `always` pulls it each time, and the
      * create fails when the pull fails. `never` does not pull it: the
      * create fails with `not_found` when the host does not have it.
-     * The daemon never pulls an official agent template. For an agent
-     * file with install lines, the value is for the base image, when
-     * the daemon makes the template. A sandbox with kits has no pull
-     * policy, and a request that finds a sandbox that exists pulls
-     * nothing.
+     * The daemon makes an official agent template, so `always` does
+     * not make it again, and `never` needs it on the host. For an
+     * agent file with install lines, the value is for the base image,
+     * when the daemon makes the template. A sandbox with kits has no
+     * pull policy, and a request that finds a sandbox that exists
+     * pulls nothing.
      */
     "pull"?: SandboxCreatePull | null;
 
@@ -3501,7 +3644,21 @@ export interface SandboxCreate {
     "start"?: boolean | null;
 
     /**
-     * Template Template image reference. The default comes from the agent.
+     * StartAgent False starts the sandbox with no agent session. `createExec`
+     * with `agent` starts the session later, for example with
+     * `agent_args` or `resume`. The next start of the sandbox starts
+     * the agent again. The default is true.
+     */
+    "start_agent"?: boolean | null;
+
+    /**
+     * Template Template image reference. The default comes from the agent. The
+     * short names `slim`, `docker` and `full` are the base templates
+     * of Sandpit, when the daemon has the function `base-templates`.
+     * A short name selects the base image of the official template of
+     * the agent. For the agent `shell`, it selects the template. When
+     * the request finds a sandbox that exists and whose base template
+     * has less than the short name asks for, the error is `conflict`.
      */
     "template"?: string | null;
 
@@ -3541,11 +3698,12 @@ export interface SandboxCreate {
  * host does not have it. `always` pulls it each time, and the
  * create fails when the pull fails. `never` does not pull it: the
  * create fails with `not_found` when the host does not have it.
- * The daemon never pulls an official agent template. For an agent
- * file with install lines, the value is for the base image, when
- * the daemon makes the template. A sandbox with kits has no pull
- * policy, and a request that finds a sandbox that exists pulls
- * nothing.
+ * The daemon makes an official agent template, so `always` does
+ * not make it again, and `never` needs it on the host. For an
+ * agent file with install lines, the value is for the base image,
+ * when the daemon makes the template. A sandbox with kits has no
+ * pull policy, and a request that finds a sandbox that exists
+ * pulls nothing.
  */
 export enum SandboxCreatePull {
     /**
@@ -3810,6 +3968,11 @@ export interface Secret {
     "places"?: SecretPlace[] | null;
 
     /**
+     * Sandboxes The running sandboxes that use the secret, and what each of them needs. The answer of a `PUT` always has it.
+     */
+    "sandboxes"?: CredentialSandbox[] | null;
+
+    /**
      * Scope `global`: the secret is for all sandboxes. The name of a sandbox:
      * the secret is only for that sandbox. `account_<name>`: the secret
      * is only for the sandboxes that use the account (see
@@ -3927,6 +4090,11 @@ export interface SecretLogin {
      * RedirectUri The address that gets the answer of the provider.
      */
     "redirect_uri"?: string | null;
+
+    /**
+     * Sandboxes The running sandboxes that use the login, and what each of them needs. Set when the login is complete.
+     */
+    "sandboxes"?: CredentialSandbox[] | null;
 
     /**
      * Scope `global`, or the name of a sandbox.
@@ -4122,6 +4290,23 @@ export interface SystemInfo {
     "default_backend": string;
 
     /**
+     * Features The names of the functions that a client can look for before it
+     * uses them. A daemon that does not have a function leaves its
+     * name out, and an old daemon does not send the field.
+     * `official-templates`: the daemon makes the official agent
+     * templates. `agent-versions`: the daemon has the operations
+     * `listAgents` and `updateAgent`. `base-templates`: the daemon
+     * knows the short names `slim`, `docker` and `full` of the base
+     * templates.
+     * `agent-run`: `createExec` has `agent_args`, `resume`, `prompt`
+     * and `headless`, and a create and a start have `start_agent`.
+     * `sensitive-folders`: a create and an update have
+     * `allow_sensitive_folders`.
+     * `agent-config`: a create has `agent_config`.
+     */
+    "features"?: string[] | null;
+
+    /**
      * KitCapabilities The capability types of kits that this daemon supports, for example `network-policy@2`.
      */
     "kit_capabilities"?: string[] | null;
@@ -4130,6 +4315,11 @@ export interface SystemInfo {
      * KitSpecVersion The version of the Kit Specification that the daemon uses, for example `3.0.0-m.14`.
      */
     "kit_spec_version"?: string | null;
+
+    /**
+     * LogLevel The present level of the daemon log (see `setLogLevel`).
+     */
+    "log_level"?: LogLevel | null;
     "mcp"?: SystemMcpInfo | null;
 
     /**
@@ -4149,6 +4339,17 @@ export interface SystemInfo {
     "sandboxes_running": number;
     "sandboxes_total": number;
     "secret_store": string;
+
+    /**
+     * SettingsError The error in the settings file. The daemon then uses the settings
+     * from before the error. Not set when the file is good.
+     */
+    "settings_error"?: string | null;
+
+    /**
+     * SettingsRestartKeys The settings with a new value that applies only after a restart of the daemon.
+     */
+    "settings_restart_keys"?: string[] | null;
 
     /**
      * SshAgent The SSH agent of the host that the daemon forwards to sandboxes.
@@ -4200,10 +4401,25 @@ export interface Template {
     "agent"?: string | null;
 
     /**
-     * BaseDiskBytes The size of the base disk that the microVM sandboxes of the template share. Not set when the template has no base disk.
+     * AgentVersion The version of the agent. Not set when the template does not tell it.
+     */
+    "agent_version"?: string | null;
+
+    /**
+     * BaseDiskBytes The disk space of the disks that the microVM sandboxes of the
+     * template start from, also of the disk that other templates share.
+     * Not set when the template has no base disk.
      */
     "base_disk_bytes"?: number | null;
     "digest": string;
+
+    /**
+     * DiskBytes All the disk space that the template uses: the downloaded layers,
+     * the unpacked root file system and the base disk. It includes
+     * `shared_bytes`. A removal of the template frees `disk_bytes`
+     * minus `shared_bytes`.
+     */
+    "disk_bytes"?: number | null;
     "id": string;
     "in_use": boolean;
     "labels"?: { [_ in string]?: string } | null;
@@ -4218,6 +4434,25 @@ export interface Template {
      * Refs All names of the template, `ref` included.
      */
     "refs"?: string[] | null;
+
+    /**
+     * SharedBytes The part of `disk_bytes` that other templates or kits also use.
+     */
+    "shared_bytes"?: number | null;
+
+    /**
+     * Shares The parts of `shared_bytes`. Not set when the template shares
+     * nothing. For the disk space of several templates, add
+     * `disk_bytes` minus `shared_bytes` of each one, and add the share
+     * of each `id` one time.
+     */
+    "shares"?: TemplateShare[] | null;
+
+    /**
+     * SizeBytes The size of the unpacked root file system, also of the parts that
+     * other templates share. It is 0 when the template has only a base
+     * disk.
+     */
     "size_bytes": number;
     "workdir"?: string | null;
 }
@@ -4226,6 +4461,12 @@ export interface Template {
  * TemplateRef defines model for TemplateRef.
  */
 export interface TemplateRef {
+    /**
+     * Base The base template that the template starts from: `slim`,
+     * `docker` or `full`. Each one has all that the ones before it
+     * have. Not set when the template does not tell it.
+     */
+    "base"?: string | null;
     "digest"?: string | null;
     "ref": string;
 }
@@ -4258,6 +4499,18 @@ export interface TemplateSave {
      * Stop Stop a running sandbox first, and start it again after the save.
      */
     "stop"?: boolean | null;
+}
+
+/**
+ * TemplateShare Disk space that several templates use together.
+ */
+export interface TemplateShare {
+    "bytes": number;
+
+    /**
+     * Id The same for all templates that use this space. It is valid only in one answer.
+     */
+    "id": string;
 }
 
 /**

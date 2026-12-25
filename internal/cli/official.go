@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"os"
 	"path"
@@ -30,14 +29,19 @@ import (
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
-// The official agent templates are not published. The CLI builds an
-// official agent template at its first use: before run or create makes a
-// sandbox with the template, and with template build --official. The build
-// uses the machinery of template build: a builder sandbox from the base
-// image, BuildKit in the sandbox, the archive check and the import. The
-// builder runs the target of the template in the embedded bake file, as CI
-// does, and gives the copy of the base image in the template store to the
-// build as the build context "sandpit-base".
+// The official agent templates are not published. The daemon makes an
+// official agent template at its first use, with no Docker (see
+// internal/sandbox/official.go), so run and create do nothing special.
+// template build --official asks the daemon to make the template again.
+//
+// With a change that the daemon cannot make (a build argument, a name, a
+// base image of the user) or with --keep, template build --official builds
+// the Dockerfile of the template with the machinery of template build: a
+// builder sandbox from the base image, BuildKit in the sandbox, the archive
+// check and the import. Only for the base image slim, which has no Docker, the
+// builder sandbox has the base template docker. The builder runs the target of the template in the embedded bake
+// file, as CI does, and gives the copy of the base image in the template
+// store to the build as the build context "sandpit-base".
 
 // bakeScript builds one target of the embedded bake file and saves the
 // image. The values go as arguments of sh, not into the script, so that no
@@ -78,15 +82,23 @@ type daemonView struct {
 	settings config.Settings
 	arch     string
 	storeDir string
+	// version is the version of the daemon, or "" when it is not known.
+	version string
+	// noOfficial tells that the daemon is too old to make the official
+	// templates.
+	noOfficial bool
+	// baseTemplates tells that the daemon makes the official templates on
+	// each base template.
+	baseTemplates bool
 }
 
-// daemonView asks the daemon for its system information and for its
-// settings (getDaemonSettings): the base image of the templates and the
-// templates of the agents. The daemon can be on another computer, so the
-// CLI never reads the settings file of the daemon. The CLI reads the
-// template folder only for a local daemon (see sendBase). When the daemon
-// does not give its settings, the CLI uses the defaults and prints a
-// warning: the daemon then reports a template that does not exist.
+// daemonView asks the daemon for its system information and for the base
+// image of the templates in its settings (getDaemonSettings). The daemon
+// can be on another computer, so the CLI never reads the settings file of
+// the daemon. The CLI reads the template folder only for a local daemon
+// (see sendBase). When the daemon does not give its settings, the CLI uses
+// the defaults and prints a warning: the daemon then reports a template
+// that does not exist.
 func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 	v := daemonView{settings: config.Defaults(), arch: runtime.GOARCH}
 	if info, err := c.SystemInfo(ctx); err == nil {
@@ -96,6 +108,9 @@ func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 		if !c.Remote() {
 			v.storeDir = info.Paths["templates"]
 		}
+		v.version = info.Version
+		v.noOfficial = !slices.Contains(strs(info.Features), api.FeatureOfficialTemplates)
+		v.baseTemplates = slices.Contains(strs(info.Features), api.FeatureBaseTemplates)
 	}
 	ds, err := c.DaemonSettings(ctx)
 	if err != nil {
@@ -110,9 +125,6 @@ func (a *app) daemonView(ctx context.Context, c *client.Client) daemonView {
 		}
 		v.settings.Templates.BaseImage = b
 	}
-	if ds.Agents != nil {
-		v.settings.Agents = maps.Clone(*ds.Agents)
-	}
 	return v
 }
 
@@ -121,106 +133,23 @@ func (a *app) settingsFor(ctx context.Context, c *client.Client) config.Settings
 	return a.daemonView(ctx, c).settings
 }
 
-// ensureOfficial builds the official agent template that a create request
-// needs, when the template store does not have it. It finds the template
-// as the daemon does: the template of the request, or the template that the
-// daemon gives for the agent (AgentInfo.OfficialTemplate). For an older
-// daemon, it is the agents setting, or the official agent template of the
-// agent for templates.base_image. Only
-// the official template of this Sandpit version and base image can be
-// built; for any other reference, and for an existing sandbox, it does
-// nothing, and the daemon reports what is wrong.
-func (a *app) ensureOfficial(ctx context.Context, c *client.Client, req api.SandboxCreate) error {
-	if req.Agent == "" {
-		return nil
-	}
-	// The cheap checks first: system info runs the backend checks of the
-	// daemon.
-	if req.Template != nil && strings.TrimSpace(*req.Template) != "" {
-		if _, _, ok := officialtemplates.ParseRef(*req.Template); !ok {
-			return nil
-		}
-	}
-	if req.Pull != nil && *req.Pull == api.SandboxCreatePullNever {
-		// The daemon tells that the template is not there, and how to
-		// build it.
-		return nil
-	}
-	if sb, err := a.findSandbox(ctx, c, req); err != nil || sb != nil {
-		return nil
-	}
-	official := ""
-	if req.Template == nil || strings.TrimSpace(*req.Template) == "" {
-		// The daemon knows which template the agent needs, also for an
-		// agent file. An older daemon does not have the call.
-		if ag := a.agentInfo(ctx, c, req.Agent); ag != nil {
-			if official = str(ag.OfficialTemplate); official == "" {
-				return nil
-			}
-		}
-	}
-	v := a.daemonView(ctx, c)
-	base := v.settings.BaseImage()
-	request := str(req.Template)
-	if official != "" {
-		var err error
-		if request, err = officialtemplates.RefFor(official, base); err != nil {
-			return nil
-		}
-	}
-	ref, tp := officialtemplates.Choose(req.Agent, request, v.settings.Agents[req.Agent], base)
-	if tp == nil {
-		return nil
-	}
-	if have, err := a.hasTemplate(ctx, c, ref); err != nil || have {
-		return err
-	}
-
-	// Before the build, because a model server that does not run stops the
-	// create.
-	if err := a.checkModel(ctx, c, req); err != nil {
-		return err
-	}
-
-	ctx, cancel := a.signalContext(ctx)
-	defer cancel()
-	unlock, err := a.lockBuild(ctx, ref, tp.Name)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	// Another command can have built it while this one waited.
-	if have, err := a.hasTemplate(ctx, c, ref); err != nil || have {
-		return err
-	}
-	a.infof("Building the %s template. This happens once for each Sandpit version and can take some minutes.", tp.Name)
-	op, err := a.buildOfficial(ctx, c, v, *tp, base, ref, nil, false)
-	if err != nil {
-		return err
-	}
-	if t := op.Template; t != nil {
-		a.infof("Built %s (template %s, %s).", clean(ref), clean(t.Id), humanSize(t.SizeBytes))
-	}
-	return nil
-}
-
-// hasTemplate tells if the template store has a template with the
-// reference ref.
-func (a *app) hasTemplate(ctx context.Context, c *client.Client, ref string) (bool, error) {
+// findTemplate returns the template of the daemon with the reference ref,
+// or nil.
+func (a *app) findTemplate(ctx context.Context, c *client.Client, ref string) *api.Template {
 	want, err := imageref.Normalise(strings.TrimSpace(ref))
 	if err != nil {
-		return false, nil
+		return nil
 	}
 	list, err := c.ListTemplates(ctx)
 	if err != nil {
-		return false, err
+		return nil
 	}
-	for _, t := range list {
+	for i, t := range list {
 		if hasRef(t, want) {
-			return true, nil
+			return &list[i]
 		}
 	}
-	return false, nil
+	return nil
 }
 
 // hasRef tells if want, in its normal form, is a name of the template t.
@@ -229,25 +158,6 @@ func hasRef(t api.Template, want string) bool {
 		n, err := imageref.Normalise(ref)
 		return err == nil && n == want
 	})
-}
-
-// templateDigest returns the digest of the template with the reference
-// ref, or "".
-func (a *app) templateDigest(ctx context.Context, c *client.Client, ref string) string {
-	want, err := imageref.Normalise(strings.TrimSpace(ref))
-	if err != nil {
-		return ""
-	}
-	list, err := c.ListTemplates(ctx)
-	if err != nil {
-		return ""
-	}
-	for _, t := range list {
-		if hasRef(t, want) {
-			return t.Digest
-		}
-	}
-	return ""
 }
 
 // lockBuild takes the lock of the build of ref, so that two sandpit
@@ -314,11 +224,10 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	defer cancel()
 	v := a.daemonView(ctx, c)
 	base := v.settings.BaseImage()
-	if flagChanged(cmd.Flags(), "base") {
-		base = o.base
-	}
-	if _, err := officialtemplates.NormaliseBase(base); err != nil {
-		return usagef(cmd, "bad --base %q: %v", base, err)
+	if o.base != "" {
+		if base, err = officialtemplates.NormaliseBase(o.base); err != nil {
+			return usagef(cmd, "bad --base %q: %v", o.base, err)
+		}
 	}
 	tag := o.tag
 	if tag == "" {
@@ -327,6 +236,17 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 		}
 	} else if err := checkTag(cmd, tag); err != nil {
 		return err
+	}
+	if o.tag == "" && !o.keep {
+		// Without --base, the daemon selects the base image: the settings can
+		// have another base template for one agent.
+		if o.base == "" {
+			return a.makeOfficial(ctx, c, v, tp, "")
+		}
+		setting, err := officialtemplates.NormaliseBase(v.settings.BaseImage())
+		if _, ok := officialtemplates.BaseByRef(base); ok && v.baseTemplates || err == nil && setting == base {
+			return a.makeOfficial(ctx, c, v, tp, base)
+		}
 	}
 	if _, _, official := officialtemplates.ParseRef(tag); official {
 		unlock, err := a.lockBuild(ctx, tag, tp.Name)
@@ -343,11 +263,44 @@ func (a *app) buildOfficialCmd(cmd *cobra.Command, o buildOpts) error {
 	return a.printBuilt(op, tag)
 }
 
+// makeOfficial asks the daemon to make the official agent template tp on the
+// newest image of base, or of the base image of the settings when base is
+// empty. The settings of the daemon select the version of the agent, so that
+// a new sandbox uses the template.
+func (a *app) makeOfficial(ctx context.Context, c *client.Client, v daemonView, tp officialtemplates.Template, base string) error {
+	if v.noOfficial {
+		return oldDaemonError(c, v.version, "cannot make the official templates of this CLI")
+	}
+	// The digests of the templates before the pull: a pull can find that the
+	// template is up to date. This is an extra, so an error does not stop the
+	// command.
+	before, _ := c.ListTemplates(ctx)
+	a.infof("Making the %s template.", tp.Name)
+	op, err := a.runPull(ctx, c, "template build", func(ctx context.Context) (*api.Operation, error) {
+		return c.MakeAgentTemplate(ctx, tp.Agent, base)
+	})
+	if err != nil {
+		return err
+	}
+	t := op.Template
+	if t == nil {
+		return a.printBuilt(op, tp.Name)
+	}
+	if !a.jsonOut() && !a.quiet && slices.ContainsFunc(before, func(b api.Template) bool { return b.Ref == t.Ref && b.Digest == t.Digest }) {
+		_, err := fmt.Fprintf(a.out, "The template %s is up to date (template %s, %s, %s).\n", clean(t.Ref), clean(t.Id), clean(t.Digest), humanSize(t.SizeBytes))
+		return err
+	}
+	return a.printBuilt(op, t.Ref)
+}
+
 // checkTag checks the -t value of template build. The registry host of
 // the official agent templates is for official builds only.
 func checkTag(cmd *cobra.Command, tag string) error {
 	if strings.ContainsAny(tag, " \t\n'\"$`\\;&|") {
 		return usagef(cmd, "bad --tag %q", tag)
+	}
+	if b, ok := officialtemplates.LookupBase(tag); ok {
+		return usagef(cmd, "bad --tag %q: %s is the name of a base template of Sandpit; give another name, such as my-template:1", tag, b.Name)
 	}
 	n, err := imageref.Normalise(tag)
 	if err != nil {
@@ -367,8 +320,7 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 	if err != nil {
 		return nil, err
 	}
-	hosts := append(officialtemplates.FrontendHosts(), tp.Hosts...)
-	if err := a.checkBuildHosts(ctx, c, "", "the build of the "+tp.Name+" template", hosts); err != nil {
+	if err := a.checkBuildHosts(ctx, c, "", "the build of the "+tp.Name+" template", buildHosts(tp)); err != nil {
 		return nil, err
 	}
 	tmp, err := os.MkdirTemp("", "sandpit-official-")
@@ -379,8 +331,9 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 	if err := tp.WriteContext(tmp); err != nil {
 		return nil, fmt.Errorf("write the build files of the %s template: %w", tp.Name, err)
 	}
+	builder := officialtemplates.BuilderImage(base)
 	job := buildJob{
-		base: base,
+		base: builder,
 		tag:  tag,
 		want: want,
 		keep: keep,
@@ -391,6 +344,10 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 			a.infof("Copying the build files of the %s template...", tp.Name)
 			if err := a.sendTar(ctx, c, name, tmp, ".", "/work"); err != nil {
 				return nil, fmt.Errorf("copy the build files: %w", err)
+			}
+			if builder != base {
+				// The sandbox has another image than the base image.
+				sb = nil
 			}
 			baseCtx, err := a.sendBase(ctx, c, v, name, base, sb)
 			if err != nil {
@@ -406,20 +363,29 @@ func (a *app) buildOfficial(ctx context.Context, c *client.Client, v daemonView,
 	return a.runBuildJob(ctx, c, job)
 }
 
-// checkBuildHosts checks that the network policy allows each host:port of
-// hosts for the builder sandbox (sandbox, or a new sandbox when it is
-// empty). It does not change the policy. It returns an error that names
-// each host that the policy denies, with the command that allows them.
-func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, what string, hosts []string) error {
-	var missing, ask []string
+// buildHosts returns the hosts, as host:port, that the first build of an
+// official template needs.
+func buildHosts(tp officialtemplates.Template) []string {
+	return append(officialtemplates.FrontendHosts(), tp.Hosts...)
+}
+
+// allowCommand returns the command that allows the hosts.
+func allowCommand(hosts []string) string {
+	return "sandpit policy allow network " + strings.Join(hosts, " ")
+}
+
+// policyHosts returns the host:port values of hosts that the network policy
+// denies for the sandbox (or for a new sandbox when it is empty), and the
+// ones for which it asks the user.
+func policyHosts(ctx context.Context, c *client.Client, sandbox string, hosts []string) (denied, ask []string, err error) {
 	for _, hp := range hosts {
 		host, ps, err := net.SplitHostPort(hp)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		port, err := strconv.Atoi(ps)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		req := api.PolicyCheckRequest{Host: &host, Port: &port}
 		if sandbox != "" {
@@ -427,19 +393,31 @@ func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, wh
 		}
 		res, err := c.CheckPolicy(ctx, req)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
 		switch res.Decision {
 		case api.PolicyCheckResultDecisionDeny:
-			missing = append(missing, hp)
+			denied = append(denied, hp)
 		case api.PolicyCheckResultDecisionAsk:
 			ask = append(ask, hp)
 		}
 	}
+	return denied, ask, nil
+}
+
+// checkBuildHosts checks that the network policy allows each host:port of
+// hosts for the builder sandbox (sandbox, or a new sandbox when it is
+// empty). It does not change the policy. It returns an error that names
+// each host that the policy denies, with the command that allows them.
+func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, what string, hosts []string) error {
+	missing, ask, err := policyHosts(ctx, c, sandbox, hosts)
+	if err != nil {
+		return err
+	}
 	if len(missing) > 0 {
 		return &cmdError{
 			msg:  fmt.Sprintf("the network policy does not allow %s, which %s needs", strings.Join(missing, ", "), what),
-			hint: "Allow the hosts, then run the command again: sandpit policy allow network " + strings.Join(missing, " "),
+			hint: "Allow the hosts, then run the command again: " + allowCommand(missing),
 		}
 	}
 	if len(ask) > 0 {
@@ -451,11 +429,13 @@ func (a *app) checkBuildHosts(ctx context.Context, c *client.Client, sandbox, wh
 // sendBase gives the base image to the build. It copies the base image
 // from the template store into /work/sandpit-base of the builder sandbox,
 // as an OCI image layout, and returns the build context
-// "oci-layout://sandpit-base@<digest>". The builder sandbox runs from the
-// base image, so the store has it. When the CLI cannot read the store, for
-// example because the daemon is on another computer, the build downloads
-// the base image again: sendBase then checks the network policy for the
-// registry of the base image, and returns "docker-image://<base>".
+// "oci-layout://sandpit-base@<digest>". sb is the builder sandbox when it
+// runs from the base image: then the store has the image. If not, sb is nil,
+// and the daemon pulls the image when the store does not have it. When the
+// CLI cannot read the store, for example because the daemon is on another
+// computer, the build downloads the base image again: sendBase then checks
+// the network policy for the registry of the base image, and returns
+// "docker-image://<base>".
 func (a *app) sendBase(ctx context.Context, c *client.Client, v daemonView, name, base string, sb *api.Sandbox) (string, error) {
 	digest := ""
 	err := errors.New("the template store has no copy of the base image")
@@ -466,7 +446,21 @@ func (a *app) sendBase(ctx context.Context, c *client.Client, v daemonView, name
 			digest = *sb.Template.Digest
 		}
 		if digest == "" {
-			digest = a.templateDigest(ctx, c, base)
+			if t := a.findTemplate(ctx, c, base); t != nil {
+				digest = t.Digest
+			}
+		}
+		if digest == "" && sb == nil {
+			a.infof("Pulling the base image %s...", clean(base))
+			op, perr := a.pullTemplate(ctx, c, base)
+			switch {
+			case ctx.Err() != nil:
+				return "", ctx.Err()
+			case perr != nil:
+				err = perr
+			case op.Template != nil:
+				digest = op.Template.Digest
+			}
 		}
 	}
 	if digest != "" {

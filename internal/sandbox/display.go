@@ -260,37 +260,20 @@ func (rt *runtime) dialGuestDisplay(ctx context.Context) (net.Conn, error) {
 	if err != nil {
 		return nil, err
 	}
-	type result struct {
-		st  net.Conn
-		err error
+	st, _, err := openStream(ctx, c, guestproto.Request{Op: guestproto.OpDisplayConnect})
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		// Client.Stream has no context. The deadline of the call and
-		// the end of the session limit it.
-		st, _, err := c.Stream(guestproto.Request{Op: guestproto.OpDisplayConnect})
-		ch <- result{st, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil {
-			if oldGuestText(r.err.Error()) {
-				return nil, errNoDisplayServer
-			}
-			if rt.ctx.Err() != nil {
-				return nil, backend.ErrNotRunning
-			}
-			return nil, errors.New(cleanText(r.err.Error(), guestproto.MaxDisplayText))
+	if err != nil {
+		if oldGuestText(err.Error()) {
+			return nil, errNoDisplayServer
 		}
-		return r.st, nil
-	case <-ctx.Done():
-		go func() {
-			if r := <-ch; r.st != nil {
-				r.st.Close()
-			}
-		}()
-		return nil, ctx.Err()
+		if rt.ctx.Err() != nil {
+			return nil, backend.ErrNotRunning
+		}
+		return nil, errors.New(cleanText(err.Error(), guestproto.MaxDisplayText))
 	}
+	return st, nil
 }
 
 // dialDisplay implements Manager.DialDisplay.

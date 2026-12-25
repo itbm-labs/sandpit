@@ -18,7 +18,6 @@ import (
 type fakeAgentManager struct {
 	*fakeManager
 
-	list    []sandbox.AgentInfo
 	puts    []string
 	removed []string
 	err     error
@@ -31,17 +30,15 @@ func (h *harness) withAgentManager() *fakeAgentManager {
 	return m
 }
 
-func (m *fakeAgentManager) Agents() ([]sandbox.AgentInfo, error) { return m.list, m.err }
-
 func (m *fakeAgentManager) Agent(name string) (sandbox.AgentInfo, error) {
 	if m.err != nil {
 		return sandbox.AgentInfo{}, m.err
 	}
-	i := slices.IndexFunc(m.list, func(a sandbox.AgentInfo) bool { return a.Name == name })
+	i := slices.IndexFunc(m.agents, func(a sandbox.AgentInfo) bool { return a.Name == name })
 	if i < 0 {
 		return sandbox.AgentInfo{}, &sandbox.Error{Code: sandbox.CodeNotFound, Message: "no agent " + name}
 	}
-	return m.list[i], nil
+	return m.agents[i], nil
 }
 
 func (m *fakeAgentManager) PutAgent(text, origin string, replace bool) (sandbox.AgentInfo, error) {
@@ -98,7 +95,6 @@ func TestAgentsNeedAgentManager(t *testing.T) {
 	h.expectError(http.StatusServiceUnavailable, "unavailable", "GET", "/v1/agents", nil)
 	h.withFakeManager()
 	for _, rt := range []stubRoute{
-		{"GET", "/v1/agents", nil},
 		{"GET", "/v1/agents/claude", nil},
 		{"POST", "/v1/agents", api.AgentAdd{Definition: agentText}},
 		{"DELETE", "/v1/agents/mine", nil},
@@ -117,8 +113,8 @@ func TestListAgents(t *testing.T) {
 	kit := userAgentInfo("version: 1\nname: kitty\nkits:\n  - docker.io/acme/kitty:1\n  - {ref: docker.io/acme/lint:2, args: {level: high}}\nhosts: [example.com]\n")
 	over := userAgentInfo("version: 1\nname: claude\npermission_flags: [--permission-mode, plan]\n")
 	over.Builtin = true
-	m.list = []sandbox.AgentInfo{
-		{Name: "claude", Builtin: true, Agent: claude, Template: "sandpit.invalid/claude:1", Official: "claude"},
+	m.agents = []sandbox.AgentInfo{
+		{Name: "claude", Builtin: true, Agent: claude, Template: "sandpit.invalid/claude:1"},
 		mine, broken, kit, over,
 	}
 	var list []api.AgentInfo
@@ -129,7 +125,7 @@ func TestListAgents(t *testing.T) {
 
 	c := list[0]
 	if c.Source != api.AgentSourceBuiltin || c.Overrides != nil || c.File != nil || c.Description != claude.Description ||
-		deref(c.Template) != "sandpit.invalid/claude:1" || deref(c.OfficialTemplate) != "claude" || c.TemplateReady || c.TemplateId != nil ||
+		deref(c.Template) != "sandpit.invalid/claude:1" || c.TemplateReady || c.TemplateId != nil ||
 		!slices.Equal(deref(c.Command), claude.Command) || !slices.Contains(deref(c.Prompt), "{prompt}") || !slices.Equal(deref(c.Services), claude.Services) {
 		t.Errorf("built-in agent = %+v", c)
 	}
@@ -165,13 +161,13 @@ func TestListAgents(t *testing.T) {
 	if deref(one.Definition) != agentText {
 		t.Errorf("definition = %q", deref(one.Definition))
 	}
-	m.list = []sandbox.AgentInfo{userAgentInfo("\xff")}
+	m.agents = []sandbox.AgentInfo{userAgentInfo("\xff")}
 	h.expect(http.StatusOK, "GET", "/v1/agents/mine", nil, &one)
 	if deref(one.Definition) != "\uFFFD" || deref(one.Error) == "" {
 		t.Errorf("file with a bad byte: %q, error %q", deref(one.Definition), deref(one.Error))
 	}
 	h.expectError(http.StatusNotFound, "not_found", "GET", "/v1/agents/nosuch", nil)
-	m.err = errors.New("boom")
+	m.errs = map[string]error{"Agents": errors.New("boom")}
 	h.expectError(http.StatusInternalServerError, "internal", "GET", "/v1/agents", nil)
 }
 

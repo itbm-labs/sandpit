@@ -20,6 +20,21 @@ class ExecCreate:
     """
     Attributes:
         agent (bool | Unset): Use the agent session of the sandbox. The daemon ignores `cmd`. Default: False.
+        agent_args (list[str] | Unset): With `agent`: the arguments of the agent for this run. They take
+            the place of the `agent_args` of the sandbox, and an empty list
+            gives no arguments. The sandbox does not keep them.
+        resume (bool | Unset): With `agent`: continue the last conversation of the agent in the
+            folder of the sandbox. When the sandbox has no conversation, or
+            the agent cannot continue one, the agent starts a new
+            conversation, and `resumed` of the answer is false. The default
+            is false.
+        prompt (str | Unset): With `agent`: run this one task with no terminal, and end. The
+            agent gets the prompt with its own command for a script, for
+            example `claude -p`. An agent with no such command gives
+            `invalid_argument`.
+        headless (bool | Unset): With `agent`: run the command of the agent as a command of its
+            own, with no terminal. `prompt` needs no `headless`. The default
+            is false.
         cmd (list[str] | Unset):
         env (ExecCreateEnv | Unset):
         workdir (str | Unset):
@@ -32,6 +47,10 @@ class ExecCreate:
     """
 
     agent: bool | Unset = False
+    agent_args: list[str] | Unset = UNSET
+    resume: bool | Unset = UNSET
+    prompt: str | Unset = UNSET
+    headless: bool | Unset = UNSET
     cmd: list[str] | Unset = UNSET
     env: ExecCreateEnv | Unset = UNSET
     workdir: str | Unset = UNSET
@@ -45,6 +64,16 @@ class ExecCreate:
 
     def to_dict(self) -> dict[str, Any]:
         agent = self.agent
+
+        agent_args: list[str] | Unset = UNSET
+        if not isinstance(self.agent_args, Unset):
+            agent_args = self.agent_args
+
+        resume = self.resume
+
+        prompt = self.prompt
+
+        headless = self.headless
 
         cmd: list[str] | Unset = UNSET
         if not isinstance(self.cmd, Unset):
@@ -73,6 +102,14 @@ class ExecCreate:
         field_dict.update({})
         if agent is not UNSET:
             field_dict["agent"] = agent
+        if agent_args is not UNSET:
+            field_dict["agent_args"] = agent_args
+        if resume is not UNSET:
+            field_dict["resume"] = resume
+        if prompt is not UNSET:
+            field_dict["prompt"] = prompt
+        if headless is not UNSET:
+            field_dict["headless"] = headless
         if cmd is not UNSET:
             field_dict["cmd"] = cmd
         if env is not UNSET:
@@ -101,6 +138,14 @@ class ExecCreate:
         d = dict(src_dict)
         agent = d.pop("agent", UNSET)
 
+        agent_args = cast(list[str], d.pop("agent_args", UNSET))
+
+        resume = d.pop("resume", UNSET)
+
+        prompt = d.pop("prompt", UNSET)
+
+        headless = d.pop("headless", UNSET)
+
         cmd = cast(list[str], d.pop("cmd", UNSET))
 
         _env = d.pop("env", UNSET)
@@ -126,6 +171,10 @@ class ExecCreate:
 
         exec_create = cls(
             agent=agent,
+            agent_args=agent_args,
+            resume=resume,
+            prompt=prompt,
+            headless=headless,
             cmd=cmd,
             env=env,
             workdir=workdir,

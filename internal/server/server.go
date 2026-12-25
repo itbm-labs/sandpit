@@ -27,6 +27,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"sync/atomic"
@@ -58,7 +59,10 @@ type Options struct {
 	Drivers   map[string]backend.Driver
 	// DefaultBackend returns the backend that a new sandbox gets.
 	DefaultBackend func() string
-	Logger         *slog.Logger
+	// CheckBackend checks a backend of Drivers now, and keeps the result
+	// for the next create. Nil means the check of the driver.
+	CheckBackend func(ctx context.Context, name string) backend.Check
+	Logger       *slog.Logger
 	// CustomSecrets holds the definitions of the custom secrets. The
 	// gateway and the sandbox manager must use the same store. With nil,
 	// the API refuses to make a custom secret.
@@ -79,6 +83,13 @@ type Options struct {
 	// /v1/system/reload calls it. With nil, the endpoint answers 503
 	// unavailable.
 	Reload func() ReloadReport
+	// RestartKeys returns the settings with a new value that applies only
+	// after a restart of the daemon. Nil means none.
+	RestartKeys func() []string
+	// LogLevel returns the level of the daemon log. PUT
+	// /v1/system/log-level changes it. With nil, or a nil result, the
+	// endpoint answers 503 unavailable.
+	LogLevel func() *slog.LevelVar
 	// OAuth runs the OAuth logins on the host (POST
 	// /v1/secrets/{scope}/{name}/login), and revokes an OAuth record that
 	// DELETE /v1/secrets/{scope}/{name} removes. With nil, the login

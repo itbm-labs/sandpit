@@ -334,34 +334,17 @@ func (rt *runtime) listenReverse(ctx context.Context, req guestproto.PortReverse
 	if err != nil {
 		return nil, err
 	}
-	type result struct {
-		st  net.Conn
-		err error
+	st, _, err := openStream(ctx, c, guestproto.Request{Op: guestproto.OpPortReverse, Reverse: &req})
+	if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+		return nil, err
 	}
-	ch := make(chan result, 1)
-	go func() {
-		// Client.Stream has no context. The deadline of the call and the
-		// end of the session limit it.
-		st, _, err := c.Stream(guestproto.Request{Op: guestproto.OpPortReverse, Reverse: &req})
-		ch <- result{st, err}
-	}()
-	select {
-	case r := <-ch:
-		if r.err != nil {
-			if rt.ctx.Err() != nil {
-				return nil, backend.ErrNotRunning
-			}
-			return nil, errors.New(cleanText(r.err.Error(), portErrText))
+	if err != nil {
+		if rt.ctx.Err() != nil {
+			return nil, backend.ErrNotRunning
 		}
-		return r.st, nil
-	case <-ctx.Done():
-		go func() {
-			if r := <-ch; r.st != nil {
-				r.st.Close()
-			}
-		}()
-		return nil, ctx.Err()
+		return nil, errors.New(cleanText(err.Error(), portErrText))
 	}
+	return st, nil
 }
 
 // openKitHostPorts opens the host ports of the kit run kr in the guest of

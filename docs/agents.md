@@ -2,9 +2,13 @@
 
 An agent adapter tells Sandpit how to run a coding agent: the template, the
 start command, the credential services and the network hosts. This page
-gives the built-in agents, tells how to add
-[an agent of your own](#your-own-agents), and gives what is special for each
-built-in agent.
+gives the built-in agents and shows how `sandpit run` starts an agent, how you
+give it a task with no terminal, and how it goes on with an earlier
+conversation. It also tells how a sandbox gets your own instructions, skills
+and commands, and how to add [an agent of your own](#your-own-agents). The last
+sections give what is special for some built-in agents.
+
+For the credentials of the agents, see [Credentials](credentials.md).
 
 ## The built-in agents
 
@@ -31,12 +35,8 @@ Mistral, xAI and Amazon Bedrock. See
 use a model on your computer, for example with Ollama. See
 [Local models](local-models.md).
 
-To start an agent, set its secret and run it in your project:
-
-```console
-$ sandpit secret set anthropic
-$ sandpit run pi
-```
+To start an agent, set its secret and run it in your project. See
+[Start an agent](#start-an-agent).
 
 - The real secret stays on the host. The sandbox gets a placeholder, and
   the gateway writes the real value into the requests to the hosts of the
@@ -45,17 +45,173 @@ $ sandpit run pi
   is the isolation boundary. To keep the prompts, see
   [Permission prompts](#permission-prompts).
 - Sandpit does not publish an image with an agent. The first use of an
-  agent downloads the program from its vendor and builds the template on
+  agent downloads the program from its vendor and makes the template on
   your computer. See
   [Agent templates on first use](templates.md#agent-templates-on-first-use).
-- Each Sandpit version pins one version of each agent, and turns off the
-  auto-updater of the agent. The Dockerfile of the template has the version
-  and the checksums, for example `templates/pi/Dockerfile`.
+- Each Sandpit version has a tested version of each agent, and turns off the
+  auto-updater of the agent. To use another version, see
+  [Agent versions](templates.md#agent-versions).
 - The sandbox allows the hosts of the agent in all policy presets. See
   [Agent rules](network-policy.md#agent-rules). The telemetry hosts of the
   vendors are not in these rules.
 
-### Permission prompts
+## Start an agent
+
+```console
+$ sandpit secret set anthropic
+$ cd ~/src/my-app
+$ sandpit run claude
+```
+
+- The first run in a folder makes a sandbox. A later run uses the same
+  sandbox: it starts the sandbox when it is stopped, and it starts the agent
+  when the agent has ended.
+- When the agent still runs, `sandpit run` attaches your terminal to it.
+- To detach, press Ctrl-P, then Ctrl-Q. The agent continues to run.
+- When the agent ends, `sandpit run` returns its exit code. The sandbox
+  continues to run, and a line shows the command that stops it.
+- When you stop the sandbox from another terminal, `sandpit run` ends too,
+  and a line shows the command that starts it again.
+
+The agent starts at its input prompt. It does not ask for a theme, a login
+or the trust of the folder, because Sandpit answers these questions in the
+sandbox. See
+[First start of an agent](configuration.md#first-start-of-an-agent).
+
+OpenCode installs a package from the npm registry at its first start in a
+sandbox. Its screen can stay empty for some time, mainly on the gVisor
+backend.
+
+### Give arguments to the agent
+
+The arguments after `--` go to the agent:
+
+```console
+$ sandpit run claude -- --verbose
+```
+
+- The arguments belong to this run only. The sandbox does not keep them, and
+  the next `sandpit run claude` starts the agent with no arguments.
+- When the agent of the sandbox runs already, it cannot get new arguments.
+  `sandpit run` tells you so, and asks if it can attach with no arguments.
+  With `--no-input`, the command fails.
+- To keep arguments in a sandbox, give them to
+  `sandpit create claude -- ARGS`. Each start of the agent in this sandbox
+  then uses them, also a start of the desktop app. The arguments of a
+  sandbox that an earlier version of `sandpit run` made stay too. For one
+  run with no arguments, put `--` at the end of the command:
+  `sandpit run claude --`.
+
+### Run an agent with no terminal
+
+When the input or the output of `sandpit run` is not a terminal, the agent
+gets no terminal in the sandbox. The output has no control characters of a
+terminal, and the agent reads the input of the command. This run does not
+use the terminal session of the agent, so it also works while the agent runs
+in another terminal:
+
+```console
+$ sandpit run shell -- -c 'npm test' > test.log
+```
+
+Most agents need a terminal, unless their arguments give them a task. To
+give a task to an agent, use `--prompt`.
+
+## Give an agent one task
+
+`--prompt` gives the agent one task. The agent does the task, prints its
+answer and ends. The exit code of `sandpit run` is the exit code of the
+agent, so you can use the command in a script:
+
+```console
+$ sandpit run claude --prompt "fix the failing test"
+```
+
+- Sandpit starts each agent with the command that it has for a task, for
+  example `claude -p` or `codex exec`. The arguments after `--` go to this
+  command too.
+- With `--prompt -`, the command reads the task from its input:
+
+  ```console
+  $ sandpit run codex --prompt - < task.md
+  ```
+
+- The agent can read the input of the command as text for the task:
+
+  ```console
+  $ git diff | sandpit run claude --prompt "review this change"
+  ```
+
+- The task does not use the terminal session of the agent. You can give a
+  task while the agent runs in another terminal.
+- After the task, the sandbox continues to run. `sandpit stop NAME` stops
+  it.
+- An error of Sandpit gives the exit code 125, for example a wrong option or
+  a daemon that does not answer.
+- The agent `shell` takes no task. Use `sandpit exec NAME -- COMMAND`.
+
+The API and the SDKs have the same function. See
+[Run an agent](api.md#run-an-agent) and
+[Give an agent one task](sdks.md#give-an-agent-one-task). An MCP client on
+the host has the tool `agent_run`. See [MCP servers](mcp.md).
+
+## Continue the last conversation
+
+The conversations of an agent stay on the disk of the sandbox, also after a
+stop. A new start of the agent makes a new conversation. To go on with the
+last one, use `--continue`:
+
+```console
+$ sandpit run claude --continue
+```
+
+- When the sandbox is stopped, the command starts it first.
+- When the agent has no conversation in this sandbox, it starts a new one,
+  and a line tells you so. Claude Code also does this when the only
+  conversation is from `--prompt`. To continue that one, use `--prompt TEXT
+  --continue`.
+- When the agent runs already, the command attaches to it. To continue an
+  earlier conversation, end the agent first.
+- `--continue` works with `--prompt`: the task goes to the last
+  conversation.
+- When a `sandpit run` with no `--continue` starts a new conversation, and
+  the sandbox has an older one, a line shows the command that continues it.
+  An agent can hide this line while it runs. The line shows again when the
+  agent ends.
+
+In the terminal dashboard, select the sandbox and press `c`. In the desktop
+app, use the button **Continue the last conversation** of the terminal.
+
+| Agent | What Sandpit adds to the command | Which conversation |
+| --- | --- | --- |
+| `claude` | `--continue` | The last one of the workspace folder. Claude Code does not open a conversation of `--prompt` in a terminal. `--prompt` with `--continue` opens each one. |
+| `codex` | `resume --last` | The last one of the workspace folder |
+| `gemini` | `--resume latest` | The last one of the workspace folder |
+| `copilot` | `--continue` | The last one of all folders in the sandbox |
+| `opencode` | `--continue` | The last one of the workspace folder |
+| `docker-agent` | `--session -1` | The last one of all folders in the sandbox |
+| `kiro` | `--resume` | The last one of the workspace folder |
+| `antigravity` | `--continue` | The last one |
+| `cursor` | `--continue` | The last one |
+| `droid` | `--resume --last` | The last one. `--continue` does not work with `--prompt`, because `droid exec` continues only a session with a given ID. |
+| `goose` | `--resume` | The last one of all folders in the sandbox |
+| `grok` | `--continue` | The last one |
+| `pi` | `--continue` | The last one |
+
+Sandpit does not check first that a conversation exists for `kiro`,
+`antigravity`, `cursor`, `droid`, `grok` and `pi`.
+
+To select an older conversation, give the option of the agent after `--`,
+for example `sandpit run claude -- --resume`. The options of these agents
+are different:
+
+| Agent | Select a conversation |
+| --- | --- |
+| `antigravity` | `sandpit run antigravity -- --conversation ID` |
+| `goose` | `sandpit run goose -- --resume --session-id ID` |
+| `grok` | `sandpit run grok -- --resume ID` |
+
+## Permission prompts
 
 An agent asks before it changes a file or runs a command. In a sandbox,
 Sandpit turns these questions off. To keep them for one sandbox, use
@@ -91,55 +247,123 @@ Notes:
   of the agent.
 - To change `--ask` for a sandbox that exists, stop the sandbox first. Then
   run `sandpit run` with `--ask` or `--ask=false`.
-- `--ask` changes only the agent session. A command that
-  [runs one prompt](#run-one-prompt) has no terminal, so nobody can answer.
-  It keeps the permission flags.
+- `--ask` changes only the agent session. With `--prompt`, the agent has no
+  terminal, so nobody can answer. The command for
+  [one task](#give-an-agent-one-task) keeps the permission flags.
 - An [environment file](environment-files.md) has the key `ask`.
 
-### Run one prompt
+## Share your configuration of an agent
 
-To run an agent for one prompt with no terminal, use `sandpit exec` in a
-running sandbox. The command prints the answer and ends:
+You can have your own instructions, skills and commands for an agent in your
+home folder, for example `~/.claude/CLAUDE.md`. A sandbox does not see your
+home folder. Sandpit can give a sandbox a read-only copy of these files.
+This is off until you turn it on:
 
-| Agent | Command in the sandbox |
-| --- | --- |
-| `antigravity` | `agy --dangerously-skip-permissions -p "PROMPT"` |
-| `cursor` | `cursor-agent --force --trust --approve-mcps -p "PROMPT"` |
-| `droid` | `droid exec --skip-permissions-unsafe "PROMPT"` |
-| `goose` | `goose run -t "PROMPT"` |
-| `grok` | `grok --always-approve -p "PROMPT"` |
-| `pi` | `pi --approve -p "PROMPT"` |
+- **For one sandbox:** `sandpit run claude --agent-config`, or
+  `sandpit create claude --agent-config`. `--agent-config=false` leaves the
+  files out, also when the setting is on.
+- **For all sandboxes:** set `agent_config: share` in `settings.yaml`. The
+  desktop app has the same setting on the page **Settings**.
 
-For example:
+When you have such files, the first `sandpit run` or `sandpit create` that
+makes a sandbox in a terminal asks one time if Sandpit can share them. The
+answer goes to `agent_config`.
 
-```console
-$ sandpit exec pi-my-app -- pi --approve -p "Explain this repository"
-```
+### The files that a sandbox gets
 
-The tool `agent_run` of `sandpit mcp serve` uses the same commands. See
-[The MCP server of Sandpit](mcp.md).
+The list of the files is fixed for each agent. A path starts at your home
+folder:
 
-### Continue a session
+| Agent | Instructions | Skills | Other files |
+| --- | --- | --- | --- |
+| `claude` | `.claude/CLAUDE.md` | `.claude/skills` | `.claude/rules`, `.claude/commands`, `.claude/agents` |
+| `codex` | `.codex/AGENTS.override.md`, else `.codex/AGENTS.md` | `.codex/skills`, `.agents/skills` | `.codex/prompts` (only earlier versions of Codex read them) |
+| `gemini` | `.gemini/GEMINI.md` | `.gemini/skills`, `.agents/skills` | `.gemini/commands` |
+| `copilot` | `.copilot/copilot-instructions.md` | `.copilot/skills`, `.agents/skills` | `.copilot/instructions`, `.copilot/agents` |
+| `opencode` | `.config/opencode/AGENTS.md`, else `.claude/CLAUDE.md` | `.config/opencode/skills`, `.agents/skills`, `.claude/skills` | `.config/opencode/commands`, `.config/opencode/agents` |
+| `kiro` | None | `.kiro/skills` | `.kiro/steering`, `.kiro/prompts` |
+| `docker-agent` | `AGENTS.md` | `.agents/skills` | None |
+| `antigravity` | `.gemini/GEMINI.md` | `.gemini/antigravity-cli/skills`, `.gemini/skills`, `.gemini/config/skills`, `.agents/skills` | None |
+| `cursor` | None | `.cursor/skills`, `.agents/skills` | None |
+| `droid` | `.factory/AGENTS.md` | `.factory/skills`, `.agents/skills` | `.factory/commands`, `.factory/droids` |
+| `goose` | `.config/goose/AGENTS.md` | `.config/goose/skills`, `.agents/skills`, `.claude/skills` | None |
+| `grok` | `.grok/AGENTS.md` | `.grok/skills`, `.agents/skills` | None |
+| `pi` | `.pi/agent/AGENTS.md` | `.pi/agent/skills`, `.agents/skills` | `.pi/agent/prompts` |
 
-The sessions of an agent stay on the disk of its sandbox until you remove
-the sandbox. `sandpit run` attaches to the agent when it still runs. When
-the agent has ended, `sandpit run` starts it again with a new session. To
-continue an old session, start the agent with `sandpit exec -it`:
+- In a folder of the column "Other files", only the files that the agent
+  reads count: `.md` files, and `.toml` files for `.gemini/commands`.
+- OpenCode also accepts the folder names `skill`, `command` and `agent`.
+- A skill is a folder with the file `SKILL.md`. Its other files, for example
+  scripts, come with it.
 
-| Agent | Continue the last session | Select a session |
-| --- | --- | --- |
-| `antigravity` | `agy --dangerously-skip-permissions --continue` | `agy --dangerously-skip-permissions --conversation ID` |
-| `cursor` | `cursor-agent --force --trust --approve-mcps --continue` | `cursor-agent --force --trust --approve-mcps --resume` |
-| `droid` | `droid --auto high --resume --last` | `droid --auto high --resume` |
-| `goose` | `goose session --resume` | `goose session --resume --session-id ID` |
-| `grok` | `grok --always-approve --continue` | `grok --always-approve --resume ID` |
-| `pi` | `pi --approve --continue` | `pi --approve --resume` |
+A sandbox never gets these parts of your configuration:
 
-For example:
+- logins and keys,
+- the history and the conversations of the agent,
+- settings files, because they can hold hooks, environment variables, MCP
+  servers and permissions,
+- plug-ins and tools that the agent loads as code,
+- the agents of Kiro CLI, because their files hold hooks and MCP servers.
 
-```console
-$ sandpit exec -it pi-my-app -- pi --approve --continue
-```
+To give a sandbox MCP servers, use the MCP gateway. See
+[MCP servers](mcp.md).
+
+### How it works
+
+1. At each start of the sandbox, the daemon makes a new copy of the files
+   from the home folder of the user that runs the daemon. A change on the
+   host shows in the sandbox at its next start.
+2. The sandbox sees the copy read-only at `/run/sandpit-config`. The
+   agent finds each skill and each file through a link in its own folder.
+3. Your instructions become a marked section at the start of the
+   instruction file in the sandbox. The other text of that file stays.
+
+- An item that the sandbox already has under the same name wins.
+- A sandbox cannot change your files. With the setting off, the next start
+  removes the copy and the links from the sandbox.
+- `sandpit template save` leaves these files out of the template.
+- A file that `CLAUDE.md` imports with `@` is not in the copy.
+- Kit sandboxes do not get these files.
+
+The daemon does not copy an item in these cases. A warning names the item:
+
+- A link inside a skill or a folder leads out of it.
+- A link leads to a folder with keys or logins, for example `~/.ssh`.
+- A link leads to a file with another ending, for example from `CLAUDE.md`
+  to `notes.txt`.
+- A program in a sandbox can make a link on the way to the item. See
+  [Links to a dotfiles folder](#links-to-a-dotfiles-folder).
+- The name of a file is a usual name of a login or a key, for example
+  `.env` or `id_ed25519`.
+- The item is too large. The limits are 256 KiB for the instructions,
+  16 MiB for a file, 128 MiB for all files, and 1000 items.
+
+To see the warnings, run `sandpit inspect NAME`.
+
+### Links to a dotfiles folder
+
+An item of the list can be a link to another folder, for example to a
+dotfiles repository. The sandbox then gets a copy of its target, and a
+warning names the link. The link must be in your home folder or in a folder
+of the list, for example in `~/.claude` or in `~/.claude/skills`.
+
+The daemon does not follow a second link that leaves its own folder. An
+example is a link from `~/.claude/CLAUDE.md` to `~/dotfiles/CLAUDE.md`, when
+`~/dotfiles/CLAUDE.md` is also a link to another folder. The reason is that
+`~/dotfiles` can be the workspace of a sandbox. A program in that sandbox can
+put a link to each of your files there. If you made the second link, let the
+first link lead to the last file or folder.
+
+- A link in a folder that your user cannot change, for example in
+  `/nix/store`, can lead to each folder.
+- When a sandbox has a writable mount of `~/.claude` itself, the daemon also
+  does not follow the links in `~/.claude` that leave their folder.
+- A link to a skill must lead to the folder with the file `SKILL.md`. A link
+  to a folder with more than one skill does not count.
+
+The agent does what these files tell it, and it can run the scripts of a
+skill in the sandbox. They have only the access of the sandbox. Each program
+in the sandbox can read the copy, so keep keys out of these files.
 
 ## Your own agents
 
@@ -208,7 +432,7 @@ Only `version` and `name` are necessary. An agent also needs a base:
 | `command` | The start command, as a list. The item `{permission_flags}` is the place of the permission flags. Without it, the flags go to the end. |
 | `permission_flags` | The flags that let the agent work with no question. With `--ask`, the start command does not have them. |
 | `prompt` | The command that runs the agent for one task and ends, as a list. The item `{prompt}` is the task. The tool `agent_run` of [`sandpit mcp serve`](mcp.md#serve-sandbox-tools-to-an-mcp-client) uses this command. |
-| `resume` | The arguments after the start command that open the last conversation. `sandpit agent show` prints them. |
+| `resume` | The arguments after the start command that open the last conversation. `sandpit run --continue` uses them. |
 | `env` | Environment variables of the sandbox. |
 | `services` | The [credential services](credentials.md#built-in-services) of the agent. |
 | `hosts` | The hosts that the sandbox can reach in all policy presets. See [Host patterns](network-policy.md#host-patterns). |

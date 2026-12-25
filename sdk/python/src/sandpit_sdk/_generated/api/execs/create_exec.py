@@ -16,10 +16,14 @@ def _get_kwargs(
     *,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> dict[str, Any]:
     headers: dict[str, Any] = {}
     if not isinstance(idempotency_key, Unset):
         headers["Idempotency-Key"] = idempotency_key
+
+    if not isinstance(sandpit_terminal, Unset):
+        headers["Sandpit-Terminal"] = sandpit_terminal
 
     _kwargs: dict[str, Any] = {
         "method": "post",
@@ -62,6 +66,7 @@ def sync_detailed(
     client: AuthenticatedClient | Client,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Exec]:
     """Create a command session in a sandbox.
 
@@ -69,9 +74,20 @@ def sync_detailed(
     agent session of the sandbox and starts the agent if it does not run.
     A session with `detach: false` starts when the first client attaches.
 
+    `agent_args` and `resume` change how the agent starts. They are for
+    one run, and the sandbox does not keep them. When the agent session
+    runs already, the answer is `conflict` with the reason
+    `agent_running`: attach to the session with no `agent_args` and no
+    `resume`, or wait until the agent ends.
+
+    With `prompt` or `headless`, the agent runs as a command of its own
+    and not as the agent session: with no terminal, so that the output
+    is clean and the exit code is the exit code of the agent.
+
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (ExecCreate):
 
     Raises:
@@ -86,6 +102,7 @@ def sync_detailed(
         id=id,
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     )
 
     response = client.get_httpx_client().request(
@@ -101,6 +118,7 @@ def sync(
     client: AuthenticatedClient | Client,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Exec | None:
     """Create a command session in a sandbox.
 
@@ -108,9 +126,20 @@ def sync(
     agent session of the sandbox and starts the agent if it does not run.
     A session with `detach: false` starts when the first client attaches.
 
+    `agent_args` and `resume` change how the agent starts. They are for
+    one run, and the sandbox does not keep them. When the agent session
+    runs already, the answer is `conflict` with the reason
+    `agent_running`: attach to the session with no `agent_args` and no
+    `resume`, or wait until the agent ends.
+
+    With `prompt` or `headless`, the agent runs as a command of its own
+    and not as the agent session: with no terminal, so that the output
+    is clean and the exit code is the exit code of the agent.
+
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (ExecCreate):
 
     Raises:
@@ -126,6 +155,7 @@ def sync(
         client=client,
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     ).parsed
 
 
@@ -135,6 +165,7 @@ async def asyncio_detailed(
     client: AuthenticatedClient | Client,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Response[Error | Exec]:
     """Create a command session in a sandbox.
 
@@ -142,9 +173,20 @@ async def asyncio_detailed(
     agent session of the sandbox and starts the agent if it does not run.
     A session with `detach: false` starts when the first client attaches.
 
+    `agent_args` and `resume` change how the agent starts. They are for
+    one run, and the sandbox does not keep them. When the agent session
+    runs already, the answer is `conflict` with the reason
+    `agent_running`: attach to the session with no `agent_args` and no
+    `resume`, or wait until the agent ends.
+
+    With `prompt` or `headless`, the agent runs as a command of its own
+    and not as the agent session: with no terminal, so that the output
+    is clean and the exit code is the exit code of the agent.
+
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (ExecCreate):
 
     Raises:
@@ -159,6 +201,7 @@ async def asyncio_detailed(
         id=id,
         body=body,
         idempotency_key=idempotency_key,
+        sandpit_terminal=sandpit_terminal,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -172,6 +215,7 @@ async def asyncio(
     client: AuthenticatedClient | Client,
     body: ExecCreate,
     idempotency_key: str | Unset = UNSET,
+    sandpit_terminal: str | Unset = UNSET,
 ) -> Error | Exec | None:
     """Create a command session in a sandbox.
 
@@ -179,9 +223,20 @@ async def asyncio(
     agent session of the sandbox and starts the agent if it does not run.
     A session with `detach: false` starts when the first client attaches.
 
+    `agent_args` and `resume` change how the agent starts. They are for
+    one run, and the sandbox does not keep them. When the agent session
+    runs already, the answer is `conflict` with the reason
+    `agent_running`: attach to the session with no `agent_args` and no
+    `resume`, or wait until the agent ends.
+
+    With `prompt` or `headless`, the agent runs as a command of its own
+    and not as the agent session: with no terminal, so that the output
+    is clean and the exit code is the exit code of the agent.
+
     Args:
         id (str):
         idempotency_key (str | Unset):
+        sandpit_terminal (str | Unset):
         body (ExecCreate):
 
     Raises:
@@ -198,5 +253,6 @@ async def asyncio(
             client=client,
             body=body,
             idempotency_key=idempotency_key,
+            sandpit_terminal=sandpit_terminal,
         )
     ).parsed

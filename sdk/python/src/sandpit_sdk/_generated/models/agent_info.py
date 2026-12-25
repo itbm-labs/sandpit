@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
 
@@ -29,8 +30,8 @@ class AgentInfo:
             description (str): One line that tells what the agent is. It can be empty.
             source (AgentInfoSource): `builtin`: an agent of this Sandpit version. `user`: the agent has an agent file of
                 the user.
-            custom_template (bool): True when the settings (`agents.<name>`) or the agent file give the template, and not
-                Sandpit.
+            custom_template (bool): True when the settings (`agents.<name>.template`) or the agent file give the template,
+                and not Sandpit. A short name of a base template is not a template of your own.
             template_ready (bool): True when the template is on the host. If not, the next create
                 makes it or pulls it.
             overrides (bool | Unset): True when the agent file changes the built-in agent with the same name.
@@ -39,13 +40,27 @@ class AgentInfo:
             error (str | Unset): Why the agent file is not valid, with the line and the column of
                 the first errors. A create with the agent then fails, and the
                 other fields have no values of the file.
+            version_setting (str | Unset): The setting `agents.<name>.version`: `pinned`, `latest` or a
+                version number. Not set for an agent with no version, and when
+                `custom_template` is true.
+            version (str | Unset): The version of the agent in a new sandbox. Not set when the
+                daemon does not know it, for example with the setting `latest`
+                before the first check.
+            pinned_version (str | Unset): The version that the Sandpit project tested. Not set for an
+                agent with no version.
+            latest_version (str | Unset): The newest version that the vendor offered at the time
+                `checked_at`. Not set before the first check.
+            checked_at (datetime.datetime | Unset):
+            check_error (str | Unset): The error of the check of this request.
             template (str | Unset): The reference of the template of a new sandbox. Not set for an
-                agent that kits make.
+                agent that kits make, and when the daemon must ask the vendor for
+                the version first.
             template_id (str | Unset): The ID of the template. Set only when `template_ready` is true.
-            official_template (str | Unset): The name of the official template that must be built before a
-                create with the agent (`sandpit template build --official`). The
-                CLI builds it at `sandpit run`. Not set when the host has it, or
-                when the agent does not need it.
+            template_bases (list[str] | Unset): The base templates (`slim`, `docker`, `full`) on which the host
+                has the template with this version of the agent. A sandbox that
+                selects one of them needs no download. When the registry has
+                only `full`, a new sandbox uses the template on `full`, and
+                `template_ready` stays false. Not set for a custom template.
             command (list[str] | Unset): The start command, with the permission flags.
             prompt (list[str] | Unset): The command that runs the agent for one task, with no terminal.
                 The item `{prompt}` stands for the task. Not set for an agent
@@ -77,9 +92,15 @@ class AgentInfo:
     extends: str | Unset = UNSET
     file: str | Unset = UNSET
     error: str | Unset = UNSET
+    version_setting: str | Unset = UNSET
+    version: str | Unset = UNSET
+    pinned_version: str | Unset = UNSET
+    latest_version: str | Unset = UNSET
+    checked_at: datetime.datetime | Unset = UNSET
+    check_error: str | Unset = UNSET
     template: str | Unset = UNSET
     template_id: str | Unset = UNSET
-    official_template: str | Unset = UNSET
+    template_bases: list[str] | Unset = UNSET
     command: list[str] | Unset = UNSET
     prompt: list[str] | Unset = UNSET
     resume: list[str] | Unset = UNSET
@@ -114,11 +135,27 @@ class AgentInfo:
 
         error = self.error
 
+        version_setting = self.version_setting
+
+        version = self.version
+
+        pinned_version = self.pinned_version
+
+        latest_version = self.latest_version
+
+        checked_at: str | Unset = UNSET
+        if not isinstance(self.checked_at, Unset):
+            checked_at = self.checked_at.isoformat()
+
+        check_error = self.check_error
+
         template = self.template
 
         template_id = self.template_id
 
-        official_template = self.official_template
+        template_bases: list[str] | Unset = UNSET
+        if not isinstance(self.template_bases, Unset):
+            template_bases = self.template_bases
 
         command: list[str] | Unset = UNSET
         if not isinstance(self.command, Unset):
@@ -190,12 +227,24 @@ class AgentInfo:
             field_dict["file"] = file
         if error is not UNSET:
             field_dict["error"] = error
+        if version_setting is not UNSET:
+            field_dict["version_setting"] = version_setting
+        if version is not UNSET:
+            field_dict["version"] = version
+        if pinned_version is not UNSET:
+            field_dict["pinned_version"] = pinned_version
+        if latest_version is not UNSET:
+            field_dict["latest_version"] = latest_version
+        if checked_at is not UNSET:
+            field_dict["checked_at"] = checked_at
+        if check_error is not UNSET:
+            field_dict["check_error"] = check_error
         if template is not UNSET:
             field_dict["template"] = template
         if template_id is not UNSET:
             field_dict["template_id"] = template_id
-        if official_template is not UNSET:
-            field_dict["official_template"] = official_template
+        if template_bases is not UNSET:
+            field_dict["template_bases"] = template_bases
         if command is not UNSET:
             field_dict["command"] = command
         if prompt is not UNSET:
@@ -250,11 +299,28 @@ class AgentInfo:
 
         error = d.pop("error", UNSET)
 
+        version_setting = d.pop("version_setting", UNSET)
+
+        version = d.pop("version", UNSET)
+
+        pinned_version = d.pop("pinned_version", UNSET)
+
+        latest_version = d.pop("latest_version", UNSET)
+
+        _checked_at = d.pop("checked_at", UNSET)
+        checked_at: datetime.datetime | Unset
+        if isinstance(_checked_at, Unset):
+            checked_at = UNSET
+        else:
+            checked_at = datetime.datetime.fromisoformat(_checked_at)
+
+        check_error = d.pop("check_error", UNSET)
+
         template = d.pop("template", UNSET)
 
         template_id = d.pop("template_id", UNSET)
 
-        official_template = d.pop("official_template", UNSET)
+        template_bases = cast(list[str], d.pop("template_bases", UNSET))
 
         command = cast(list[str], d.pop("command", UNSET))
 
@@ -309,9 +375,15 @@ class AgentInfo:
             extends=extends,
             file=file,
             error=error,
+            version_setting=version_setting,
+            version=version,
+            pinned_version=pinned_version,
+            latest_version=latest_version,
+            checked_at=checked_at,
+            check_error=check_error,
             template=template,
             template_id=template_id,
-            official_template=official_template,
+            template_bases=template_bases,
             command=command,
             prompt=prompt,
             resume=resume,

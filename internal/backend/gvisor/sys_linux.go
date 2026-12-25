@@ -26,6 +26,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates/unpack"
 	"github.com/itbm-labs/sandpit/internal/userns"
 	"github.com/itbm-labs/sandpit/internal/vmm/diskusage"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // launchOptions are the options of launch (nsexec.Options).
@@ -33,6 +34,8 @@ type launchOptions struct {
 	args []string
 	// newNet adds new network and mount namespaces.
 	newNet bool
+	// newMount adds a new mount namespace.
+	newMount bool
 	// plan.Rootless adds a new user namespace with the outer maps.
 	plan           userns.Plan
 	stdin          io.Reader
@@ -53,6 +56,7 @@ func (o launchOptions) nsexec() nsexec.Options {
 	return nsexec.Options{
 		Args:          o.args,
 		NewNet:        o.newNet,
+		NewMount:      o.newMount,
 		Plan:          o.plan,
 		Stdin:         o.stdin,
 		Stdout:        o.stdout,
@@ -82,7 +86,29 @@ func runVMMFiles(ctx context.Context, vmmPath string, plan userns.Plan, files []
 }
 
 func runVMMOpts(ctx context.Context, vmmPath string, o launchOptions) ([]byte, error) {
-	return nsexec.Run(ctx, vmmPath, o.nsexec())
+	out, err := nsexec.Run(ctx, vmmPath, o.nsexec())
+	var ce *nsexec.CommandError
+	if errors.As(err, &ce) && exitedDiskFull(ce.Err) {
+		return nil, &kindError{msg: "sandpit-vmm " + ce.Command + ": " + vmmErrorText(ce.Stderr, ce.Err), kind: syscall.ENOSPC}
+	}
+	return out, err
+}
+
+// exitedDiskFull tells if a sandpit-vmm command ended with the exit code for
+// a disk with no free space. err is the error of its Wait.
+func exitedDiskFull(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && exit.ExitCode() == vmmconf.ExitDiskFull
+}
+
+// vmmErrorText returns the error text of a sandpit-vmm command from its
+// standard error output, or the text of err when there is none.
+func vmmErrorText(stderr string, err error) string {
+	msg := strings.TrimSpace(strings.TrimPrefix(cleanText(stderr, maxStreamStderr), "sandpit-vmm: "))
+	if msg == "" {
+		msg = err.Error()
+	}
+	return msg
 }
 
 // streamIO are the streams of a sandpit-vmm command that runVMMStream
@@ -464,6 +490,61 @@ func (d *driver) unpack(ctx context.Context, plan userns.Plan, layers []string, 
 	args := append([]string{"unpack", "--dst", dst, "--plan", string(pj), "--"}, layers...)
 	_, err = runVMM(ctx, vmmPath, false, plan, args...)
 	return err
+}
+
+// exitNoStack is the exit code of "sandpit-vmm unpack-stack" when the host
+// cannot unpack into several folders. Package vmm has the same value.
+const exitNoStack = 3
+
+// unpackStack runs "sandpit-vmm unpack-stack". It runs also with root in
+// its own process, because the command mounts file systems, and these mounts
+// must stay in a mount namespace of their own.
+func (d *driver) unpackStack(ctx context.Context, plan userns.Plan, folders []unpack.Folder, work string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	spec := vmmconf.UnpackStack{Plan: plan, Folders: folders, Work: work}
+	if err := spec.Validate(); err != nil {
+		return fmt.Errorf("%w: %w", unpack.ErrNoStack, err)
+	}
+	vmmPath, err := findBinary("sandpit-vmm", d.opts.VMMPath)
+	if err != nil {
+		return fmt.Errorf("%w: %w", unpack.ErrNoStack, err)
+	}
+	in, err := json.Marshal(spec)
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd, err := launch(vmmPath, launchOptions{
+		args: []string{"unpack-stack"}, plan: plan, newMount: true,
+		stdin: bytes.NewReader(in), stderr: &limitedBuffer{buf: &stderr, max: maxStreamStderr},
+	})
+	if err != nil {
+		return fmt.Errorf("%w: %w", unpack.ErrNoStack, err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		_ = cmd.Process.Kill()
+		<-done
+		return ctx.Err()
+	}
+	if err == nil {
+		return nil
+	}
+	msg := vmmErrorText(stderr.String(), err)
+	if exitedDiskFull(err) {
+		return &kindError{msg: msg, kind: syscall.ENOSPC}
+	}
+	// An older sandpit-vmm does not know the command: exit code 2.
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && (exit.ExitCode() == exitNoStack || exit.ExitCode() == 2) {
+		return &kindError{msg: msg, kind: unpack.ErrNoStack}
+	}
+	return errors.New(msg)
 }
 
 // measureTree returns the bytes that the files under dir use on the disk.

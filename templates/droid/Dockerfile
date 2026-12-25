@@ -7,18 +7,18 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # The build gets Droid from the npm packages of Factory. Each one holds the
 # program for one architecture. Droid is not open-source software, so never
 # publish this image.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -34,6 +34,7 @@ USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The command "droid". On the first start, it makes the settings file with all
 # folders trusted. The comments of the script explain the details.
+RUN install -d -m 0755 /usr/local/bin
 COPY --chmod=0755 droid /usr/local/bin/droid
 
 # The program goes to /usr/local/lib, because the command "droid" is the
@@ -61,6 +62,7 @@ RUN set -eux; \
 # autonomy level of its terminal mode. The rule is the API host of Factory.
 # The telemetry host is not in the rules.
 LABEL io.sandpit.agent.name="droid" \
+      io.sandpit.agent.version="${DROID_VERSION}" \
       io.sandpit.agent.command='["droid","--auto","high"]' \
       io.sandpit.agent.services='["factory","github"]' \
       io.sandpit.agent.rules='["api.factory.ai:443"]' \

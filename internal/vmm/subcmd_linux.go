@@ -64,10 +64,15 @@ func runUnpack(args []string) int {
 // must see. With a rootless plan, the caller must run in the outer user
 // namespace. The root folder of dst gets the owner of guest root.
 func UnpackLayers(ctx context.Context, plan userns.Plan, layers []string, dst string) error {
-	opts := unpack.Options{Chown: plan.GuestToHost, SkipDevices: plan.Rootless}
-	if err := unpack.Layers(ctx, layers, dst, opts); err != nil {
+	if err := unpack.Layers(ctx, layers, dst, unpackOptions(plan)); err != nil {
 		return err
 	}
+	return ownRoot(plan, dst)
+}
+
+// ownRoot gives the root folder of unpacked layers the owner of guest root,
+// when it belongs to this process.
+func ownRoot(plan userns.Plan, dst string) error {
 	uid, gid, ok := plan.GuestToHost(0, 0)
 	if !ok {
 		return errors.New("guest root cannot be mapped")
@@ -599,7 +604,7 @@ func probeOverlay(dir string, userxattr bool) error {
 	if err := os.WriteFile(filepath.Join(paths[0], "file"), []byte("x"), 0o600); err != nil {
 		return err
 	}
-	if err := mountOverlay(paths[0], paths[1], paths[2], paths[3], userxattr); err != nil {
+	if err := mountOverlay(paths[:1], paths[1], paths[2], paths[3], userxattr, 0, ""); err != nil {
 		return err
 	}
 	defer unix.Unmount(paths[3], unix.MNT_DETACH)

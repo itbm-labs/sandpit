@@ -10,31 +10,22 @@ import (
 	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
-// jobEnv is an env with a daemon that creates sandboxes by the real rules
-// for templates, and with a CLI that builds official templates.
+// jobEnv is an env with a daemon that creates sandboxes and makes official
+// agent templates by the real rules.
 type jobEnv struct {
 	*env
 	t *testing.T
-	// builds are the processes of the builds that started.
-	builds chan *jobBuild
-}
-
-type jobBuild struct {
-	*fakeProcess
-	args []string
-	line func(string)
 }
 
 func newJobEnv(t *testing.T) *jobEnv {
-	e := &jobEnv{env: newEnv(t), t: t, builds: make(chan *jobBuild, 10)}
+	e := &jobEnv{env: newEnv(t), t: t}
 	e.srv.Lock()
 	e.srv.StrictCreate = true
 	e.srv.OpPolls = 3
 	e.srv.Unlock()
-	e.cli.start = func(args []string, line func(string)) (Process, error) {
-		b := &jobBuild{fakeProcess: newFakeProcess(), args: args, line: line}
-		e.builds <- b
-		return b, nil
+	e.cli.start = func(args []string, _ func(string)) (Process, error) {
+		t.Errorf("a job started the CLI: %q", args)
+		return newFakeProcess(), nil
 	}
 	return e
 }
@@ -121,67 +112,42 @@ func (e *jobEnv) phases(id string) []JobPhase {
 	return out
 }
 
-func (e *jobEnv) nextBuild() *jobBuild {
-	e.t.Helper()
-	var b *jobBuild
-	waitFor(e.t, "a build", func() bool {
-		select {
-		case b = <-e.builds:
-			return true
-		default:
-			return false
-		}
-	})
-	return b
-}
-
 func claudeRequest(t *testing.T) api.SandboxCreate {
 	folder := t.TempDir()
 	mode := api.Direct
 	return api.SandboxCreate{Agent: "claude", Workspace: &folder, Mode: &mode, Start: ptr(true)}
 }
 
-// The first sandbox of an agent: the job downloads the base image, builds
-// the official agent template and makes the sandbox.
+// The first sandbox of an agent: the daemon downloads the base image, makes
+// the official agent template and makes the sandbox, in one operation. The job
+// shows these parts.
 func TestJobFirstSandbox(t *testing.T) {
 	e := newJobEnv(t)
-	ref, base := officialRef(t, "claude-code"), officialtemplates.DefaultBaseImage()
+	ref := officialRef(t, "claude-code")
 	req := claudeRequest(t)
 	j := e.create(req)
-	if want := []JobPhase{PhaseDownload, PhaseBuild, PhaseCreate}; !slices.Equal(j.Phases, want) || j.Phase != PhaseDownload {
+	want := []JobPhase{PhaseDownload, PhaseBuild, PhaseCreate}
+	if !slices.Equal(j.Phases, want) || j.Phase != PhaseDownload {
 		t.Fatalf("phases %v, phase %s", j.Phases, j.Phase)
 	}
 	if j.State != JobRunning || j.Kind != JobSandbox || j.Agent != "claude" || j.Folder != *req.Workspace || j.Official != "claude-code" ||
 		j.Template != ref || !j.Started || j.Sandbox != "" {
 		t.Errorf("job %+v", j)
 	}
-	b := e.nextBuild()
-	if !slices.Equal(b.args, []string{"--no-input", "template", "build", "--official=claude-code"}) {
-		t.Errorf("build %q", b.args)
-	}
-	if got := e.templates(); !slices.Equal(got, []string{base}) {
-		t.Errorf("templates at the build %q, want the base image", got)
-	}
-	// The same form again gives the same job.
-	if again := e.create(req); again.ID != j.ID {
-		t.Errorf("a second job %s for the same request", again.ID)
-	}
-	b.line("#7 [claude-code 2/3] RUN set -eux;")
-	b.line("#7 1.5 added 3 packages\x1b[0m")
-	waitFor(t, "the step of the build", func() bool { s := e.job(j.ID); return s.Step == 2 && s.Detail == "#7 1.5 added 3 packages" })
-	if s := e.job(j.ID); s.Phase != PhaseBuild || s.Steps != 3 || s.Build == "" {
-		t.Errorf("job in the build %+v", s)
-	}
-	e.addTemplate(ref)
-	b.end(0)
 	end := e.end(j.ID)
 	if end.State != JobSucceeded || end.Sandbox == "" || end.Name == "" || end.Reused || end.Error != nil {
 		t.Errorf("the ended job %+v", end)
 	}
-	if got, want := e.phases(j.ID), []JobPhase{PhaseDownload, PhaseBuild, PhaseCreate}; !slices.Equal(got, want) {
-		t.Errorf("the job went through %v, want %v", got, want)
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 1 {
+		t.Errorf("%d creates", n)
 	}
-	bytes := int64(0)
+	if got := e.templates(); !slices.Equal(got, []string{ref}) {
+		t.Errorf("templates %q", got)
+	}
+	if got := e.phases(j.ID); !slices.Equal(got, want[:2]) {
+		t.Errorf("the job went through %v, want %v", got, want[:2])
+	}
+	bytes, layer := int64(0), false
 	for _, ev := range e.emitter.jobEvents(j.ID) {
 		if ev.TotalBytes > 0 && ev.Phase == PhaseDownload && ev.DoneBytes <= ev.TotalBytes {
 			bytes = max(bytes, ev.DoneBytes)
@@ -189,9 +155,10 @@ func TestJobFirstSandbox(t *testing.T) {
 		if ev.TotalBytes > 0 && ev.Detail != "" {
 			t.Errorf("the bytes of all layers have the text %q", ev.Detail)
 		}
+		layer = layer || ev.Phase == PhaseBuild && ev.TotalBytes == 0 && strings.Contains(ev.Detail, "claude-code")
 	}
-	if bytes == 0 {
-		t.Error("no event shows the bytes of the download")
+	if bytes == 0 || !layer {
+		t.Errorf("%d bytes of the download, the layer of the agent %v", bytes, layer)
 	}
 
 	// The second sandbox of the agent needs no build.
@@ -202,8 +169,106 @@ func TestJobFirstSandbox(t *testing.T) {
 	if end := e.end(j.ID); end.State != JobSucceeded {
 		t.Errorf("the second sandbox %+v", end)
 	}
-	if n := len(e.builds); n != 0 {
-		t.Errorf("%d more builds", n)
+
+	// The same form again gives the same job.
+	e.polls(100000)
+	req = claudeRequest(t)
+	if a, b := e.create(req), e.create(req); a.ID != b.ID {
+		t.Errorf("the jobs %s and %s for one request", a.ID, b.ID)
+	}
+}
+
+// The phase of a job comes from the texts and the bytes of the daemon. It
+// never goes back.
+func TestJobPhases(t *testing.T) {
+	bytes := &api.Download{DoneBytes: 1, TotalBytes: 2}
+	type step struct {
+		text   string
+		load   *api.Download
+		phase  JobPhase
+		detail string
+	}
+	all := []JobPhase{PhaseDownload, PhaseBuild, PhaseCreate}
+	for _, tc := range []struct {
+		name     string
+		official string
+		phases   []JobPhase
+		steps    []step
+		end      []JobPhase
+	}{
+		{"first sandbox", "claude-code", all, []step{
+			{"making the template of the agent claude", nil, PhaseDownload, "making the template of the agent claude"},
+			{"looking for the base image registry.example.com/base:1", nil, PhaseDownload, "looking for the base image registry.example.com/base:1"},
+			{"downloading the base image: 1 B of 2 B (50%); downloading Claude Code (2 B)", bytes, PhaseDownload, "downloading Claude Code (2 B)"},
+			{"downloading Claude Code (2 B)", nil, PhaseBuild, "downloading Claude Code (2 B)"},
+			{"downloading the base image: 2 B of 2 B (100%)", bytes, PhaseBuild, ""},
+			{"unpacking 3 layers", nil, PhaseBuild, "unpacking 3 layers"},
+			{"starting the guest", nil, PhaseCreate, "starting the guest"},
+			{"downloading a file", nil, PhaseCreate, "downloading a file"},
+		}, all},
+		{"image of the user", "", []JobPhase{PhaseDownload, PhaseCreate}, []step{
+			{"pulling registry.example.com/me/codex:1", nil, PhaseDownload, "pulling registry.example.com/me/codex:1"},
+			{"downloading layer 1/2 (2 B)", bytes, PhaseDownload, ""},
+			{"creating the sandbox", nil, PhaseCreate, "creating the sandbox"},
+		}, []JobPhase{PhaseDownload, PhaseCreate}},
+		{"a newer base image", "claude-code", []JobPhase{PhaseBuild}, []step{
+			{"downloading the base image: 1 B of 2 B (50%)", bytes, PhaseDownload, ""},
+			{"building the disk (3 layers, 2 B)", nil, PhaseBuild, "building the disk (3 layers, 2 B)"},
+		}, []JobPhase{PhaseDownload, PhaseBuild}},
+	} {
+		e := newJobEnv(t)
+		s := e.set.Job.jobs
+		j := &job{info: Job{ID: "job-1", State: JobRunning, Official: tc.official, Phases: slices.Clone(tc.phases), Phase: tc.phases[0]}}
+		for _, st := range tc.steps {
+			s.showOperation(j, &api.Operation{Progress: &st.text, Download: st.load})
+			if j.info.Phase != st.phase || j.info.Detail != st.detail {
+				t.Errorf("%s: %q gives the phase %s and the text %q, want %s and %q", tc.name, st.text, j.info.Phase, j.info.Detail, st.phase, st.detail)
+			}
+		}
+		if !slices.Equal(j.info.Phases, tc.end) {
+			t.Errorf("%s: phases %v, want %v", tc.name, j.info.Phases, tc.end)
+		}
+	}
+}
+
+// A daemon of an earlier version makes no official agent template. The error
+// tells what to do.
+func TestJobOldDaemon(t *testing.T) {
+	e := newJobEnv(t)
+	ctx := context.Background()
+	e.srv.Lock()
+	e.srv.Info.Features = nil
+	e.srv.Unlock()
+	if _, err := e.set.Job.CreateSandbox(ctx, claudeRequest(t), NetworkDefault); errCode(err) != CodeNotImplemented || !strings.Contains(AsError(err).Hint, "Restart the daemon") {
+		t.Errorf("a create with an old daemon = %v", err)
+	}
+	// A template that the host has needs nothing from the daemon.
+	e.addTemplate(officialRef(t, "claude-code"))
+	if end := e.end(e.create(claudeRequest(t)).ID); end.State != JobSucceeded {
+		t.Errorf("job %+v", end)
+	}
+}
+
+// The user accepts a folder with private data in a native dialog. The front
+// end cannot accept it.
+func TestJobSensitiveFolder(t *testing.T) {
+	e := newJobEnv(t)
+	ctx := context.Background()
+	e.addTemplate(officialRef(t, "claude-code"))
+	req := claudeRequest(t)
+	req.AllowSensitiveFolders = ptr(true)
+	e.srv.Lock()
+	e.srv.SensitiveFolders = map[string]string{*req.Workspace: "the workspace is your home folder"}
+	e.srv.Unlock()
+	if _, err := e.set.Job.CreateSandbox(ctx, req, NetworkDefault); errCode(err) != CodeForbidden || AsError(err).Hint != sensitiveHint {
+		t.Errorf("a create after the answer no = %v", err)
+	}
+	if n := e.dialogs.confirms(); n != 1 || e.sandboxes() != 0 || len(e.set.Job.List(ctx)) != 0 {
+		t.Errorf("%d dialogs, %d sandboxes, jobs %+v", n, e.sandboxes(), e.set.Job.List(ctx))
+	}
+	e.dialogs.answer = true
+	if end := e.end(e.create(req).ID); end.State != JobSucceeded || e.dialogs.confirms() != 2 {
+		t.Errorf("job %+v after %d dialogs", end, e.dialogs.confirms())
 	}
 }
 
@@ -236,7 +301,7 @@ func TestJobShellDownload(t *testing.T) {
 	}
 }
 
-// A request that cannot work fails before the build.
+// A request that cannot work fails before a job starts.
 func TestJobBadRequest(t *testing.T) {
 	e := newJobEnv(t)
 	ctx := context.Background()
@@ -264,14 +329,11 @@ func TestJobBadRequest(t *testing.T) {
 	if n := len(e.set.Job.List(ctx)); n != 1 {
 		t.Errorf("%d jobs", n)
 	}
-	// The template name of another version: no build can make it.
+	// The template name of another version: the daemon cannot make it.
 	third := claudeRequest(t)
 	third.Template = ptr("sandpit.invalid/claude-code:0123456789ab")
 	if _, err := e.set.Job.CreateSandbox(ctx, third, NetworkDefault); errCode(err) != CodeNotFound {
 		t.Errorf("an old official template = %v", err)
-	}
-	if n := len(e.builds); n != 0 {
-		t.Errorf("%d builds", n)
 	}
 }
 
@@ -404,36 +466,20 @@ func TestJobCancel(t *testing.T) {
 			if phase == PhaseCreate {
 				e.addTemplate(officialRef(t, "claude-code"))
 			}
-			e.srv.Lock()
-			e.srv.OpPolls = 100000
-			e.srv.Unlock()
+			e.polls(100000)
 			j := e.create(claudeRequest(t))
-			var b *jobBuild
-			switch phase {
-			case PhaseDownload:
-				waitFor(t, "the bytes", func() bool { return e.job(j.ID).TotalBytes > 0 })
-			case PhaseBuild:
-				b = e.nextBuild()
-			case PhaseCreate:
-				waitFor(t, "the sandbox", func() bool { return e.job(j.ID).Sandbox != "" })
-			}
-			if got := e.job(j.ID).Phase; got != phase {
-				t.Fatalf("phase %s", got)
-			}
-			if phase == PhaseCreate {
-				e.srv.Lock()
-				e.srv.OpPolls = 1
-				e.srv.Unlock()
-			}
+			waitFor(t, "the sandbox in the phase", func() bool {
+				s := e.job(j.ID)
+				return s.Phase == phase && s.Sandbox != "" && (phase != PhaseDownload || s.TotalBytes > 0)
+			})
 			if err := e.set.Job.Cancel(ctx, j.ID); err != nil {
 				t.Fatal(err)
 			}
+			// The remove of the sandbox ends.
+			e.polls(1)
 			end := e.end(j.ID)
 			if end.State != JobCancelled || end.Error != nil {
 				t.Errorf("the cancelled job %+v, error %v", end, end.Error)
-			}
-			if b != nil && b.interrupts() != 1 {
-				t.Errorf("%d interrupts of the build", b.interrupts())
 			}
 			if n := e.sandboxes(); n != 0 {
 				t.Errorf("%d sandboxes after the cancel", n)
@@ -460,29 +506,33 @@ func TestJobCancel(t *testing.T) {
 	}
 }
 
-// A failed build gives the error of the CLI, and Retry starts the job
+// A build that fails gives the error of the daemon, and Retry starts the job
 // again.
 func TestJobBuildFailsAndRetry(t *testing.T) {
 	e := newJobEnv(t)
 	ctx := context.Background()
 	e.addTemplate(officialtemplates.DefaultBaseImage())
+	e.polls(100000)
+	fail := &api.Error{Code: "unavailable", Message: "cannot download Claude Code: no connection", Hint: ptr("Check the network connection.")}
+	e.srv.Lock()
+	e.srv.FailCreate = fail
+	e.srv.Unlock()
 	j := e.create(claudeRequest(t))
-	b := e.nextBuild()
+	waitFor(t, "the build", func() bool { return e.job(j.ID).Phase == PhaseBuild && e.job(j.ID).Detail != "" })
 	if _, err := e.set.Job.Retry(ctx, j.ID); errCode(err) != CodeConflict {
 		t.Errorf("Retry of a job that runs = %v", err)
 	}
 	if err := e.set.Job.Dismiss(ctx, j.ID); errCode(err) != CodeConflict {
 		t.Errorf("Dismiss of a job that runs = %v", err)
 	}
-	b.line("Error: the network policy does not allow registry.npmjs.org:443")
-	b.line("Hint: Allow the hosts, then run the command again")
-	b.end(1)
+	e.polls(0)
 	end := e.end(j.ID)
-	if end.State != JobFailed || end.Error == nil || end.Phase != PhaseBuild ||
-		end.Error.Message != "cannot build the claude-code template: the network policy does not allow registry.npmjs.org:443" ||
-		end.Error.Hint != "Allow the hosts, then run the command again" {
+	if end.State != JobFailed || end.Error == nil || end.Phase != PhaseBuild || end.Error.Message != fail.Message || end.Error.Hint != *fail.Hint {
 		t.Fatalf("the failed job %+v, error %+v", end, end.Error)
 	}
+	e.srv.Lock()
+	e.srv.FailCreate = nil
+	e.srv.Unlock()
 	next, err := e.set.Job.Retry(ctx, j.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -490,10 +540,10 @@ func TestJobBuildFailsAndRetry(t *testing.T) {
 	if list := e.set.Job.List(ctx); len(list) != 1 || list[0].ID != next.ID {
 		t.Errorf("jobs %+v, want only %s", list, next.ID)
 	}
-	b = e.nextBuild()
-	e.addTemplate(officialRef(t, "claude-code"))
-	b.end(0)
-	if end := e.end(next.ID); end.State != JobSucceeded {
+	if !slices.Equal(next.Phases, []JobPhase{PhaseBuild, PhaseCreate}) {
+		t.Errorf("phases of the second try %v", next.Phases)
+	}
+	if end := e.end(next.ID); end.State != JobSucceeded || end.Reused {
 		t.Errorf("the second try %+v", end)
 	}
 	if err := e.set.Job.Dismiss(ctx, next.ID); err != nil || len(e.set.Job.List(ctx)) != 0 {
@@ -521,22 +571,19 @@ func TestJobCreateFails(t *testing.T) {
 	}
 }
 
-// Two jobs that need one template build it one time.
+// Two jobs that need one template: the daemon makes it for both, and each job
+// makes its own sandbox.
 func TestJobSharedBuild(t *testing.T) {
 	e := newJobEnv(t)
 	e.addTemplate(officialtemplates.DefaultBaseImage())
+	e.polls(100000)
 	a, b := e.create(claudeRequest(t)), e.create(claudeRequest(t))
-	p := e.nextBuild()
-	waitFor(t, "the second job waits", func() bool {
-		return strings.Contains(e.job(a.ID).Detail+e.job(b.ID).Detail, "Another job makes this template")
-	})
-	e.addTemplate(officialRef(t, "claude-code"))
-	p.end(0)
+	for _, j := range []*Job{a, b} {
+		waitFor(t, "the build in both jobs", func() bool { return e.job(j.ID).Phase == PhaseBuild })
+	}
+	e.polls(0)
 	if x, y := e.end(a.ID), e.end(b.ID); x.State != JobSucceeded || y.State != JobSucceeded || x.Sandbox == y.Sandbox {
 		t.Errorf("the jobs %+v and %+v", x, y)
-	}
-	if n := len(e.builds); n != 0 {
-		t.Errorf("%d more builds", n)
 	}
 }
 
@@ -549,6 +596,7 @@ func TestJobTemplates(t *testing.T) {
 	if _, err := e.set.Job.PullTemplate(ctx, "a\nb"); errCode(err) != CodeInvalid {
 		t.Errorf("PullTemplate of a bad reference = %v", err)
 	}
+	e.polls(100000)
 	j, err := e.set.Job.BuildTemplate(ctx, "codex")
 	if err != nil {
 		t.Fatal(err)
@@ -556,14 +604,40 @@ func TestJobTemplates(t *testing.T) {
 	if again, err := e.set.Job.BuildTemplate(ctx, "codex"); err != nil || again.ID != j.ID {
 		t.Errorf("a second build = %+v, %v", again, err)
 	}
-	b := e.nextBuild()
-	if !slices.Contains(b.args, "--official=codex") {
-		t.Errorf("build %q", b.args)
-	}
-	b.end(0)
-	if end := e.end(j.ID); end.State != JobSucceeded || end.Kind != JobBuild || !slices.Equal(end.Phases, []JobPhase{PhaseDownload, PhaseBuild}) {
+	waitFor(t, "the bytes of the base image", func() bool { return e.job(j.ID).TotalBytes > 0 })
+	e.polls(0)
+	end := e.end(j.ID)
+	if end.State != JobSucceeded || end.Kind != JobBuild || end.Template != officialRef(t, "codex") || !slices.Equal(end.Phases, []JobPhase{PhaseDownload, PhaseBuild}) {
 		t.Errorf("job %+v", end)
 	}
+	var sent api.TemplatePull
+	lastBody(t, e.srv, "POST", "/v1/templates/pull", &sent)
+	if str(sent.Agent) != "codex" || !slices.Contains(e.templates(), officialRef(t, "codex")) {
+		t.Errorf("the request %+v, templates %q", sent, e.templates())
+	}
+	// The daemon used another base image, and tells it.
+	e.srv.Lock()
+	e.srv.PullWarnings = []string{"the registry does not have the base image slim, so this is the image full"}
+	e.srv.Unlock()
+	if j, err = e.set.Job.BuildTemplate(ctx, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if end := e.end(j.ID); end.State != JobSucceeded || end.Note != "The registry does not have the base image slim, so this is the image full." {
+		t.Errorf("job %+v", end)
+	}
+	e.srv.Lock()
+	e.srv.PullWarnings = nil
+	e.srv.FailPull = &api.Error{Code: "unavailable", Message: "no connection", Hint: ptr("Try again.")}
+	e.srv.Unlock()
+	if j, err = e.set.Job.BuildTemplate(ctx, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if end := e.end(j.ID); end.State != JobFailed || end.Error == nil || end.Error.Message != "no connection" || end.Error.Hint != "Try again." {
+		t.Errorf("the failed job %+v, error %+v", end, end.Error)
+	}
+	e.srv.Lock()
+	e.srv.FailPull = nil
+	e.srv.Unlock()
 	j, err = e.set.Job.PullTemplate(ctx, " alpine:3.22 ")
 	if err != nil {
 		t.Fatal(err)
@@ -718,7 +792,17 @@ func TestAgentFileTemplates(t *testing.T) {
 		t.Errorf("an agent file that is not valid has the template %+v", a)
 	}
 
-	// The job builds the official template that the agent file needs.
+	// A display needs the full base template, also for an agent file.
+	h, err := loadHostTemplates(t.Context(), e.set.Template.d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, _ := officialtemplates.LookupBase(officialtemplates.BaseFull)
+	if n := h.need("acme", "", true); n.official != "codex" || n.base != full.Ref {
+		t.Errorf("the template with a display: %+v", n)
+	}
+
+	// The daemon builds the official template that the agent file needs.
 	j := e.create(api.SandboxCreate{Agent: "acme"})
 	if j.Official != "codex" || !slices.Contains(j.Phases, PhaseBuild) {
 		t.Errorf("job %+v, want a build of codex", j)
@@ -731,4 +815,57 @@ func TestAgentFileTemplates(t *testing.T) {
 		t.Errorf("job %+v, want no build", j)
 	}
 	e.end(j.ID)
+}
+
+// The template that a create needs, by the rules of the daemon: the version
+// of the agent, the base template and the display select it.
+func TestTemplateNeed(t *testing.T) {
+	std := officialtemplates.DefaultBaseImage()
+	refOf := func(name string) string {
+		b, ok := officialtemplates.LookupBase(name)
+		if !ok {
+			t.Fatalf("no base template %s", name)
+		}
+		return b.Ref
+	}
+	full, slim := refOf("full"), refOf("slim")
+	on := func(base string) string {
+		ref, err := officialtemplates.RefFor("claude-code", base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ref
+	}
+	newest := []api.AgentInfo{{Name: "claude", VersionSetting: ptr("latest"), Version: ptr("2.2.0"), Template: ptr("sandpit.invalid/claude-code:newest"),
+		TemplateReady: true, TemplateBases: &[]string{"full"}}}
+	pinned := []api.AgentInfo{{Name: "claude", VersionSetting: ptr(versionPinned)}}
+	for _, tc := range []struct {
+		name, request, setting string
+		display                bool
+		agents                 []api.AgentInfo
+		have                   []string
+		want                   templateNeed
+	}{
+		{"nothing there", "", "", false, pinned, nil, templateNeed{on(std), TemplateBuild, std, "claude-code"}},
+		{"an old daemon does not tell the agents", "", "", false, nil, []string{on(std)}, templateNeed{on(std), TemplateReady, std, "claude-code"}},
+		{"a base template in the request", "slim", "", false, pinned, []string{on(std)}, templateNeed{on(slim), TemplateBuild, slim, "claude-code"}},
+		{"a base template in the settings", "", "slim", false, pinned, []string{on(slim)}, templateNeed{on(slim), TemplateReady, slim, "claude-code"}},
+		{"a display needs the full base template", "", "slim", true, pinned, []string{on(slim)}, templateNeed{on(full), TemplateBuild, full, "claude-code"}},
+		{"a version that the host has", "", "", false, newest, nil, templateNeed{"sandpit.invalid/claude-code:newest", TemplateReady, std, "claude-code"}},
+		{"a version on another base template", "slim", "", false, newest, nil, templateNeed{"", TemplateBuild, slim, "claude-code"}},
+		{"a version on a base template that the host has", "full", "", false, newest, nil, templateNeed{"", TemplateReady, full, "claude-code"}},
+		{"an image of the user", "alpine", "", true, pinned, nil, templateNeed{"alpine", TemplateDownload, std, ""}},
+	} {
+		ds := &api.DaemonSettings{}
+		if tc.setting != "" {
+			ds.Agents = &map[string]string{"claude": tc.setting}
+		}
+		var list []api.Template
+		for _, ref := range tc.have {
+			list = append(list, api.Template{Ref: ref})
+		}
+		if got := newHostTemplates(ds, list, tc.agents).need("claude", tc.request, tc.display); got != tc.want {
+			t.Errorf("%s: %+v, want %+v", tc.name, got, tc.want)
+		}
+	}
 }

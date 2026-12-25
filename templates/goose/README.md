@@ -1,9 +1,9 @@
 # Sandpit template for Goose
 
 The official template `goose` adds Goose to the
-[base template](../base/README.md). The `goose` agent of Sandpit uses this
+[base template](../base/README.md) `docker`. The `goose` agent of Sandpit uses this
 template. Sandpit does not publish the image. The Sandpit binaries contain
-this folder, and the first `sandpit run goose` builds the template on your
+this folder, and the first `sandpit run goose` makes the template on your
 computer. See
 [Agent templates on first use](../../docs/templates.md#agent-templates-on-first-use)
 and [Goose](../../docs/agents.md#goose).
@@ -18,6 +18,7 @@ $ sandpit run goose
 | Label | Value |
 | --- | --- |
 | `io.sandpit.agent.name` | `goose` |
+| `io.sandpit.agent.version` | The version of the agent |
 | `io.sandpit.agent.command` | `["goose","session"]` |
 | `io.sandpit.agent.services` | `["anthropic","openai","google","aws","openrouter","groq","mistral","xai","github"]` |
 | `io.sandpit.agent.rules` | `["api.anthropic.com:443","api.openai.com:443","generativelanguage.googleapis.com:443","openrouter.ai:443","api.groq.com:443","api.mistral.ai:443","api.x.ai:443"]` |
@@ -39,23 +40,23 @@ $ sandpit run goose
 - `GOOSE_TELEMETRY_OFF=1` turns off the telemetry. `GOOSE_DISABLE_KEYRING=1`
   tells Goose to keep its secrets in a file, because the sandbox has no
   keyring.
-- To get a new version, upgrade Sandpit.
+- To get a new version,
+  use `sandpit agent update goose`. See
+  [Agent versions](../../docs/templates.md#agent-versions).
 
 ## Build
 
-The first `sandpit run goose` builds the template. To build it before that,
+The first `sandpit run goose` makes the template. To make it before that,
 or again after an update of the base template:
 
 ```console
 $ sandpit template build --official goose
 ```
 
-The Sandpit project does not redistribute Goose. The build downloads the npm
+The Sandpit project does not redistribute Goose. The daemon downloads the npm
 package of the Goose project for the architecture,
 `@aaif/goose-binary-linux-x64` or `@aaif/goose-binary-linux-arm64`, and
-checks its SHA-512. The network policy must allow `registry.npmjs.org:443`
-and Docker Hub. See
-[Network hosts of the build](../../docs/templates.md#network-hosts-of-the-build).
+checks its SHA-512.
 
 `GOOSE_VERSION` is the version of Goose. `GOOSE_INTEGRITY_AMD64` and
 `GOOSE_INTEGRITY_ARM64` are the integrity values of the two packages. Each
@@ -67,7 +68,7 @@ $ npm view @aaif/goose-binary-linux-x64@X.Y.Z dist.integrity
 $ npm view @aaif/goose-binary-linux-arm64@X.Y.Z dist.integrity
 ```
 
-To build another version, give the three build arguments and a name of your
+To build another version from the Dockerfile, give the three build arguments and a name of your
 own:
 
 ```console
@@ -77,4 +78,6 @@ $ sandpit template build --official goose --build-arg GOOSE_VERSION=X.Y.Z \
 $ sandpit run goose --template my-goose:1
 ```
 
-`--base` changes the base image.
+`--base` changes the base image. This build runs in a builder sandbox, and
+the network policy must allow its hosts. See
+[Customise an agent template](../../docs/templates.md#customise-an-agent-template).

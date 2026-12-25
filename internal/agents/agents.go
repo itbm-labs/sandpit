@@ -27,10 +27,18 @@
 // have each authorize, token and API host of its OAuth provider, so that a
 // login in the sandbox works with the default policy.
 //
+// An agent that asks questions at its first start has a setup adapter
+// (Setup): the daemon writes the answers that it knows into the files of
+// the agent, so that the first screen is the input prompt.
+//
 // An adapter can have a prompt command (Prompt): the command that runs the
 // agent for one prompt, with no terminal and with no question to the user.
-// The tool agent_run of "sandpit mcp serve" uses it. The shell adapter has
-// none.
+// "sandpit run --prompt" and the tool agent_run of "sandpit mcp serve" use
+// it. The shell adapter has none.
+//
+// An agent that keeps its conversations has a resume adapter (Resume): the
+// arguments that open the last conversation, and the files that tell that
+// there is one.
 //
 // Each built-in adapter has an availability flag. Available tells if this
 // version of Sandpit supports the adapter. A sandbox with an adapter that
@@ -80,12 +88,27 @@ type Agent struct {
 	// the agent has none. Sandpit keeps a short section about the sandbox
 	// in it. The template labels do not change it.
 	ContextFile string `json:"-"`
+	// Setup is the setup adapter, or nil when the agent asks no question
+	// at its first start that Sandpit can answer. The template labels do
+	// not change it. See SetupFiles.
+	Setup *Setup `json:"-"`
+	// OmitEnv are the credential variables that the agent does not get,
+	// because it shows a warning when it finds two variables with the same
+	// key. See CredentialEnv.
+	OmitEnv []string `json:"-"`
 	// Prompt is the command that runs the agent for one prompt, with no
 	// terminal and with no question to the user, or nil when the agent
-	// has no such mode. Exactly one item is PromptPlaceholder. The tool
-	// agent_run of "sandpit mcp serve" uses it. The template labels do not
-	// change it. See PromptArgv.
+	// has no such mode. Exactly one item is PromptPlaceholder. "sandpit
+	// run --prompt" and the tool agent_run of "sandpit mcp serve" use it.
+	// The template labels do not change it. See PromptArgv.
 	Prompt []string `json:"prompt,omitempty"`
+	// Resume is the resume adapter, or nil when the agent has no
+	// conversation that it can open again. The template labels do not
+	// change it. See ResumeArgs.
+	Resume *Resume `json:"-"`
+	// UserConfig names the files of the user on the host that a sandbox can
+	// get for the agent, or nil. The template labels do not change it.
+	UserConfig *UserConfig `json:"-"`
 
 	// PermissionFlags are the flags in Command and in Prompt that let the
 	// agent work with no question to the user. An agent file can replace

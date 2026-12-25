@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,10 +23,11 @@ import (
 //
 //   - At once. The daemon reads backend each time it makes a sandbox, and
 //     ssh_agent.socket each time it connects to the host SSH agent. It
-//     reads templates.base_image each time it makes a sandbox with the
-//     default template of an agent. It reads agent_models and agent_ask
-//     each time it makes a sandbox, and the sandbox keeps the values. It
-//     reads templates.build_cache_size each time a build ends. It reads
+//     reads agents and templates.base_image each time it makes a sandbox
+//     with the default template of an agent. It reads agent_models and
+//     agent_ask each time it makes a sandbox, and the sandbox keeps the
+//     values. It reads templates.build_cache_size each time a build ends.
+//     It reads
 //     ports.auto_publish each time the listening ports of a sandbox change.
 //     It reads oauth.open_command each time it opens a login URL on the
 //     host. The registry mirror reads mirror.max_size and
@@ -43,20 +43,23 @@ import (
 //     reads the credential_helpers keys each time it calls a credential
 //     helper. It reads clone.auto_fetch each time it checks a clone, and
 //     clone.origin each time it makes a sandbox in clone mode.
+//     The CLI reads updates.check from the file for each command.
 //   - At the next start of a sandbox. The backend reads microvm.libkrun_path,
 //     microvm.kernel_path, microvm.openvmm_path and
 //     microvm.windows_appcontainer when it starts a sandbox. The daemon
-//     reads docker_container_ca, file_events.enabled,
-//     file_events.max_watches, oauth.browser_shim, mirror.enabled,
-//     mcp.gateway, guard.revert_git_config and guard.host_files when a
-//     sandbox starts. A running sandbox keeps the values of its start.
+//     reads docker_container_ca, host_time_zone, agent_setup,
+//     agent_config, file_events.enabled, file_events.max_watches,
+//     oauth.browser_shim, mirror.enabled, mcp.gateway,
+//     guard.revert_git_config and guard.host_files when a sandbox starts.
+//     A running sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks, network.upstream_ca_file, remote.ssh, the
 //     remote.tls keys and drivers.plugins) only when it starts. The
 //     daemon log tells when a reload changes one of them.
 //
-// SetApprovals, SetDefaults and SetMCPGateway change the file and reload
-// it. They keep the comments and the other keys of the file.
+// SetApprovals, SetDefaults, SetMCPGateway, SetAgentVersion, SetAgentConfig
+// and Change change the file and reload it. They keep the comments and the
+// other keys of the file.
 type Live struct {
 	path string
 	// wmu orders Reload and the Set methods: each holds it from
@@ -126,6 +129,21 @@ func (l *Live) SetMCPGateway(enabled bool) error {
 			*v = emptyMap(v)
 		}
 		setScalar(v, "gateway", fmt.Sprint(enabled), "!!bool")
+		return nil
+	})
+}
+
+// SetAgentConfig writes agent_config to the file and reloads it, as
+// SetMCPGateway does. A change applies at the next start of a sandbox.
+func (l *Live) SetAgentConfig(v string) error {
+	if v == "" {
+		return errors.New("agent_config needs a value")
+	}
+	if err := validateAgentConfig(v); err != nil {
+		return err
+	}
+	return l.write(func(root *yaml.Node) error {
+		setScalar(root, "agent_config", v, "!!str")
 		return nil
 	})
 }
@@ -229,7 +247,7 @@ func (l *Live) write(edit func(root *yaml.Node) error) error {
 }
 
 // updateTries is the number of times that updateFile reads the file again
-// when another program, for example an editor, changes it at the same time.
+// when another program changes it at the same time.
 const updateTries = 5
 
 // updateFile changes the YAML file at path with edit. The root that edit
@@ -238,15 +256,15 @@ const updateTries = 5
 // accepts its content, and replaces the old file in one step. When path is
 // a symbolic link, it changes the target of the link. The daemon and the CLI
 // can both change the file, so updateFile holds the lock of the file from
-// the read to the write. A program that does not take the lock can still
-// change the file: then updateFile calls edit again. An error in the old
-// file is a *FileError.
+// the read to the write. An editor of the user has no lock: updateFile calls
+// edit again when the file changed since it read it. An error in the old
+// file is a *FileError, and an error in the new file is a *ValueError.
 func updateFile(path string, edit func(root *yaml.Node) error) error {
-	l, err := lockFile(lockPath(path))
+	unlock, err := lockSettings(path)
 	if err != nil {
 		return err
 	}
-	defer l.unlock()
+	defer unlock()
 	for try := 1; ; try++ {
 		data, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -258,8 +276,8 @@ func updateFile(path string, edit func(root *yaml.Node) error) error {
 		}
 		// Do not write a file that the daemon cannot read: the next start
 		// of the daemon would fail.
-		if _, err := parseFile(out); err != nil {
-			return fmt.Errorf("the new settings file is not valid: %w", err)
+		if _, err := CheckFile(out); err != nil {
+			return &ValueError{fmt.Errorf("the new settings file is not valid: %w", err)}
 		}
 		if err := replaceFile(path, data, out); !errors.Is(err, ErrFileChanged) || try == updateTries {
 			return err
@@ -274,25 +292,18 @@ var ErrFileChanged = errors.New("another program changed the settings file at th
 // ReplaceFile writes data to the settings file at path when its content is
 // still old. A missing file has no content. It replaces the file in one
 // step. When path is a symbolic link, for example to a folder of dotfiles,
-// it replaces the target and keeps the link. ReplaceFile does not check
-// data: use CheckChange.
+// it replaces the target and keeps the link, also when the target does not
+// exist yet. ReplaceFile does not check data: use CheckFile.
 func ReplaceFile(path string, old, data []byte) error {
-	l, err := lockFile(lockPath(path))
+	unlock, err := lockSettings(path)
 	if err != nil {
 		return err
 	}
-	defer l.unlock()
+	defer unlock()
 	return replaceFile(path, old, data)
 }
 
-// lockPath returns the path of the lock file of the settings file at path.
-// It is next to path, also when path is a symbolic link. The lock file
-// stays there: another program can wait for the lock with the file open.
-func lockPath(path string) string {
-	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".lock")
-}
-
-// replaceFile is ReplaceFile with the lock held.
+// replaceFile is ReplaceFile for a caller with the lock of the file.
 func replaceFile(path string, old, data []byte) error {
 	// The mode is 0600: the file can hold the password of a proxy.
 	return atomicfile.WriteIf(path, data, 0o600, func() error {

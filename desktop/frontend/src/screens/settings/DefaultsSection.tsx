@@ -1,5 +1,6 @@
 // The Defaults part of the Settings screen: the default backend and the
-// default resources of new sandboxes, in the settings file of the daemon.
+// default resources of new sandboxes, and the share of the agent
+// configuration of the user, in the settings file of the daemon.
 // Save sends only the fields that changed. An empty field is the default
 // of the host.
 
@@ -9,6 +10,7 @@ import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
 import type { AppError } from "../../lib/errors.ts";
+import { FeatureAgentConfig } from "../../lib/features.ts";
 import { type api, SystemService } from "../../lib/services.ts";
 import { Limits } from "../../lib/text.ts";
 import { backendOptions, type DefaultsForm, defaultsForm, defaultsUpdate, SettingsLimits } from "./model.ts";
@@ -67,7 +69,7 @@ export function DefaultsSection() {
   const options = backendOptions(info, settings?.backend ?? "auto");
   const chosen = options.find((o) => o.value === form?.backend);
 
-  const change = (k: keyof DefaultsForm, v: string) => {
+  const change = <K extends keyof DefaultsForm>(k: K, v: DefaultsForm[K]) => {
     setNote("");
     setForm((f) => (f ? { ...f, [k]: v } : f));
   };
@@ -166,6 +168,23 @@ export function DefaultsSection() {
             Leave a field empty to use the default of the host. CPUs: at most {SettingsLimits.maxCPUs}. Memory: at least 0.25 GiB. Disk: at
             least 1 GiB.
           </p>
+          {info?.features?.includes(FeatureAgentConfig) ? (
+            <div className="field">
+              <label className="row">
+                <input
+                  type="checkbox"
+                  checked={form.agentConfig}
+                  onChange={(e) => change("agentConfig", e.target.checked)}
+                  data-testid="defaults-agent-config"
+                />
+                Give the sandboxes a copy of my agent configuration
+              </label>
+              <p className="help">
+                Each sandbox gets a read-only copy of your instructions, skills and commands for its agent, for example ~/.claude/CLAUDE.md. It
+                never gets your logins, settings, hooks or MCP servers. A sandbox reads the files again at each start.
+              </p>
+            </div>
+          ) : null}
           {check.problem ? (
             <p className="settings-problem" role="alert">
               {check.problem}

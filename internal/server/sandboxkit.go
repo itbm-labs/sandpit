@@ -107,7 +107,7 @@ func apiSandboxRetained(vols []sandbox.RetainedVolume) *[]api.KitRetainedVolume 
 }
 
 // RecreateSandbox implements api.ServerInterface.
-func (s *server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, _ api.RecreateSandboxParams) {
+func (s *server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.SandboxID, params api.RecreateSandboxParams) {
 	m, ok := s.sandboxKitManager(w, r)
 	if !ok {
 		return
@@ -144,7 +144,7 @@ func (s *server) RecreateSandbox(w http.ResponseWriter, r *http.Request, id api.
 		s.writeError(w, r, e)
 		return
 	}
-	op, err := m.Recreate(background(r), id, req)
+	op, err := m.Recreate(withTerminal(background(r), params.SandpitTerminal), id, req)
 	if err != nil {
 		s.writeError(w, r, err)
 		return

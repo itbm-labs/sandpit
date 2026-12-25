@@ -12,6 +12,7 @@ from ..models.secret_place import SecretPlace
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.credential_sandbox import CredentialSandbox
     from ..models.secret_o_auth import SecretOAuth
     from ..models.secret_status import SecretStatus
 
@@ -43,6 +44,8 @@ class Secret:
             the daemon knows nothing. The daemon keeps it in memory only.
         warnings (list[str] | Unset): Problems of the new value, for example a value that looks like the key of another
             service. Only the answer to a change has them.
+        sandboxes (list[CredentialSandbox] | Unset): The running sandboxes that use the secret, and what each of them
+            needs. The answer of a `PUT` always has it.
     """
 
     scope: str
@@ -57,6 +60,7 @@ class Secret:
     helper: str | Unset = UNSET
     status: SecretStatus | Unset = UNSET
     warnings: list[str] | Unset = UNSET
+    sandboxes: list[CredentialSandbox] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -101,6 +105,13 @@ class Secret:
         if not isinstance(self.warnings, Unset):
             warnings = self.warnings
 
+        sandboxes: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.sandboxes, Unset):
+            sandboxes = []
+            for sandboxes_item_data in self.sandboxes:
+                sandboxes_item = sandboxes_item_data.to_dict()
+                sandboxes.append(sandboxes_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -128,11 +139,14 @@ class Secret:
             field_dict["status"] = status
         if warnings is not UNSET:
             field_dict["warnings"] = warnings
+        if sandboxes is not UNSET:
+            field_dict["sandboxes"] = sandboxes
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.credential_sandbox import CredentialSandbox  # noqa: PLC0415
         from ..models.secret_o_auth import SecretOAuth  # noqa: PLC0415
         from ..models.secret_status import SecretStatus  # noqa: PLC0415
 
@@ -183,6 +197,15 @@ class Secret:
 
         warnings = cast(list[str], d.pop("warnings", UNSET))
 
+        _sandboxes = d.pop("sandboxes", UNSET)
+        sandboxes: list[CredentialSandbox] | Unset = UNSET
+        if _sandboxes is not UNSET:
+            sandboxes = []
+            for sandboxes_item_data in _sandboxes:
+                sandboxes_item = CredentialSandbox.from_dict(sandboxes_item_data)
+
+                sandboxes.append(sandboxes_item)
+
         secret = cls(
             scope=scope,
             name=name,
@@ -196,6 +219,7 @@ class Secret:
             helper=helper,
             status=status,
             warnings=warnings,
+            sandboxes=sandboxes,
         )
 
         secret.additional_properties = d

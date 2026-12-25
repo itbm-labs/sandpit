@@ -195,7 +195,7 @@ func needsDaemon(cmd *cobra.Command) bool {
 		top = top.Parent()
 	}
 	switch top.Name() {
-	case "daemon", "settings", "doctor", "version", "help", "completion", "uninstall", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
+	case "daemon", "doctor", "version", "help", "completion", "uninstall", "setup", "settings", "upgrade", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return false
 	case "reset":
 		all, err := cmd.Flags().GetBool("all")
@@ -305,10 +305,14 @@ func (a *app) startDaemon(ctx context.Context, c *client.Client, wait time.Durat
 	if a.probes.uid() == 0 {
 		a.warnf("%s", rootDaemonText)
 	}
-	if info != nil {
+	return nil
+}
+
+// noteDaemonVersion is noteVersion with the version of the daemon of c.
+func (a *app) noteDaemonVersion(ctx context.Context, c *client.Client) {
+	if info := systemInfo(ctx, c); info != nil {
 		a.noteVersion(info.Version)
 	}
-	return nil
 }
 
 // rootDaemonText is the warning for a daemon that runs as root.
@@ -342,7 +346,11 @@ The sandboxes and the agents in them keep running. "sandpit run" and
 			if err := a.stopDaemon(cmd.Context(), c); err != nil {
 				return err
 			}
-			return a.startDaemon(cmd.Context(), c, wait, false)
+			if err := a.startDaemon(cmd.Context(), c, wait, false); err != nil {
+				return err
+			}
+			a.noteDaemonVersion(cmd.Context(), c)
+			return nil
 		},
 	}
 	cmd.Flags().DurationVar(&wait, "timeout", startWait, "how long to wait for the new daemon")

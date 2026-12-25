@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   Code,
   HostError,
+  Reason,
   RequestError,
   Sandpit,
   SandpitError,
@@ -195,6 +196,19 @@ describe("client on a Unix socket", () => {
     expect(got.id).toBe(ex.id);
   });
 
+  it("runs an agent with a conversation or a prompt", async () => {
+    expect((await sp.systemInfo()).features).toContain("agent-run");
+    await sp.wait((await sp.startSandbox("sdk-codex", { startAgent: false })).id);
+    const session = await sp.createExec("sdk-codex", { agent: true, resume: true, tty: true });
+    expect(session.started).toBe(true);
+    const err = await sp.createExec("sdk-codex", { agent: true, agent_args: ["--model", "x"] }).catch((e: unknown) => e);
+    expect((err as SandpitError).reason).toBe(Reason.AgentRunning);
+    const task = await sp.createExec("sdk-codex", { agent: true, prompt: "fix the failing test" });
+    expect(task.id).not.toBe(session.id);
+    expect(task.tty).toBe(false);
+    await sp.wait((await sp.stopSandbox("sdk-codex", { timeout: 5 })).id);
+  });
+
   it("reads the templates, the rules, the log and the secrets", async () => {
     const refs = (await sp.listTemplates()).map((t) => t.ref);
     expect(refs).toEqual(
@@ -303,6 +317,19 @@ describe("client on a Unix socket", () => {
     expect(one.model).toMatchObject({ base_url: "http://localhost:11434", context_window: 65536 });
     const bad = await sp.checkModel({ agent: "claude", model: { provider: "vllm", name: "coder" } }).catch((e: unknown) => e);
     expect((bad as SandpitError).message).toContain("does not answer");
+  });
+
+  it("lists and updates the agents", async () => {
+    const claude = async (check = false) => (await sp.listAgents({ check })).find((a) => a.name === "claude");
+    const before = await claude();
+    expect(before?.version_setting).toBe("pinned");
+    expect(before?.version).toBe(before?.pinned_version);
+    const op = await sp.wait((await sp.updateAgent("claude", { version: "9.8.7" })).id);
+    expect(op.kind).toBe("agent.update");
+    expect(await claude(true)).toMatchObject({ version: "9.8.7", version_setting: "9.8.7", template_ready: true });
+    // With no version, the request asks for the newest version.
+    await sp.wait((await sp.updateAgent("codex")).id);
+    await expect(sp.updateAgent("shell")).rejects.toMatchObject({ code: "invalid_argument" });
   });
 
   it("lists and answers an approval", async () => {

@@ -22,11 +22,13 @@ const (
 )
 
 // execEntry is a command session that the manager made. The fields req,
-// guestID and created do not change.
+// guestID, created and terminal do not change.
 type execEntry struct {
 	guestID string
 	req     ExecRequest
 	created time.Time
+	// terminal is the terminal of the client (terminal.go), or nil.
+	terminal map[string]string
 
 	mu      sync.Mutex
 	started bool
@@ -72,6 +74,9 @@ func guestCallError(name string, resp guestproto.Response, err error) *Error {
 }
 
 func checkExecRequest(req ExecRequest) (map[string]string, *Error) {
+	if xerr := checkAgentRequest(req); xerr != nil {
+		return nil, xerr
+	}
 	if !req.Agent {
 		if len(req.Cmd) == 0 || req.Cmd[0] == "" {
 			return nil, errInvalid("Give the command after --.", "no command")
@@ -109,38 +114,36 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 	if xerr != nil {
 		return nil, xerr
 	}
-	rt, xerr := m.guestRuntime(e)
+	// The wait for the guest comes before the exec has an ID, so that a
+	// client that goes away leaves nothing behind.
+	rt, xerr := m.readyRuntime(ctx, e)
 	if xerr != nil {
 		return nil, xerr
 	}
 	sb, ag := m.snapshot(e)
+	var plan agentPlan
 	if req.Agent {
-		resp, err := rt.call(ctx, guestproto.Request{
-			Op: guestproto.OpExecStart, ExecID: guestproto.AgentExecID,
-			TTY: true, Stdin: true, Rows: req.Rows, Cols: req.Cols,
-		})
-		if err != nil {
-			return nil, guestCallError(sb.Name, resp, err)
+		if !req.Headless && req.Prompt == "" {
+			x, xerr := m.agentSession(ctx, e, rt, req)
+			if xerr != nil {
+				return nil, xerr
+			}
+			return x, nil
 		}
-		m.logBook(e).resize(req.Cols, req.Rows)
-		rt.wakeLog()
-		return &Exec{
-			ID:        sb.ID + "." + guestproto.AgentExecID,
-			SandboxID: sb.ID,
-			Cmd:       sb.agentCommand(ag),
-			TTY:       true,
-			Running:   resp.Running,
-			ExitCode:  resp.ExitCode,
-			CreatedAt: sb.StartedAt,
-		}, nil
+		if plan, xerr = m.planAgent(ctx, e, rt, sb, ag, req); xerr != nil {
+			return nil, xerr
+		}
 	}
 	r := req
 	r.Cmd = slices.Clone(req.Cmd)
+	if req.Agent {
+		r.Cmd = plan.argv
+	}
 	r.Env = env
 	if r.Workdir != "" {
 		r.Workdir = path.Clean(r.Workdir)
 	}
-	x := &execEntry{guestID: randHex(6), req: r, created: time.Now().UTC()}
+	x := &execEntry{guestID: randHex(6), req: r, created: time.Now().UTC(), terminal: TerminalOf(ctx)}
 	running := false
 	if req.Detach {
 		resp, err := rt.call(ctx, startRequest(x))
@@ -166,6 +169,12 @@ func (m *manager) exec(ctx context.Context, key string, req ExecRequest) (*Exec,
 		TTY:       r.TTY,
 		Running:   running,
 		CreatedAt: x.created,
+
+		Agent:              req.Agent,
+		Started:            req.Agent,
+		Resumed:            plan.resumed,
+		Conversation:       plan.conversation,
+		PromptConversation: plan.promptConversation,
 	}, nil
 }
 
@@ -185,7 +194,7 @@ func pruneExecsLocked(execs map[string]*execEntry) {
 // that is not detached attaches at once, so its output waits for the
 // client.
 func startRequest(x *execEntry) guestproto.Request {
-	return guestproto.Request{
+	req := guestproto.Request{
 		Op:     guestproto.OpExecStart,
 		ExecID: x.guestID,
 		Argv:   slices.Clone(x.req.Cmd),
@@ -199,6 +208,10 @@ func startRequest(x *execEntry) guestproto.Request {
 
 		Foreground: !x.req.Detach && !x.req.TTY,
 	}
+	if req.TTY {
+		req.Terminal = x.terminal
+	}
+	return req
 }
 
 // findExec finds the sandbox and the guest exec of a daemon exec ID.
@@ -227,11 +240,11 @@ func (m *manager) getExec(ctx context.Context, id string) (*Exec, error) {
 	if xerr != nil {
 		return nil, xerr
 	}
-	sb, ag := m.snapshot(e)
+	sb, _ := m.snapshot(e)
 	out := &Exec{ID: sb.ID + "." + gid, SandboxID: sb.ID, Cmd: []string{}}
 	switch {
 	case gid == guestproto.AgentExecID:
-		out.Cmd = sb.agentCommand(ag)
+		out.Cmd = m.agentCommand(e)
 		out.TTY = true
 		out.CreatedAt = sb.StartedAt
 	case x != nil:
@@ -266,6 +279,9 @@ func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 	if xerr != nil {
 		return nil, xerr
 	}
+	if xerr := rt.waitReady(ctx, nil); xerr != nil {
+		return nil, xerr
+	}
 	sb, _ := m.snapshot(e)
 	if x != nil {
 		// A session with detach false starts at its first attach.
@@ -297,7 +313,7 @@ func (m *manager) attach(ctx context.Context, execID string) (net.Conn, error) {
 
 // agentStatus returns the agent session of a running sandbox for Get, or
 // nil when the guest does not answer.
-func (m *manager) agentStatus(ctx context.Context, e *entry, sb *Sandbox, ag agentState) *Exec {
+func (m *manager) agentStatus(ctx context.Context, e *entry, sb *Sandbox) *Exec {
 	rt, xerr := m.guestRuntime(e)
 	if xerr != nil {
 		return nil
@@ -311,7 +327,7 @@ func (m *manager) agentStatus(ctx context.Context, e *entry, sb *Sandbox, ag age
 	x := &Exec{
 		ID:        sb.ID + "." + guestproto.AgentExecID,
 		SandboxID: sb.ID,
-		Cmd:       sb.agentCommand(ag),
+		Cmd:       m.agentCommand(e),
 		TTY:       true,
 		Running:   resp.Running,
 		CreatedAt: sb.StartedAt,

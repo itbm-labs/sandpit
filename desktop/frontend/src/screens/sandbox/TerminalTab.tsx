@@ -12,7 +12,7 @@ import { attempt } from "../../lib/call.ts";
 import { type api, TerminalService } from "../../lib/services.ts";
 import { keyText, leaveKeys, onMac } from "../../lib/shortcuts.ts";
 import { FontSizes, keepFontSize, type Signal, storedFontSize } from "../../lib/terminal.ts";
-import { isRunning } from "./model.ts";
+import { hasConversations, isRunning } from "./model.ts";
 import { type Kind, type Status, type TerminalActions, TerminalView } from "./TerminalView.tsx";
 
 export interface TerminalTabProps {
@@ -21,6 +21,8 @@ export interface TerminalTabProps {
   busy: boolean;
   /** onStart starts the sandbox. */
   onStart: () => void;
+  /** onStartToContinue starts the sandbox with no agent session. It tells if the sandbox runs. */
+  onStartToContinue: () => PromiseLike<boolean>;
 }
 
 /** MaxShells is the most shells of a sandbox. The app has a limit for all terminals (bridge.MaxStreams). */
@@ -67,7 +69,7 @@ function statusText(st: Status, kind: Kind): string {
   }
 }
 
-export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
+export function TerminalTab({ sandbox, busy, onStart, onStartToContinue }: TerminalTabProps) {
   const [sessions, setSessions] = useState<Session[]>([agent]);
   const [activeID, setActiveID] = useState(agent.id);
   const [statuses, setStatuses] = useState<Record<number, Status>>({});
@@ -178,6 +180,13 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
   const zoom = (a: "larger" | "smaller" | "normal") =>
     setFontSize((n) => keepFontSize(a === "normal" ? FontSizes.normal : n + (a === "larger" ? 1 : -1)));
   const view = () => views.current.get(active.id);
+  const startToContinue = async () => {
+    const terminal = views.current.get(agent.id);
+    terminal?.resumeNext(true);
+    if (!(await onStartToContinue())) {
+      terminal?.resumeNext(false);
+    }
+  };
   const connected = status.state === "open";
   const mac = onMac();
   const key = (k: string) => (mac ? `⌘${k}` : `Ctrl+${k}`);
@@ -264,6 +273,11 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
             {status.state === "exited" && active.kind === "shell" ? "Start again" : "Connect again"}
           </button>
         )}
+        {running && active.kind === "agent" && hasConversations(sandbox) && status.state === "exited" ? (
+          <button type="button" className="btn small" onClick={() => view()?.connect(true)} data-testid="terminal-continue">
+            Continue the last conversation
+          </button>
+        ) : null}
       </div>
       {waits ? (
         <div className="note info" role="status" data-testid="terminal-waits">
@@ -277,6 +291,11 @@ export function TerminalTab({ sandbox, busy, onStart }: TerminalTabProps) {
           <button type="button" className="btn small primary" onClick={onStart} disabled={busy}>
             Start
           </button>
+          {hasConversations(sandbox) ? (
+            <button type="button" className="btn small" onClick={() => void startToContinue()} disabled={busy} data-testid="terminal-start-continue">
+              Start and continue the last conversation
+            </button>
+          ) : null}
         </div>
       ) : null}
       {sessions.map((s) => (

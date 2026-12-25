@@ -25,6 +25,16 @@ export function Close(execID: string): $CancellablePromise<void> {
 }
 
 /**
+ * Continue is Open for the agent session, but an agent that does not run
+ * goes on with its last conversation. An agent with no earlier conversation
+ * starts a new one, and an agent that runs keeps its conversation: Started
+ * and Resumed of the result tell this.
+ */
+export function Continue(sandbox: string, cols: number, rows: number): $CancellablePromise<$models.TerminalInfo | null> {
+    return $Call.ByID(746701957, sandbox, cols, rows);
+}
+
+/**
  * End ends a shell and forgets it. It sends SIGHUP, as a terminal does when
  * its window closes, and SIGKILL when the shell does not end. End does not
  * end the agent session: this session belongs to the sandbox. End of an

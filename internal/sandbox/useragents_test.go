@@ -83,8 +83,9 @@ func TestUserAgentCreate(t *testing.T) {
 		g.Seeds[1].Path != ".mine/trust.json" || g.Seeds[1].Content != `{"`+sb.Workdir+`": true}` {
 		t.Errorf("seeds %+v", g.Seeds)
 	}
-	if !slices.ContainsFunc(te.mi.startFiles(sb), func(f guestproto.AgentFile) bool { return f.Path == ".mine/config.json" }) {
-		t.Errorf("no MCP file: %+v", te.mi.startFiles(sb))
+	files, _, _ := te.mi.startFiles(sb, nil, nil)
+	if !slices.ContainsFunc(files, func(f guestproto.AgentFile) bool { return f.Path == ".mine/config.json" }) {
+		t.Errorf("no MCP file: %+v", files)
 	}
 	if ex := te.mi.saveExcludes(sb, nil, SaveRequest{}, nil); !slices.Contains(ex, "/home/agent/.mine/sessions") {
 		t.Errorf("the template of a save has the sessions: %q", ex)
@@ -161,7 +162,7 @@ func TestUserAgentOverride(t *testing.T) {
 		t.Errorf("hosts %q", hosts)
 	}
 	// The template comes from the settings, as for the built-in agent.
-	if want := te.getSettings().Agents["claude"]; sb.Template.Ref != want {
+	if want := te.getSettings().Agents["claude"].Template; sb.Template.Ref != want {
 		t.Errorf("template %s, want %s", sb.Template.Ref, want)
 	}
 	te.mustOp(te.m.Stop(bg, old.ID, 0))
@@ -271,7 +272,7 @@ func TestListAgents(t *testing.T) {
 	te.putAgent("version: 1\nname: built\nbuild: {base: \"oci-layout:" + te.layout + ":shell\", install: [true]}\ncommand: [x]\n")
 	te.putAgent("version: 1\nname: kitted\nkits: [ghcr.io/acme/kit:1]\n")
 	te.create(CreateRequest{Agent: "mine"})
-	list, err := te.m.Agents()
+	list, err := te.m.Agents(bg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -282,7 +283,7 @@ func TestListAgents(t *testing.T) {
 	if len(by) != len(availableAgents())+4 || !slices.IsSortedFunc(list, func(a, b AgentInfo) int { return strings.Compare(a.Name, b.Name) }) {
 		t.Fatalf("%d agents", len(list))
 	}
-	if a := by["mine"]; a.Builtin || a.File == nil || !a.TemplateReady || a.TemplateID == "" || !a.CustomTemplate || a.Official != "" {
+	if a := by["mine"]; a.Builtin || a.File == nil || !a.TemplateReady || a.TemplateID == "" || !a.CustomTemplate {
 		t.Errorf("mine: %+v", a)
 	}
 	if a := by["gemini"]; !a.Builtin || a.File != nil || a.TemplateReady || !a.CustomTemplate {
@@ -293,11 +294,11 @@ func TestListAgents(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, n := range []string{"codex", "review"} {
-		if a := by[n]; a.CustomTemplate || a.TemplateReady || a.Official != "codex" || a.Template != want {
+		if a := by[n]; a.CustomTemplate || a.TemplateReady || a.Template != want || a.Version == "" {
 			t.Errorf("%s: %+v", n, a)
 		}
 	}
-	if a := by["built"]; !a.CustomTemplate || a.TemplateReady || a.Official != "" || !strings.HasPrefix(a.Template, "sandpit.invalid/agent/built:") {
+	if a := by["built"]; !a.CustomTemplate || a.TemplateReady || a.PinnedVersion != "" || !strings.HasPrefix(a.Template, "sandpit.invalid/agent/built:") {
 		t.Errorf("built: %+v", a)
 	}
 	if a := by["kitted"]; a.Template != "" || !a.CustomTemplate || a.Err != nil {
@@ -306,18 +307,23 @@ func TestListAgents(t *testing.T) {
 
 	// Nobody can build a template of an earlier Sandpit version.
 	te.setSettings(func(s *config.Settings) {
-		s.Agents["codex"] = officialtemplates.Registry + "/codex:0123456789ab"
+		s.Agents["codex"] = config.Agent{Template: officialtemplates.Registry + "/codex:0123456789ab"}
 	})
-	if a, err := te.m.Agent("codex"); err != nil || a.Official != "" || a.TemplateReady {
+	if a, err := te.m.Agent("codex"); err != nil || !a.CustomTemplate || a.TemplateReady {
 		t.Errorf("codex with an old template: %+v, %v", a, err)
 	}
 	te.setSettings(func(s *config.Settings) { delete(s.Agents, "codex") })
+}
 
-	// A create of an agent that extends a built-in agent needs the
-	// official template of that agent.
-	_, err = te.m.Create(bg, CreateRequest{Agent: "review"})
-	if e := wantCode(t, err, CodeNotFound); !strings.Contains(e.Hint, "--official codex") {
-		t.Errorf("hint %q", e.Hint)
+// The first create of an agent that extends a built-in agent makes the
+// official template of that agent, and the next one uses it.
+func TestUserAgentOfficialTemplate(t *testing.T) {
+	oe := newOfficialEnv(t)
+	oe.putAgent("version: 1\nname: review\nextends: kiro\npermission_flags: []\n")
+	for range 2 {
+		if sb := oe.create(CreateRequest{Agent: "review", Mode: ModeMountless}); sb.Agent != "review" || sb.Template.Ref != oe.cur || oe.layers.count() != 1 {
+			t.Errorf("agent %s, template %+v, %d layers", sb.Agent, sb.Template, oe.layers.count())
+		}
 	}
 }
 

@@ -26,6 +26,7 @@ import (
 	"syscall"
 	"time"
 
+	registry "github.com/google/go-containerregistry/pkg/v1/remote"
 	"golang.org/x/net/http/httpproxy"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
@@ -109,10 +110,12 @@ func run(ctx context.Context, opts Options) (err error) {
 	if err := p.Ensure(); err != nil {
 		return err
 	}
-	level, err := parseLevel(opts.LogLevel)
+	first, err := parseLevel(opts.LogLevel)
 	if err != nil {
 		return err
 	}
+	level := new(slog.LevelVar) // The API can change it.
+	level.Set(first)
 	logFile, err := daemonlog.Open(p.DaemonLog(), 0)
 	if err != nil {
 		return err
@@ -134,7 +137,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	logFile.StartRotation()
 
 	log.Info("sandpitd starts", "version", version.String(), "pid", os.Getpid(), "uid", os.Getuid(),
-		"socket", p.Socket(), "log_level", level.String())
+		"socket", p.Socket(), "log_level", first.String())
 	if os.Geteuid() == 0 {
 		log.Warn("sandpitd runs as root; rootless mode (the daemon as a normal user) is recommended")
 	}
@@ -156,6 +159,7 @@ func run(ctx context.Context, opts Options) (err error) {
 	}
 	defer d.close()
 	d.notifySocket = opts.NotifySocket
+	d.logLevel = level
 
 	return d.serve(ctx, inst, logHandler, sigs)
 }
@@ -228,6 +232,9 @@ type daemon struct {
 	// closing: after close, no reload runs.
 	reloadMu sync.Mutex
 	closing  bool
+	// logLevel is the level of the daemon log. Run sets it before the API
+	// starts. It is nil in a test that has its own log.
+	logLevel *slog.LevelVar
 }
 
 // requestStop asks the daemon to stop, as SIGTERM does. The shutdown
@@ -396,6 +403,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, err
 	}
+	downloads := registryTransport(d.live.Get, proxy, roots)
+	tmpl.SetTransport(downloads)
 	// One registry of the published ports for the manager and the
 	// gateway. The manager reserves the host addresses, and the gateway
 	// refuses guest connections to them, so that there is no route
@@ -504,6 +513,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// The kit grants: the manager and the API use the same store.
 	kitGrants := kits.NewGrantStore(p.KitGrantsFile())
 	userAgents := agentdef.NewStore(p.AgentsDir())
+	var mcpLink atomic.Pointer[mcpgw.Service]
 	d.manager, err = newManager(mctx, sandbox.Options{
 		Paths:     p,
 		Settings:  d.live.Get,
@@ -513,6 +523,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Secrets:   d.store,
 		Bus:       d.bus,
 		Gateway:   gw,
+		// The agents of the official templates come from their vendors, by
+		// the same proxy as the images.
+		Transport: downloads,
 		CACertPEM: guestCAs,
 		Logger:    log.With("part", "manager"),
 		// The same store as the gateway and the API.
@@ -533,6 +546,12 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// The placeholders and agent files of the OAuth logins, and the
 		// BROWSER shim.
 		OAuth: om,
+		// Some agents get the MCP gateway entry only with a server. The
+		// daemon makes the MCP gateway after the manager.
+		MCPServers: func(sandbox, agent string) bool {
+			svc := mcpLink.Load()
+			return svc == nil || svc.Serves(sandbox, agent)
+		},
 		// A template save looks for the OAuth placeholders of all
 		// sandboxes in the files of a sandbox.
 		OAuthPlaceholders: ostate.KnownAll,
@@ -542,6 +561,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// Kits that ask for more than their grant are a kit approval.
 		KitGrants: kitGrants,
 		AskKit:    d.appr.AskKit,
+		// An agent update writes the version into the settings file.
+		SetAgentVersion: d.live.SetAgentVersion,
 		// The limits of the organisation policy for each create and start.
 		Org: d.org.Constraints,
 		// The agent files of the user.
@@ -571,12 +592,14 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Settings: d.live.Get,
 		Audit:    d.audit,
 		Bus:      d.bus,
+		Changed:  d.manager.MCPServersChanged,
 		OAuth:    mcpgw.NewOAuth(mcpgw.OAuthOptions{Secrets: d.store, Proxy: proxy, RootCAs: roots, Logger: log.With("part", "mcp-oauth")}),
 		Logger:   log.With("part", "mcp"),
 		// A server can name the agents of the user.
 		UserAgent: userAgents.Has,
 	}, log); svc != nil {
 		d.mcp = svc
+		mcpLink.Store(svc)
 		gw.SetMCP(svc)
 		// Set the interfaces only for a service, so that they never hold
 		// a nil pointer.
@@ -610,6 +633,7 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Paths:          p,
 		Drivers:        d.drivers,
 		DefaultBackend: defaultBackend(d.manager),
+		CheckBackend:   d.manager.CheckBackend,
 		Logger:         log.With("part", "api"),
 		// The same store as the gateway and the manager.
 		CustomSecrets: custom,
@@ -622,7 +646,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		// Windows has no SIGTERM.
 		Shutdown: d.requestStop,
 		// POST /v1/system/reload does the same as SIGHUP.
-		Reload: func() server.ReloadReport { return d.reload("api") },
+		Reload:      func() server.ReloadReport { return d.reload("api") },
+		RestartKeys: func() []string { return changedRestartKeys(d.started, d.live.Get()) },
+		LogLevel:    func() *slog.LevelVar { return d.logLevel },
 		// The OAuth logins on the host (secret login) and the revoke of
 		// an OAuth record at secret rm.
 		OAuth: om,
@@ -919,6 +945,26 @@ func oauthClient(proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) *
 	tr.Proxy = func(r *http.Request) (*url.URL, error) { return proxy(r.URL) }
 	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
 	return &http.Client{Transport: tr}
+}
+
+// registryTransport returns the HTTP transport of the pulls of templates and
+// kits, and of the downloads of the agents of the official templates. It uses the upstream proxy and the upstream roots of the gateway, so
+// that a pull works where the gateway works. The proxy of the settings has
+// no list of exceptions, so the pulls use NO_PROXY of the daemon with it. A
+// registry on the loopback address never uses a proxy.
+func registryTransport(settings func() config.Settings, proxy func(*url.URL) (*url.URL, error), roots *x509.CertPool) http.RoundTripper {
+	tr := registry.DefaultTransport.(*http.Transport).Clone()
+	noProxy := httpproxy.FromEnvironment().NoProxy
+	tr.Proxy = func(r *http.Request) (*url.URL, error) {
+		s := settings().Network.UpstreamProxy
+		if s == "" {
+			return proxy(r.URL)
+		}
+		c := httpproxy.Config{HTTPProxy: s, HTTPSProxy: s, NoProxy: noProxy}
+		return c.ProxyFunc()(r.URL)
+	}
+	tr.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+	return tr
 }
 
 // errNoSandboxManager tells that the OAuth manager needs the sandbox

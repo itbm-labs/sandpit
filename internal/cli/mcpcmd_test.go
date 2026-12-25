@@ -84,7 +84,7 @@ func TestMCPAddRemote(t *testing.T) {
 
 	// The definition exists: add stops, and changes nothing.
 	puts := len(h.srv.RequestsTo("PUT", "/v1/mcp/servers/global/linear"))
-	if code := h.run("mcp", "add", "linear", "https://other.example/mcp"); code != 1 ||
+	if code := h.run("mcp", "add", "linear", "https://other.example/mcp"); code != 125 ||
 		!strings.Contains(h.errs(), "the MCP server linear exists in the global scope") || !strings.Contains(h.errs(), "--replace") {
 		t.Fatalf("exit %d, stderr %q", code, h.errs())
 	}
@@ -388,7 +388,7 @@ func TestMCPApprove(t *testing.T) {
 	approvePath := "/v1/mcp/servers/box/linear/approve"
 
 	// No terminal: approve needs --yes.
-	if code := h.run("mcp", "approve", "linear", "--sandbox", "box"); code != 1 ||
+	if code := h.run("mcp", "approve", "linear", "--sandbox", "box"); code != 125 ||
 		!strings.Contains(h.errs(), "needs a confirmation") || !strings.Contains(h.errs(), "Run: sandpit mcp approve linear --sandbox box --yes") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
@@ -502,7 +502,7 @@ func TestMCPEnableDisable(t *testing.T) {
 
 	// The global definition is off: enable --sandbox cannot help.
 	h.srv.AddMCPServer(api.McpServer{Name: ptr("off"), Scope: ptr("global"), Transport: api.McpTransportHTTP, Url: ptr("https://off.example/mcp"), Enabled: ptr(false)})
-	if code := h.run("mcp", "enable", "off", "--sandbox", "box"); code != 1 || !strings.Contains(h.errs(), "Turn it on for all sandboxes with: sandpit mcp enable off") {
+	if code := h.run("mcp", "enable", "off", "--sandbox", "box"); code != 125 || !strings.Contains(h.errs(), "Turn it on for all sandboxes with: sandpit mcp enable off") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 	if code := h.run("mcp", "disable", "nope", "--sandbox", "box"); code != 125 || !strings.Contains(h.errs(), "sandpit mcp ls --sandbox box") {
@@ -534,7 +534,7 @@ func TestMCPEnableDisableEnvDefinition(t *testing.T) {
 	pending.Source, pending.Approved = ptr(api.McpServerSourceEnv), ptr(false)
 	h.srv.AddMCPServer(pending)
 	for _, verb := range []string{"enable", "disable"} {
-		if code := h.run("mcp", verb, "linear", "--sandbox", "box"); code != 1 ||
+		if code := h.run("mcp", verb, "linear", "--sandbox", "box"); code != 125 ||
 			!strings.Contains(h.errs(), "waits for an approval") || !strings.Contains(h.errs(), "sandpit mcp approve linear --sandbox box") {
 			t.Errorf("%s: exit %d, stderr %q", verb, code, h.errs())
 		}
@@ -735,11 +735,11 @@ func TestMCPTools(t *testing.T) {
 		t.Errorf("json = %q", h.out())
 	}
 
-	if code := h.run("mcp", "tools", "off"); code != 1 || !strings.Contains(h.errs(), "sandbox off does not run") || !strings.Contains(h.errs(), "sandpit start off") {
+	if code := h.run("mcp", "tools", "off"); code != 125 || !strings.Contains(h.errs(), "sandbox off does not run") || !strings.Contains(h.errs(), "sandpit start off") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 	h.mustRun(0, "create", "claude", "--name", "nomcp", "--no-mcp")
-	if code := h.run("mcp", "tools", "nomcp"); code != 1 || !strings.Contains(h.errs(), "sandbox nomcp has no MCP gateway") {
+	if code := h.run("mcp", "tools", "nomcp"); code != 125 || !strings.Contains(h.errs(), "sandbox nomcp has no MCP gateway") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 }
@@ -1246,7 +1246,7 @@ func TestMCPLoginBrowser(t *testing.T) {
 	f.mu.Lock()
 	f.hold = true
 	f.mu.Unlock()
-	if code := h.run("mcp", "login", "linear", "--no-browser", "--timeout", "150ms"); code != 1 ||
+	if code := h.run("mcp", "login", "linear", "--no-browser", "--timeout", "150ms"); code != 125 ||
 		!strings.Contains(h.errs(), "the login did not complete in 150ms") || !strings.Contains(h.errs(), "sandpit mcp login linear") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
@@ -1264,7 +1264,7 @@ func TestMCPLoginErrors(t *testing.T) {
 	withDisplay(h)
 
 	for _, name := range []string{"plain", "local"} {
-		if code := h.run("mcp", "login", name); code != 1 || !strings.Contains(h.errs(), "does not use an OAuth login") || !strings.Contains(h.errs(), "--oauth --replace") {
+		if code := h.run("mcp", "login", name); code != 125 || !strings.Contains(h.errs(), "does not use an OAuth login") || !strings.Contains(h.errs(), "--oauth --replace") {
 			t.Errorf("%s: exit %d, stderr %q", name, code, h.errs())
 		}
 	}
@@ -1277,7 +1277,7 @@ func TestMCPLoginErrors(t *testing.T) {
 	if code := h.run("mcp", "login", "linear", "--timeout", "-1s"); code != 125 {
 		t.Errorf("exit %d for a negative timeout", code)
 	}
-	if code := h.runWithTerm(&fakeTerm{isTerm: true}, "--no-input", "mcp", "login", "linear", "--method", "manual"); code != 1 || !strings.Contains(h.errs(), "--no-input") {
+	if code := h.runWithTerm(&fakeTerm{isTerm: true}, "--no-input", "mcp", "login", "linear", "--method", "manual"); code != 125 || !strings.Contains(h.errs(), "--no-input") {
 		t.Errorf("exit %d, stderr %q", code, h.errs())
 	}
 	if starts, _, _, _ := f.record(); len(starts) != 0 {

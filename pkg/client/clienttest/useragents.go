@@ -26,7 +26,8 @@ import (
 // endpoints answer as a daemon that does not have them.
 //
 //   - GET /v1/agents and GET /v1/agents/{name}: the template fields come
-//     from Settings and Templates, as in the daemon. An unknown agent gives
+//     from Settings and Templates, as in the daemon. The versions of the
+//     built-in agents come from Agents (agents.go). An unknown agent gives
 //     404.
 //   - POST /v1/agents: a file that is not valid gives 400, and a file for an
 //     agent that has one gives 409, unless replace is true.
@@ -94,7 +95,8 @@ func (s *Server) SetAgentInfo(info api.AgentInfo) {
 }
 
 // SetNoAgents makes the fake answer as an older daemon, which does not have
-// the endpoints of the agents. Do not call it under Lock.
+// the endpoints of the agents. A daemon without the feature
+// api.FeatureAgentVersions does the same. Do not call it under Lock.
 func (s *Server) SetNoAgents() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -104,7 +106,7 @@ func (s *Server) SetNoAgents() {
 // noAgents answers for a daemon that does not have the endpoints. The caller
 // holds s.mu.
 func (s *Server) noAgents(w http.ResponseWriter, r *http.Request) bool {
-	if !s.agentFilesOf().none {
+	if !s.agentFilesOf().none && s.hasFeatureLocked(api.FeatureAgentVersions) {
 		return false
 	}
 	writeError(w, http.StatusNotFound, "not_found", fmt.Sprintf("no API endpoint %s %s", r.Method, r.URL.Path), "")
@@ -138,6 +140,9 @@ func (s *Server) agentInfo(name string) (api.AgentInfo, bool) {
 	}
 	s.fillAgentTemplate(&info, ag, def)
 	agentapi.Fill(&info, ag, def)
+	if def == nil || def.Extends == name && !info.CustomTemplate {
+		s.fillAgentVersion(&info)
+	}
 	return info, true
 }
 
@@ -158,24 +163,45 @@ func (s *Server) fillAgentTemplate(info *api.AgentInfo, ag agents.Agent, def *ag
 	if ds.Agents != nil && (*ds.Agents)[ag.Name] != "" {
 		ref, info.CustomTemplate = (*ds.Agents)[ag.Name], true
 	}
-	need := ref
 	switch {
 	case def == nil:
 	case def.Image != "":
-		ref, need, info.CustomTemplate = def.Image, def.Image, true
+		ref, info.CustomTemplate = def.Image, true
 	case def.Build != nil:
-		if ref, info.CustomTemplate = def.Build.Ref(ag.Name, need), true; def.Build.Base != "" {
-			need = def.Build.Base
-		}
+		ref, info.CustomTemplate = def.Build.Ref(ag.Name, ref), true
 	}
 	info.Template = ptr(ref)
 	if id := s.templateID(ref); id != "" {
 		info.TemplateReady, info.TemplateId = true, ptr(id)
+	}
+}
+
+// fillAgentVersion adds the entry of Agents for a built-in agent, also with
+// an agent file that does not give the template. The caller holds s.mu.
+func (s *Server) fillAgentVersion(info *api.AgentInfo) {
+	i := slices.IndexFunc(s.Agents, func(a api.AgentInfo) bool { return a.Name == info.Name })
+	if i < 0 {
 		return
 	}
-	if officialtemplates.IsCurrent(need, base) && s.templateID(need) == "" {
-		name, _, _ := officialtemplates.ParseRef(need)
-		info.OfficialTemplate = ptr(name)
+	a := s.Agents[i]
+	info.VersionSetting, info.Version, info.PinnedVersion = a.VersionSetting, a.Version, a.PinnedVersion
+	info.LatestVersion, info.CheckedAt = a.LatestVersion, a.CheckedAt
+	if a.Description != "" {
+		info.Description = a.Description
+	}
+	if a.TemplateBases != nil {
+		info.TemplateBases = a.TemplateBases
+	}
+	if a.CustomTemplate {
+		info.CustomTemplate = true
+	}
+	if a.Template != nil {
+		info.Template, info.TemplateReady, info.TemplateId = a.Template, a.TemplateReady, a.TemplateId
+		if id := s.templateID(*a.Template); id != "" {
+			info.TemplateReady, info.TemplateId = true, ptr(id)
+		}
+	} else if a.TemplateReady {
+		info.TemplateReady, info.TemplateId = true, a.TemplateId
 	}
 }
 
@@ -192,36 +218,6 @@ func (s *Server) templateID(ref string) string {
 		}
 	}
 	return ""
-}
-
-// ListAgents implements api.ServerInterface.
-func (s *Server) ListAgents(w http.ResponseWriter, r *http.Request) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.noAgents(w, r) {
-		return
-	}
-	d := s.agentFilesOf()
-	names := map[string]bool{}
-	for _, a := range agents.Builtin() {
-		if a.Available() {
-			names[a.Name] = true
-		}
-	}
-	for n := range d.files {
-		names[n] = true
-	}
-	for n := range d.infos {
-		names[n] = true
-	}
-	out := []api.AgentInfo{}
-	for _, n := range slices.Sorted(maps.Keys(names)) {
-		if info, ok := s.agentInfo(n); ok {
-			info.Definition = nil
-			out = append(out, info)
-		}
-	}
-	writeJSON(w, http.StatusOK, out)
 }
 
 // GetAgent implements api.ServerInterface.

@@ -41,7 +41,7 @@ type AgentChoice struct {
 // and the agent files of the user. It returns an empty list for an older
 // daemon, which has only the built-in agents.
 func (s *SandboxService) Agents(ctx context.Context) ([]AgentChoice, error) {
-	list, err := s.d.Client.ListAgents(ctx)
+	list, err := s.d.Client.ListAgents(ctx, false)
 	if err != nil {
 		var e *client.Error
 		if errors.As(err, &e) && (e.Status == http.StatusNotFound || e.Status == http.StatusMethodNotAllowed || e.Status == http.StatusNotImplemented) {

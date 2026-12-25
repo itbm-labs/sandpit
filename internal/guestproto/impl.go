@@ -1,6 +1,7 @@
 package guestproto
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -135,7 +136,7 @@ func newClientWithConfig(conn net.Conn, cfg ClientConfig) (*Client, Response, er
 	}
 	go refuseStreams(ys)
 	c := &Client{impl: &client{ys: ys, conn: conn}}
-	resp, err := c.impl.call(Request{Op: OpHello})
+	resp, err := c.impl.call(context.Background(), Request{Op: OpHello})
 	if err != nil {
 		c.Close()
 		return nil, resp, fmt.Errorf("guest hello: %w", err)
@@ -162,18 +163,31 @@ func refuseStreams(ys *yamux.Session) {
 	_ = ys.Close()
 }
 
-func (c *client) open(req Request) (net.Conn, Response, error) {
+// open sends a request on a new stream and reads the response. When ctx
+// ends before the response, open closes the stream, so that the guest can
+// see that the client has gone and drop the request.
+func (c *client) open(ctx context.Context, req Request) (net.Conn, Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, Response{}, err
+	}
 	st, err := c.ys.OpenStream()
 	if err != nil {
 		return nil, Response{}, err
 	}
 	_ = st.SetDeadline(time.Now().Add(callTimeout + time.Duration(req.TimeoutMS)*time.Millisecond))
-	if err := writeJSON(st, req); err != nil {
-		st.Close()
-		return nil, Response{}, err
-	}
+	// A close of a yamux stream closes only the write side: a read stays
+	// blocked. A deadline in the past ends the read and the write.
+	stop := context.AfterFunc(ctx, func() { _ = st.SetDeadline(time.Unix(1, 0)) })
 	var resp Response
-	if err := readJSON(st, &resp); err != nil {
+	err = writeJSON(st, req)
+	if err == nil {
+		err = readJSON(st, &resp)
+	}
+	if !stop() {
+		// The context ended, so the stream has the deadline in the past.
+		err = ctx.Err()
+	}
+	if err != nil {
 		st.Close()
 		return nil, resp, err
 	}
@@ -189,8 +203,8 @@ func (c *client) open(req Request) (net.Conn, Response, error) {
 	return st, resp, nil
 }
 
-func (c *client) call(req Request) (Response, error) {
-	st, resp, err := c.open(req)
+func (c *client) call(ctx context.Context, req Request) (Response, error) {
+	st, resp, err := c.open(ctx, req)
 	if err != nil {
 		return resp, err
 	}
@@ -198,7 +212,9 @@ func (c *client) call(req Request) (Response, error) {
 	return resp, nil
 }
 
-func (c *client) stream(req Request) (net.Conn, Response, error) { return c.open(req) }
+func (c *client) stream(ctx context.Context, req Request) (net.Conn, Response, error) {
+	return c.open(ctx, req)
+}
 
 func (c *client) close() error {
 	err := c.ys.Close()

@@ -8,6 +8,7 @@ import { useCall } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
 import { onJobEnd } from "../../lib/jobs.ts";
 import { type AgentTemplates, SandboxService, TemplateService } from "../../lib/services.ts";
+import { cleanText } from "../../lib/text.ts";
 import { type AgentOption, type AgentOptions, agentOptions, findAgent } from "./agents.ts";
 import { agentReadiness } from "./model.ts";
 import "./sandboxes.css";
@@ -51,6 +52,7 @@ export function AgentPicker({ value, onChange, options, templates, autoFocus }: 
   const help = problem === "" ? (selected?.help ?? "") : "";
   const card = (a: AgentOption) => {
     const r = a.problem ? null : agentReadiness(templates, a.name);
+    const version = a.problem ? "" : cleanText(templates?.agents?.find((t) => t.agent === a.name)?.version, 32);
     return (
       <label key={a.name} className="agent-card" data-testid={`agent-${a.name}`} data-state={r?.badge ?? ""}>
         <input
@@ -64,7 +66,7 @@ export function AgentPicker({ value, onChange, options, templates, autoFocus }: 
         <span className="agent-text">
           <span className="agent-name">{a.label}</span>
           <span className="agent-line">
-            <span className="muted agent-about">{a.about}</span>
+            <span className="muted agent-about">{[a.about, version].filter(Boolean).join(" · ")}</span>
             {r ? <span className={`badge ${r.style}`}>{r.badge}</span> : null}
           </span>
         </span>

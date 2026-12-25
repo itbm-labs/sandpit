@@ -90,7 +90,7 @@ func writeTOMLKeysFile(home string, uid, gid int, k guestproto.TOMLKeys) (bool, 
 	case len(out) > guestproto.MaxAgentFileSize:
 		return false, errAgentFileMerged
 	}
-	if err := replaceAgentFile(dirfd, name, out, perm, uid, gid); err != nil {
+	if err := replaceAgentFile(dirfd, name, out, perm, uid, gid, false); err != nil {
 		return false, err
 	}
 	return true, nil

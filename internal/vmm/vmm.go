@@ -28,9 +28,9 @@
 // thread to libkrun. The microVM driver starts this mode for each sandbox of
 // the backend libkrun and for each builder VM of a base disk.
 //
-// The other commands are unpack, rm, du, export, review-list, review-get,
-// review-refresh, probe (also probe --krun) and connect. Run "sandpit-vmm
-// help" for their arguments.
+// The other commands are unpack, unpack-stack, rm, du, export, review-list,
+// review-get, review-refresh, probe (also probe --krun) and connect. Run
+// "sandpit-vmm help" for their arguments.
 //
 // The helper has no secrets and no outbound network.
 //

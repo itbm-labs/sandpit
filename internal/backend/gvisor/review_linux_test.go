@@ -175,7 +175,7 @@ func TestReviewSpecChecks(t *testing.T) {
 	data, run, _ := d.dirs(testID)
 	cfg := &vmmconf.Config{
 		Version: vmmconf.Version, SandboxID: testID, Hostname: "rev", RuntimeDir: run, DataDir: data,
-		LowerDir: "/templates/rootfs", InitPath: "/usr/lib/sandpit/sandpit-init",
+		LowerDirs: []string{"/templates/rootfs"}, InitPath: "/usr/lib/sandpit/sandpit-init",
 		Runsc: vmmconf.Runsc{Path: "/usr/bin/runsc", Platform: "systrap"},
 	}
 	cfg.Mounts, cfg.Review = splitReviewMount(reviewSpec(d, ws))

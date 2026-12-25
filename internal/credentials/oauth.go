@@ -305,6 +305,16 @@ func (v value) ownsHost(host string, port uint16) bool {
 	return v.cs.matchHost(host, port)
 }
 
+// ofProvider tells if the host belongs to the provider of a built-in
+// service: a host of the service, or an API or token host of its OAuth
+// provider. The binding of v can own the host or not (see ownsHost).
+func (v value) ofProvider(host string, port uint16) bool {
+	if v.b.Custom || v.b.Kit != nil || !v.cs.svc.Available() {
+		return false
+	}
+	return v.cs.matchHost(host, port) || v.prov != nil && v.prov.matchHost(host, port)
+}
+
 // injectOAuth writes the access token of the OAuth record of v into a
 // request to an API host of the provider: it removes the owned headers of
 // the service and writes "Authorization: Bearer <access token>". When the

@@ -1372,7 +1372,7 @@ func (a *app) applyResult(res *api.ReviewApplyResult, name, workspace string, o 
 		hints = append(hints, fmt.Sprintf("Sandpit never applies a refused change. To remove it from the diff, run: sandpit apply %s --discard PATH", name))
 	}
 	if len(msgs) > 0 {
-		return &cmdError{msg: strings.Join(msgs, "; "), hint: strings.Join(hints, " ")}
+		return &stopError{code: exitFailed, msg: strings.Join(msgs, "; "), hint: strings.Join(hints, " ")}
 	}
 	return nil
 }

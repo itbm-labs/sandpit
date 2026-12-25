@@ -36,6 +36,11 @@ export function Apply(id: string, req: api$0.ReviewApply): $CancellablePromise<a
 
 /**
  * Create creates a sandbox. It returns the operation; give its ID to Wait.
+ * 
+ * The daemon refuses a workspace or a mount that is the home folder of the
+ * user, that holds it, or that has keys or logins. Create then asks the user
+ * in a native dialog. The front end cannot accept such a folder: Create
+ * ignores its allow_sensitive_folders.
  */
 export function Create(req: api$0.SandboxCreate): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(2938757305, req);
@@ -165,10 +170,19 @@ export function RemoveWithWorktree(id: string, force: boolean): $CancellableProm
 }
 
 /**
- * Start starts a sandbox.
+ * Start starts a sandbox and its agent.
  */
 export function Start(id: string): $CancellablePromise<api$0.Operation | null> {
     return $Call.ByID(3232411883, id);
+}
+
+/**
+ * StartToContinue starts a sandbox with no agent session. The front end then
+ * calls TerminalService.Continue, which starts the agent with its last
+ * conversation.
+ */
+export function StartToContinue(id: string): $CancellablePromise<api$0.Operation | null> {
+    return $Call.ByID(2149954015, id);
 }
 
 /**

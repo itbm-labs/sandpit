@@ -95,7 +95,7 @@ func TestImportSandboxShape(t *testing.T) {
 		writeTestJSON(w, http.StatusAccepted, testOp(api.OperationKindSandboxImport))
 	})
 	ctx := context.Background()
-	opts := ImportOptions{Name: "moved", Workspace: "/home/u/work", Backend: "gvisor", DropMounts: true, Start: true}
+	opts := ImportOptions{Name: "moved", Workspace: "/home/u/work", Backend: "gvisor", DropMounts: true, AllowSensitive: true, Start: true}
 	if _, err := c.ImportSandbox(ctx, stream{bytes.NewReader(body)}, opts); err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestImportSandboxShape(t *testing.T) {
 	if len(reqs) != 2 {
 		t.Fatalf("%d requests, want 2", len(reqs))
 	}
-	for i, wantQuery := range []string{"name=moved&workspace=%2Fhome%2Fu%2Fwork&backend=gvisor&drop_mounts=true&start=true", ""} {
+	for i, wantQuery := range []string{"name=moved&workspace=%2Fhome%2Fu%2Fwork&backend=gvisor&drop_mounts=true&allow_sensitive_folders=true&start=true", ""} {
 		r := reqs[i]
 		if r.method != http.MethodPost || r.path != "/v1/sandboxes/import" || !sameQuery(t, r.query, wantQuery) {
 			t.Errorf("request %d: %s %s?%s, want POST /v1/sandboxes/import?%s", i, r.method, r.path, r.query, wantQuery)

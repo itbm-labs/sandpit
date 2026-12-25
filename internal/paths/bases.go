@@ -35,13 +35,14 @@ func (p Paths) Bases() []Base {
 			"mcp.yaml", "kit-grants.json", "helpers", "ssh", "agents",
 		}},
 		{Name: "data", Dir: p.DataDir, Env: "SANDPIT_DATA_DIR", own: []string{
-			"templates", "sandboxes", "mirror", "remote-tls", "import", "daemon-id", "layout.json",
-			"kit-builds.json", "volumes", "host-mounts", "plugins",
+			"templates", "sandboxes", "mirror", "remote-tls", "import", "daemon-id", "kit-builds.json",
+			"volumes", "host-mounts", "plugins", "builds", "layout.json", "agent-versions.json",
 		}},
 		{Name: "state", Dir: p.StateDir, Env: "SANDPIT_STATE_DIR", own: []string{
 			"audit.jsonl", "audit.jsonl.*", "sandpitd.log", "sandpitd.log.*", "sandboxes", "plugins",
 			"version-check.json", "oauth-placeholders.json", "org-policy.json", "daemon-start.lock",
-			"desktop-update.json", "desktop-folders.json", "agent-builds", "guard",
+			"desktop-update.json", "desktop-folders.json", "update-check.json", ".update-check-*", "updates", "cli-shown.json", "setup",
+			"agent-builds", "guard",
 		}},
 		{Name: "runtime", Dir: p.RuntimeDir, Env: "SANDPIT_RUNTIME_DIR", own: []string{
 			"sandpitd.sock", "sandpitd-remote.sock", "sandpitd.pid", "sb", "build", "kit-tmpfs",

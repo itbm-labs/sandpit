@@ -112,6 +112,9 @@ The `default` key selects the preset.
 | `balanced` | The hosts of the preset rules and of your allow rules. This is the default. |
 | `deny-all` | Only the hosts of your allow rules and of the agent rules. |
 
+[`sandpit setup`](install.md#set-up-sandpit) asks for the preset when the file
+names none. To change it later, use `sandpit policy init --preset PRESET`.
+
 In all presets, deny rules win, and the
 [blocked ranges](#private-addresses-and-cidr-rules) stay blocked.
 
@@ -1278,6 +1281,7 @@ Built-in rule IDs:
 | `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can allow it. |
 | `builtin:http-not-allowed` | No `allow: http` rule matches the request. |
 | `builtin:credential-misuse` | The request sent a credential or its placeholder to a host outside its binding. |
+| `builtin:credential-host` | The request sent only the placeholder of a service to another host of the same provider. The gateway gives that credential to other hosts only. No network rule changes this decision. See [Another host of the same provider](credentials.md#another-host-of-the-same-provider). |
 | `builtin:interception-required` | The host needs TLS decryption or HTTP checks that the gateway cannot do on this connection. |
 | `builtin:dns-approvals` | A DNS answer with a placeholder address, because approvals are on. |
 | `builtin:dns-limit` | The sandbox sent too many SRV, TXT, MX and CNAME queries. See [Other DNS records](#other-dns-records). |

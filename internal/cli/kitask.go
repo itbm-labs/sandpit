@@ -92,10 +92,15 @@ func (a *app) askKitGrant(ctx context.Context, c *client.Client, o kitOp) (bool,
 	}
 	a.printKitPrompt(api.Approval{Sandbox: name, Kit: inspectionApproval(o.kits, ins)})
 	fmt.Fprint(a.errOut, "Allow the new permissions, and store a grant for these kits? [y/N] ")
-	if !a.saidYes() {
-		return false, &cmdError{msg: "cancelled: you did not approve the permissions of the kits"}
+	if yes, err := a.saidYes(ctx); err != nil {
+		return false, err
+	} else if !yes {
+		return false, &stopError{code: exitFailed, msg: "cancelled: you did not approve the permissions of the kits"}
 	}
-	reject := a.askOptionalTypes(optionalCapabilities(ins))
+	reject, err := a.askOptionalTypes(ctx, optionalCapabilities(ins))
+	if err != nil {
+		return false, err
+	}
 	all := slices.Concat(deref(*o.reject), reject)
 	req := api.KitGrantRequest{Kits: o.kits}
 	accept := slices.DeleteFunc(acceptTypes(ins), func(t string) bool { return slices.Contains(reject, t) })
@@ -118,25 +123,34 @@ func (a *app) askKitGrant(ctx context.Context, c *client.Client, o kitOp) (bool,
 	return true, nil
 }
 
-// saidYes reads an answer. It returns true only for y and yes.
-func (a *app) saidYes() bool {
-	ans, err := a.readLine()
-	return err == nil && slices.Contains([]string{"y", "yes"}, strings.ToLower(ans))
+// saidYes reads an answer. It returns true only for y and yes. The error is
+// the one of ctx, for example after Ctrl-C.
+func (a *app) saidYes(ctx context.Context) (bool, error) {
+	ans, err := a.readAnswer(ctx)
+	if ctx.Err() != nil {
+		fmt.Fprintln(a.errOut)
+		return false, ctx.Err()
+	}
+	return err == nil && slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)), nil
 }
 
 // askOptionalTypes asks one question for each type of the optional
 // capabilities caps, because an answer turns off a type. It returns the
 // types that stay off. The default is off: an optional capability gets no
 // permission that the user did not turn on.
-func (a *app) askOptionalTypes(caps []api.KitCapability) []string {
+func (a *app) askOptionalTypes(ctx context.Context, caps []api.KitCapability) ([]string, error) {
 	var off []string
 	for _, o := range optionalTypes(caps) {
 		fmt.Fprintf(a.errOut, "Turn on the optional capability %s? [y/N] ", kitLine(o.text))
-		if !a.saidYes() {
+		yes, err := a.saidYes(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !yes {
 			off = append(off, o.typ)
 		}
 	}
-	return off
+	return off, nil
 }
 
 // inspectionApproval makes the kit part of an approval from an inspection

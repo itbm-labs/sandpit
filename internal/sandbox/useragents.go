@@ -1,18 +1,20 @@
 package sandbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
 	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/config"
+	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/kits"
 	"github.com/itbm-labs/sandpit/internal/templates"
-	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // The agents of the user: the agent files of package agentdef.
@@ -96,44 +98,81 @@ func (sb *Sandbox) adapter(labels map[string]string) (agents.Agent, bool) {
 	return ag, ok
 }
 
+// templateChoice is the template of a new sandbox that has no template
+// reference in its request.
+type templateChoice struct {
+	// ref is the reference of the template. It is not normalised. It is
+	// empty when version is not nil.
+	ref string
+	// version is not nil when the daemon must ask the vendor of the agent
+	// first (resolveVersion).
+	version *agentVersion
+	// build makes the template ref of an agent file with install lines, or
+	// is nil.
+	build *agentBuild
+}
+
 // defaultTemplate returns the template of a new sandbox that has no
-// template in its request, and the build that makes it, or nil. The agent
-// file wins over the settings, because the settings have the template of
-// the built-in agent. The reference is not normalised.
-func defaultTemplate(ag agents.Agent, def *agentdef.Definition, s config.Settings) (string, *agentBuild, *Error) {
-	if def != nil && def.Image != "" {
-		return def.Image, nil, nil
+// template reference in its request. want is the short name of the base
+// template of the request, or "". The agent file wins over the settings,
+// because the settings have the template of the built-in agent.
+func (m *manager) defaultTemplate(ag agents.Agent, def *agentdef.Definition, s config.Settings, want string, disp display.Size) (templateChoice, *Error) {
+	none := templateChoice{}
+	if def != nil && want != "" && (def.Image != "" || def.Build != nil && def.Build.Base != "") {
+		return none, errInvalid("Leave the template out, or change the agent file.",
+			"the image of the agent %s comes from its agent file, so it cannot start from the base template %s", ag.Name, want)
 	}
-	ref := s.Agents[ag.Name]
-	switch {
-	case ref != "":
-	case def == nil:
-		ref = ag.TemplateFor(s.BaseImage())
-	case def.Extends == "":
-		ref = s.BaseImage()
-	default:
-		// An agent that extends a built-in agent uses its template, so it
-		// also uses the template that the user gave the built-in agent.
-		if ref = s.Agents[def.Extends]; ref == "" {
-			ref = ag.TemplateFor(s.BaseImage())
+	if def != nil && def.Image != "" {
+		return templateChoice{ref: def.Image}, nil
+	}
+	var c templateChoice
+	if def != nil && def.Build != nil && def.Build.Base != "" {
+		c.ref = def.Build.Base
+	} else {
+		owner := templateOwner(ag.Name, def, s)
+		if want == "" {
+			c.ref = s.AgentTemplate(owner)
+		}
+		if c.ref == "" {
+			base, xerr := selectBase(s, owner, want, disp)
+			if xerr != nil {
+				return none, xerr
+			}
+			if def == nil {
+				c.ref, c.version = m.agentTemplate(ag, s, base)
+			} else if builtin, ok := agents.Lookup(def.Extends); ok {
+				c.ref, c.version = m.agentTemplate(builtin, s, base)
+			} else {
+				c.ref = base
+			}
 		}
 	}
 	if def == nil || def.Build == nil {
-		if ref == "" {
-			return "", nil, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
+		if c.ref == "" && c.version == nil {
+			return none, errInvalid("Give a template with --template.", "the agent %s has no default template", ag.Name)
 		}
-		return ref, nil, nil
+		return c, nil
 	}
-	if def.Build.Base != "" {
-		ref = def.Build.Base
+	c.build = &agentBuild{agent: ag.Name, build: def.Build}
+	if c.version == nil {
+		ref, err := c.build.setBase(c.ref)
+		if err != nil {
+			return none, asError(err, CodeInvalid)
+		}
+		c.ref = ref
 	}
-	base, err := templates.NormaliseRef(ref)
-	if err != nil {
-		return "", nil, errInvalid("Correct build.base in the agent file.", "bad base image %q of the agent %s: %s",
-			cleanText(ref, 256), ag.Name, cleanText(err.Error(), maxErrText))
+	return c, nil
+}
+
+// templateOwner returns the name of the agent whose settings select the
+// template of the agent name with the agent file def, or nil. An agent that
+// extends a built-in agent uses its template, so it also uses the settings
+// of the built-in agent when it has none of its own.
+func templateOwner(name string, def *agentdef.Definition, s config.Settings) string {
+	if def == nil || def.Extends == "" || strings.TrimSpace(s.Agents[name].Template) != "" {
+		return name
 	}
-	b := &agentBuild{agent: ag.Name, base: base, install: def.Build.Install, hosts: def.Build.Hosts}
-	return def.Build.Ref(ag.Name, base), b, nil
+	return def.Extends
 }
 
 // definitionKits returns the kits of an agent file, as a create request has
@@ -215,14 +254,37 @@ type AgentInfo struct {
 	// is then its ID.
 	TemplateReady bool
 	TemplateID    string
-	// Official is the name of the official template that the CLI must build
-	// before a create with the agent, or empty.
-	Official string
+
+	// Setting is the setting agents.<name>.version: config.VersionPinned,
+	// config.VersionLatest or a version number. It is empty for an agent
+	// with no version, and when CustomTemplate is true.
+	Setting string
+	// Version is the version of the agent in a new sandbox. It is empty
+	// when Sandpit does not know it: for the newest version before the
+	// first check, and for a template that does not tell its version.
+	Version string
+	// PinnedVersion is the version that the Sandpit project tested.
+	PinnedVersion string
+	// LatestVersion is the newest version of the vendor at the time
+	// CheckedAt. It is empty before the first check.
+	LatestVersion string
+	CheckedAt     time.Time
+	// CheckError is the error of the check of this call, or nil.
+	CheckError *Error
+	// Bases are the base templates (slim, docker, full) on which the store
+	// has the template with this version. A sandbox can select another base
+	// template than the settings, and the daemon uses full when the registry
+	// does not have the other ones (baseFallback).
+	Bases []string
 }
 
 // Agents returns the agents that a create request can name, sorted by name:
-// the built-in agents and the agents of the user.
-func (m *Manager) Agents() ([]AgentInfo, error) { return m.impl.listAgents() }
+// the built-in agents and the agents of the user, with the version that a
+// new sandbox gets. With check, the daemon first asks the vendors of the
+// agents for the newest version; a failed check is in AgentInfo.CheckError.
+func (m *Manager) Agents(ctx context.Context, check bool) ([]AgentInfo, error) {
+	return m.impl.listAgents(ctx, check)
+}
 
 // Agent returns one agent.
 func (m *Manager) Agent(name string) (AgentInfo, error) { return m.impl.agentInfo(name) }
@@ -239,7 +301,11 @@ func (m *Manager) PutAgent(text, origin string, replace bool) (AgentInfo, error)
 // exist do not change.
 func (m *Manager) RemoveAgent(name string) error { return m.impl.removeAgent(name) }
 
-func (m *manager) listAgents() ([]AgentInfo, error) {
+func (m *manager) listAgents(ctx context.Context, check bool) ([]AgentInfo, error) {
+	failed := map[string]*Error{}
+	if check {
+		failed = m.checkVersions(ctx)
+	}
 	files, err := m.agents.List()
 	if err != nil {
 		return nil, newError(CodeInternal, "", "cannot read the folder of the agent files: %s", cleanText(err.Error(), maxErrText))
@@ -257,7 +323,9 @@ func (m *manager) listAgents() ([]AgentInfo, error) {
 	s := m.settings()
 	out := make([]AgentInfo, 0, len(names))
 	for _, n := range names {
-		out = append(out, m.describeAgent(n, slices.Contains(builtin, n), byName[n], s))
+		info := m.describeAgent(n, slices.Contains(builtin, n), byName[n], s)
+		info.CheckError = failed[n]
+		out = append(out, info)
 	}
 	return out, nil
 }
@@ -293,46 +361,30 @@ func (m *manager) describeAgent(name string, builtin bool, file *agentdef.Entry,
 		info.CustomTemplate = true
 		return info
 	}
-	ref, build, xerr := defaultTemplate(info.Agent, def, s)
+	owner := templateOwner(name, def, s)
+	info.CustomTemplate = s.AgentTemplate(owner) != "" || def != nil && (def.Image != "" || def.Build != nil || def.Extends == "")
+	c, xerr := m.defaultTemplate(info.Agent, def, s, "", display.Size{})
 	if xerr != nil {
 		info.Err = xerr
 		return info
 	}
-	if norm, err := templates.NormaliseRef(ref); err == nil {
-		ref = norm
+	info.Template = c.ref
+	if norm, err := templates.NormaliseRef(c.ref); err == nil {
+		info.Template = norm
 	}
-	info.Template = ref
-	info.CustomTemplate = ref != builtinTemplate(info.Agent, def, s)
-	if m.tpl != nil {
-		if t, err := m.tpl.Get(ref); err == nil {
+	m.describeVersion(&info, def, s)
+	if m.tpl != nil && info.Template != "" {
+		if t, err := m.tpl.Get(info.Template); err == nil {
 			info.TemplateReady, info.TemplateID = true, t.ID
-			return info
+			if info.Version == "" {
+				info.Version = templates.AgentVersion(t.Config.Labels)
+			}
 		}
-	}
-	need := ref
-	if build != nil {
-		need = build.base
-	}
-	if base := s.BaseImage(); officialtemplates.IsCurrent(need, base) && m.checkOfficial(need, base) != nil {
-		info.Official, _, _ = officialtemplates.ParseRef(need)
+		if !info.CustomTemplate {
+			info.Bases = m.storedBases(info.Template)
+		}
 	}
 	return info
-}
-
-// builtinTemplate returns the template that Sandpit gives an agent when the
-// settings and the agent file give none.
-func builtinTemplate(ag agents.Agent, def *agentdef.Definition, s config.Settings) string {
-	if def != nil {
-		if def.Extends == "" {
-			return ""
-		}
-		ag, _ = agents.Lookup(def.Extends)
-	}
-	ref := ag.TemplateFor(s.BaseImage())
-	if norm, err := templates.NormaliseRef(ref); err == nil {
-		ref = norm
-	}
-	return ref
 }
 
 func (m *manager) putAgent(text, origin string, replace bool) (AgentInfo, error) {

@@ -19,6 +19,7 @@ import (
 type moveOpts struct {
 	name, workspace, backend string
 	dropMounts, keep         bool
+	allowSensitive           bool
 	start, noStart, force    bool
 }
 
@@ -78,6 +79,7 @@ SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.`,
 	fs.StringVar(&o.name, "name", "", "name of the sandbox on the target (default: the same name)")
 	fs.StringVar(&o.workspace, "workspace", "", "workspace on the target host for direct and review mode: an absolute path of a folder that exists there (default: the same path)")
 	fs.BoolVar(&o.dropMounts, "drop-mounts", false, "leave out the extra mounts of the sandbox")
+	fs.BoolVar(&o.allowSensitive, "allow-sensitive-folders", false, "accept a workspace or a mount on the target that is the home folder of the user, that holds it, or that has keys or logins")
 	fs.StringVar(&o.backend, "backend", "", "backend of the sandbox on the target (default: the backend of the sandbox)")
 	fs.BoolVar(&o.keep, "keep", false, "keep the sandbox on the source, stopped")
 	fs.BoolVar(&o.start, "start", false, "start the sandbox on the target (default: when it ran on the source)")
@@ -102,7 +104,7 @@ func (a *app) moveSandbox(cmd *cobra.Command, name, host string, o moveOpts) err
 	if err != nil {
 		return err
 	}
-	mo := client.MoveOptions{Name: o.name, DropMounts: o.dropMounts, Backend: o.backend, Keep: o.keep, Force: o.force}
+	mo := client.MoveOptions{Name: o.name, DropMounts: o.dropMounts, Backend: o.backend, Keep: o.keep, Force: o.force, AllowSensitive: o.allowSensitive}
 	if o.workspace != "" {
 		if dst.Remote() {
 			mo.Workspace, err = serverPath(cmd, "--workspace", o.workspace)
@@ -231,7 +233,7 @@ func (a *app) moveCommand(name, host string, o moveOpts) string {
 	for _, f := range []struct {
 		flag string
 		on   bool
-	}{{"--drop-mounts", o.dropMounts}, {"--keep", o.keep}, {"--start", o.start}, {"--no-start", o.noStart}} {
+	}{{"--drop-mounts", o.dropMounts}, {"--allow-sensitive-folders", o.allowSensitive}, {"--keep", o.keep}, {"--start", o.start}, {"--no-start", o.noStart}} {
 		if f.on {
 			parts = append(parts, f.flag)
 		}
@@ -270,7 +272,7 @@ func (a *app) moveError(err error, name, host string) error {
 			}
 			hint = "The sandbox did not start again on the source. Start it with: " + start
 		}
-		return &cmdError{msg: "the move was cancelled", hint: hint}
+		return &stopError{code: exitInterrupted, msg: "the move was cancelled", hint: hint}
 	}
 	return err
 }

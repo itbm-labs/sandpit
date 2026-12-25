@@ -87,7 +87,7 @@ func (a *app) readEnv(cmd *cobra.Command, o envOptions) (envSet, error) {
 					continue
 				}
 				e.value = v
-			} else if quoted(e.value) {
+			} else if inQuotes(e.value) {
 				a.warnf("%s: the value of %s has quotes. They are a part of the value", from, e.name)
 			}
 			out.values[e.name], out.copied[e.name] = e.value, from
@@ -118,8 +118,8 @@ func validEnvKey(k string) bool {
 	return k != "" && !strings.ContainsFunc(k, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) || r == '=' })
 }
 
-// quoted tells if v has quotes at its two ends.
-func quoted(v string) bool {
+// inQuotes tells if v has quotes at its two ends.
+func inQuotes(v string) bool {
 	return len(v) >= 2 && (v[0] == '"' || v[0] == '\'') && v[len(v)-1] == v[0]
 }
 

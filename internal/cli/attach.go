@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,20 +33,32 @@ type attachOpts struct {
 	// notes gets the messages about a lost connection while the session
 	// has the terminal. Nil is stderr.
 	notes io.Writer
-	// ended, when set, gets true when the session exited. It stays false
-	// after a detach and after a lost connection.
+	// ended, when it is not nil, is set to true when the session ended and
+	// gave its exit code. It stays false after a detach and after a lost
+	// connection.
 	ended *bool
+	// signalCode gives the exit code of a signal (130 for Ctrl-C) when the
+	// CLI sent an end signal to a command with no TTY, and the command then
+	// ended with code 0. Some agents do, and a script would take the
+	// interrupted task as a success.
+	signalCode bool
 }
 
 // attachExec attaches the terminal to a command session. It returns nil
 // for exit code 0, an *exitError for another exit code, and nil after a
-// detach. It restores the terminal on each path. When the connection of a
-// TTY session closes, for example because the daemon restarts, it connects
-// again (reattach).
+// detach. It restores the terminal on each path: the mode of the input, and
+// the modes that the output of the session set (modeWriter). When the
+// connection of a TTY session closes, for example because the daemon
+// restarts, it connects again (reattach).
 func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o attachOpts) error {
 	opts := client.AttachOptions{Stdout: a.out, Stderr: a.errOut}
 	opts.CloseStdin = o.stdin && o.closeStdin
 	isTerm := a.term.StdinIsTerminal()
+	var modes *modeWriter
+	if o.tty && a.term.StdoutIsTerminal() {
+		modes = newModeWriter(a.out)
+		opts.Stdout = modes
+	}
 	if o.tty {
 		if cols, rows, err := a.term.Size(); err == nil {
 			opts.Cols, opts.Rows = cols, rows
@@ -98,10 +111,11 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	}
 
 	var code int
+	var sent os.Signal
 	var sig os.Signal
 	for short := 0; ; {
 		start := time.Now()
-		code, sig, err = a.waitSession(s, o, sigs, winch)
+		code, sig, err = a.waitSession(s, o, sigs, winch, &sent)
 		if !o.tty || sig != nil || !errors.Is(err, client.ErrNoExitCode) {
 			break
 		}
@@ -118,6 +132,16 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 			break
 		}
 		s = ns
+	}
+	switch {
+	case modes == nil:
+	case sig != nil && sig == sigHup:
+		// The terminal of a SIGHUP is gone: write nothing to it.
+		modes.end()
+	default:
+		// Before restore: in raw mode, the mouse and focus reports that
+		// come until the reset do not show.
+		modes.reset(err != nil)
 	}
 	restore()
 	switch {
@@ -147,13 +171,17 @@ func (a *app) attachExec(ctx context.Context, c *client.Client, x *api.Exec, o a
 	if code > 128 {
 		a.warnStopReason(c, x, o, code)
 	}
+	if sent != nil && code == 0 && o.signalCode {
+		return &exitError{code: signalExit(sent)}
+	}
 	return exitFor(code)
 }
 
 // waitSession waits until the connection s ends, and gives it the signals
 // and the new sizes of the terminal. sig is the signal that ended the
-// attach to a TTY session, or nil.
-func (a *app) waitSession(s *client.Session, o attachOpts, sigs, winch <-chan os.Signal) (code int, sig os.Signal, err error) {
+// attach to a TTY session, or nil. For a session with no TTY, sent gets the
+// last end signal that the session got.
+func (a *app) waitSession(s *client.Session, o attachOpts, sigs, winch <-chan os.Signal, sent *os.Signal) (code int, sig os.Signal, err error) {
 	for {
 		select {
 		case got := <-sigs:
@@ -165,6 +193,9 @@ func (a *app) waitSession(s *client.Session, o attachOpts, sigs, winch <-chan os
 					return code, nil, nil
 				}
 				return code, got, err
+			}
+			if slices.Contains(endSignals, got) {
+				*sent = got
 			}
 			_ = s.Signal(signalName(got))
 		case <-winch:

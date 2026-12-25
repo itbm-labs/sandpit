@@ -21,8 +21,8 @@ release workflow does, and which files a release has.
    The packages contain `README.md` and the pages of `docs/`. Before the
    first release, these pages say that there is no release, and the script
    lists each such text. Change each text in the same pull request. Tell
-   the user how to install a package. Also remove the item for the first
-   release from [ROADMAP.md](../../ROADMAP.md).
+   the user how to install Sandpit with the installer script. Also remove
+   the item for the first release from [ROADMAP.md](../../ROADMAP.md).
 
    When the SDK jobs are on, add the option `--sdk`. The script then also
    lists the texts that say that the SDK packages are not published.
@@ -81,7 +81,10 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 7. GoReleaser (`.goreleaser.yaml`) runs in an Ubuntu 22.04 container, so
    that `sandpit-vmm` needs only glibc 2.34. `make check-glibc` stops the
    release when `sandpit-vmm` or libkrun needs a newer glibc. The job
-   also adds the files of the jobs 2 to 6 that ran to the release.
+   also adds the installer `scripts/install.sh` and the files of the jobs
+   2 to 6 that ran to the release. When the secret `SANDPIT_RELEASE_KEY`
+   exists, it signs `checksums.txt` also with OpenSSH. See
+   [The release key](#the-release-key).
    `scripts/release-notes.sh` gives the text of the release from
    `CHANGELOG.md`.
 8. Desktop app update manifests: after the release, the job writes and
@@ -109,7 +112,12 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 13. Changelog and documentation (`check`): this job runs before all other
     jobs. It runs `scripts/release-check.sh` for the tag, with `--sdk` when
     the SDK jobs are on.
-14. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
+14. Digests of the base templates (`base-digests`): before the builds, the
+    job runs `make base-digests` and checks the cosign signature of each
+    image. The builds pin the base templates to these digests with
+    `-ldflags -X`. When the registry does not have all the base templates,
+    the job shows a warning, and the release has no pins.
+15. Homebrew formula (`homebrew`): after a release with the macOS tarballs,
     `scripts/homebrew-formula.sh` writes the formula `sandpit.rb` from the
     template `packaging/homebrew/sandpit.rb` and from `checksums.txt`. The
     job installs and tests the formula on an Apple silicon runner, and adds
@@ -127,11 +135,17 @@ exists, so the first version of the npm package may need a publish by hand.
 ## The files of a release
 
 The release is for Linux on x86-64 and Arm64. It has tarballs, `.deb` and
-`.rpm` packages, SBOMs, `checksums.txt` and a keyless cosign signature of
-`checksums.txt`. The packages and tarballs contain the credential helpers
-next to `sandpitd`. The packages also contain `/usr/lib/sandpit/libkrun.so.1`,
-`/usr/lib/sandpit/libkrunfw.so.5` and `/usr/lib/sandpit/guest/<arch>/mke2fs`
-(in a tarball: `lib/sandpit/...`). The release also has
+`.rpm` packages, SBOMs, the installer `install.sh`, `checksums.txt`, a
+keyless cosign signature of `checksums.txt` and, with the release key, the
+OpenSSH signature `checksums.txt.sig`. The packages and tarballs contain the
+credential helpers next to `sandpitd`. The packages also contain
+`/usr/lib/sandpit/runsc`, `/usr/lib/sandpit/gvisor-bin/`,
+`/usr/lib/sandpit/libkrun.so.1`, `/usr/lib/sandpit/libkrunfw.so.5` and
+`/usr/lib/sandpit/guest/<arch>/mke2fs` (in a tarball: `lib/sandpit/...`).
+`packaging/licenses` has the complete licence of gVisor. When you change
+`PINNED_RELEASE` in `scripts/fetch-runsc.sh`, compare that file with the
+`LICENSE` of gVisor, and change `TestedRelease` in
+`internal/backend/gvisor/runscpath`. The release also has
 `sandpit-guest-src_<version>.tar`, the GPL and LGPL source of the guest
 kernel, libkrunfw and e2fsprogs (see
 [packaging/guest/README.md](../../packaging/guest/README.md#the-source-archive)).
@@ -171,10 +185,102 @@ artefacts in a folder (see the top of `.goreleaser.yaml`), then run:
 $ SANDPIT_GUEST_DIR=/tmp/guest GLIBC_MAX=off goreleaser release --snapshot --clean --skip=publish,sign
 ```
 
+## The release key
+
+The cosign signature needs the program `cosign`, which few computers have.
+So `scripts/install.sh` and `sandpit upgrade` check a second signature of
+`checksums.txt`, which an OpenSSH key makes. This signature is off until the
+repository has the key.
+
+Do these steps before the first release. A Sandpit that was built with no
+public key cannot check the signature, so its users must install `cosign`
+or run the installer again to update.
+
+1. Make a key with no passphrase, on a computer that you trust:
+
+   ```console
+   $ ssh-keygen -t ed25519 -N '' -C sandpit-release -f sandpit-release-key
+   ```
+
+2. Add the private key as a secret of the repository:
+
+   ```console
+   $ gh secret set SANDPIT_RELEASE_KEY --repo itbm-labs/sandpit < sandpit-release-key
+   ```
+
+   You can also open **Settings**, **Secrets and variables**, **Actions** in
+   GitHub, and paste the complete file, with its first and last line.
+
+3. Add the public key to the repository:
+
+   ```console
+   $ scripts/release-key.sh add sandpit-release-key.pub
+   ```
+
+   The command changes `packaging/release/allowed_signers` and
+   `scripts/install.sh`. The programs get the key from the first file.
+
+4. Commit the two files, and merge them to `main` before you push the tag.
+5. Keep a copy of the private key in a safe place with no network, for
+   example in a password manager. Then remove the file `sandpit-release-key`.
+
+The release job checks the key before it builds:
+
+| Secret | Public key in the repository | Result |
+| --- | --- | --- |
+| No | No | The release has only the cosign signature. |
+| Yes | No | The release has both signatures, and the job shows a warning: nobody can check the OpenSSH signature. |
+| Yes | The key of the secret | The release has both signatures. |
+| Yes | Only another key | The job stops. |
+| No | Yes | The job stops, because the installer refuses a release with no signature. |
+
+To change the key, use two releases. So the users of the old version can
+update:
+
+1. Make the new key, and add its public key with `scripts/release-key.sh add`.
+   Do not change the secret.
+2. Publish a release. The old key signs it, and it has both public keys.
+3. Change the secret `SANDPIT_RELEASE_KEY` to the new private key. The next
+   releases have the new signature.
+4. When most users have the release of step 2, remove the line of the old
+   key from `packaging/release/allowed_signers`. Then run
+   `scripts/release-key.sh sync`.
+
+If somebody else got the private key, do not use two releases. Remove the
+line of the old key, add the new key, change the secret, and publish a
+release at once. Tell the users in a security advisory to run the installer
+again: their `sandpit upgrade` trusts only the old key.
+
+## The installer
+
+`scripts/install.sh` is an asset of each release. The address in the
+documentation is `releases/latest/download/install.sh`, so a change of the
+script comes to the users with the next release. The script must work with
+each POSIX shell.
+
+- `go test ./test/installer` runs the script against a local server with
+  made-up releases, with each shell of your computer. It changes nothing on
+  the computer.
+- `scripts/test-installer.sh` does the same in containers of the
+  distributions, and also installs, updates and removes real packages. It
+  needs Docker or Podman (`CONTAINER_ENGINE=podman`). Give an image to test
+  only one distribution, for example `scripts/test-installer.sh fedora:44`.
+- The workflow `installer.yml` runs `shellcheck`, the containers and the
+  tests on macOS when a file of the installer changes.
+
+`sandpit upgrade` (`internal/update`) does the same update in Go. Both use the
+same names of the release files, the same folder for the old version and the
+same test for a release folder. When you change one of them, change the other
+too. The tests of `internal/update` and `internal/cli` use the made-up
+releases of `internal/update/updatetest`.
+
 ## The templates
 
-The base template in `templates/base` goes to `ghcr.io/itbm-labs/sandpit`. CI
-builds it again each week and signs it with cosign. CI builds the agent
+`templates/base` makes the three base templates `base:1-slim`,
+`base:1-docker` and `base:1` in `ghcr.io/itbm-labs/sandpit`. CI builds them
+again each week and signs them with cosign. Each build also has a tag with
+its date, for example `base:1-20261224-slim`. Do not delete these images from
+the registry: the releases pin them by digest. CI builds the agent
 templates only to check their Dockerfiles. The Sandpit binaries embed the
 agent folders and `templates/docker-bake.hcl` (the Go package in
 `templates/`), and Sandpit builds each agent template on the computer of

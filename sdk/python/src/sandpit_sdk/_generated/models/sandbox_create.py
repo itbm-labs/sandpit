@@ -60,7 +60,13 @@ class SandboxCreate:
             `sandpit::<name>`. When you remove the sandbox, the daemon also
             removes the remote. If the daemon cannot remove the remote, the remove
             does not fail.
-        template (str | Unset): Template image reference. The default comes from the agent.
+        template (str | Unset): Template image reference. The default comes from the agent. The
+            short names `slim`, `docker` and `full` are the base templates
+            of Sandpit, when the daemon has the function `base-templates`.
+            A short name selects the base image of the official template of
+            the agent. For the agent `shell`, it selects the template. When
+            the request finds a sandbox that exists and whose base template
+            has less than the short name asks for, the error is `conflict`.
         backend (str | Unset): Backend name: `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or
             `microvm`. The default comes from the settings. `auto` selects
             the microVM backend of the host when it is available, and
@@ -97,7 +103,9 @@ class SandboxCreate:
             credentials in the URL. Only for the mode `clone`. The default is
             the setting `clone.origin`.
         env (SandboxCreateEnv | Unset):
-        agent_args (list[str] | Unset):
+        agent_args (list[str] | Unset): Arguments for the command of the agent at each start. The sandbox
+            keeps them. For the arguments of one run, use `agent_args` of
+            `createExec`.
         ports (list[Port] | Unset): Guest ports to publish on the host, as for `POST
             /v1/sandboxes/{id}/ports`. The daemon reserves the host ports
             before it pulls the template, so a host port that is in use
@@ -114,11 +122,12 @@ class SandboxCreate:
             host does not have it. `always` pulls it each time, and the
             create fails when the pull fails. `never` does not pull it: the
             create fails with `not_found` when the host does not have it.
-            The daemon never pulls an official agent template. For an agent
-            file with install lines, the value is for the base image, when
-            the daemon makes the template. A sandbox with kits has no pull
-            policy, and a request that finds a sandbox that exists pulls
-            nothing.
+            The daemon makes an official agent template, so `always` does
+            not make it again, and `never` needs it on the host. For an
+            agent file with install lines, the value is for the base image,
+            when the daemon makes the template. A sandbox with kits has no
+            pull policy, and a request that finds a sandbox that exists
+            pulls nothing.
              Default: SandboxCreatePull.MISSING.
         allow_network (list[str] | Unset): Hosts that the sandbox can connect to, as in a network rule, for
             example `api.example.com`, `*.example.com` or
@@ -130,6 +139,18 @@ class SandboxCreate:
         deny_network (list[str] | Unset): Hosts that the sandbox cannot connect to. The daemon adds the
             policy rules as for `allow_network`. A deny rule needs no
             `admin` scope here, because it only takes access away.
+        start_agent (bool | Unset): False starts the sandbox with no agent session. `createExec`
+            with `agent` starts the session later, for example with
+            `agent_args` or `resume`. The next start of the sandbox starts
+            the agent again. The default is true.
+        allow_sensitive_folders (bool | Unset): Accept a workspace or a mount that is the home folder of the
+            user, that holds it, or that has keys or logins. Without it,
+            such a create gives `forbidden` with the reason
+            `sensitive_folder`. The default is false.
+        agent_config (bool | Unset): Share the configuration files of the user for the agent with the
+            sandbox, read-only: the instructions, the skills, the commands
+            and the subagents. Never a login, a hook, a plug-in or an MCP
+            server. The default comes from the setting `agent_config`.
         labels (SandboxCreateLabels | Unset): Labels of the sandbox, for tools such as `sandpit env up`. A
             sandbox has at most 32 labels. A key has 1 to 128 characters:
             lower-case letters, digits, `.`, `_`, `/` and `-`, and it starts
@@ -209,6 +230,9 @@ class SandboxCreate:
     pull: SandboxCreatePull | Unset = SandboxCreatePull.MISSING
     allow_network: list[str] | Unset = UNSET
     deny_network: list[str] | Unset = UNSET
+    start_agent: bool | Unset = UNSET
+    allow_sensitive_folders: bool | Unset = UNSET
+    agent_config: bool | Unset = UNSET
     labels: SandboxCreateLabels | Unset = UNSET
     start: bool | Unset = True
     kits: list[KitRefArgs] | Unset = UNSET
@@ -303,6 +327,12 @@ class SandboxCreate:
         deny_network: list[str] | Unset = UNSET
         if not isinstance(self.deny_network, Unset):
             deny_network = self.deny_network
+
+        start_agent = self.start_agent
+
+        allow_sensitive_folders = self.allow_sensitive_folders
+
+        agent_config = self.agent_config
 
         labels: dict[str, Any] | Unset = UNSET
         if not isinstance(self.labels, Unset):
@@ -402,6 +432,12 @@ class SandboxCreate:
             field_dict["allow_network"] = allow_network
         if deny_network is not UNSET:
             field_dict["deny_network"] = deny_network
+        if start_agent is not UNSET:
+            field_dict["start_agent"] = start_agent
+        if allow_sensitive_folders is not UNSET:
+            field_dict["allow_sensitive_folders"] = allow_sensitive_folders
+        if agent_config is not UNSET:
+            field_dict["agent_config"] = agent_config
         if labels is not UNSET:
             field_dict["labels"] = labels
         if start is not UNSET:
@@ -539,6 +575,12 @@ class SandboxCreate:
 
         deny_network = cast(list[str], d.pop("deny_network", UNSET))
 
+        start_agent = d.pop("start_agent", UNSET)
+
+        allow_sensitive_folders = d.pop("allow_sensitive_folders", UNSET)
+
+        agent_config = d.pop("agent_config", UNSET)
+
         _labels = d.pop("labels", UNSET)
         labels: SandboxCreateLabels | Unset
         if isinstance(_labels, Unset):
@@ -628,6 +670,9 @@ class SandboxCreate:
             pull=pull,
             allow_network=allow_network,
             deny_network=deny_network,
+            start_agent=start_agent,
+            allow_sensitive_folders=allow_sensitive_folders,
+            agent_config=agent_config,
             labels=labels,
             start=start,
             kits=kits,

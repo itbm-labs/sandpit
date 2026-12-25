@@ -6,10 +6,10 @@
 # .github/workflows/desktop.yml run it.
 #
 # Usage:
-#   packaging/macos/build-tarball.sh folder -v VERSION -c COMMIT -g GUESTDIR OUTDIR
+#   packaging/macos/build-tarball.sh folder -v VERSION -c COMMIT [-d DIGESTS] -g GUESTDIR OUTDIR
 #   packaging/macos/build-tarball.sh sign [-s IDENTITY] [-k KEYCHAIN] FOLDER
 #   packaging/macos/build-tarball.sh pack FOLDER
-#   packaging/macos/build-tarball.sh programs -v VERSION -c COMMIT BINDIR
+#   packaging/macos/build-tarball.sh programs -v VERSION -c COMMIT [-d DIGESTS] BINDIR
 #   packaging/macos/build-tarball.sh list ARCH
 #
 # "folder" makes OUTDIR/sandpit_<VERSION>_darwin_<ARCH> with all files of the
@@ -24,6 +24,10 @@
 #   lib/sandpit/Image or bzImage        the guest kernel (arm64 or amd64)
 #   lib/sandpit/guest/<ARCH>/mke2fs     a guest tool, a Linux program
 #   LICENSE, NOTICE, README.md
+#
+# DIGESTS pins the base templates in the programs: it is the output of
+# "make -s base-digests". Without it, the programs use the images that the
+# tags name.
 #
 # "sign" signs the macOS programs in FOLDER and checks the signatures.
 # sandpit-vmm gets the entitlements of vz.entitlements. With IDENTITY (a
@@ -49,10 +53,10 @@ repo="$(cd "$script_dir/../.." && pwd)"
 usage() {
 	cat >&2 <<'USAGE'
 Usage:
-  packaging/macos/build-tarball.sh folder -v VERSION -c COMMIT -g GUESTDIR OUTDIR
+  packaging/macos/build-tarball.sh folder -v VERSION -c COMMIT [-d DIGESTS] -g GUESTDIR OUTDIR
   packaging/macos/build-tarball.sh sign [-s IDENTITY] [-k KEYCHAIN] FOLDER
   packaging/macos/build-tarball.sh pack FOLDER
-  packaging/macos/build-tarball.sh programs -v VERSION -c COMMIT BINDIR
+  packaging/macos/build-tarball.sh programs -v VERSION -c COMMIT [-d DIGESTS] BINDIR
   packaging/macos/build-tarball.sh list ARCH
 USAGE
 	exit 2
@@ -68,13 +72,15 @@ esac
 
 version=
 commit=
+digests=
 guestdir=
 identity=
 keychain=
-while getopts 'v:c:g:s:k:' opt; do
+while getopts 'v:c:d:g:s:k:' opt; do
 	case "$opt" in
 	v) version="$OPTARG" ;;
 	c) commit="$OPTARG" ;;
+	d) digests="$OPTARG" ;;
 	g) guestdir="$OPTARG" ;;
 	s) identity="$OPTARG" ;;
 	k) keychain="$OPTARG" ;;
@@ -112,6 +118,9 @@ check_build_options() {
 	check_version "$version"
 	printf '%s\n' "$commit" | grep -Eq '^[0-9a-f]{7,40}$' ||
 		fail "-c must be a Git commit ID"
+	case "$digests" in
+	*[!a-z0-9:=/,]*) fail "-d must be the output of make -s base-digests" ;;
+	esac
 }
 
 make_folder() {
@@ -123,7 +132,7 @@ make_folder() {
 	[ ! -e "$dir" ] || fail "$dir exists already; remove it first"
 	mkdir "$dir"
 	install_guest_files "$guestdir" "$dir/lib/sandpit" "$arch"
-	build_programs "$dir" "$version" "$commit"
+	build_programs "$dir" "$version" "$commit" "$digests"
 	ln -s sandpit "$dir/$GIT_REMOTE_LINK"
 	for f in LICENSE NOTICE README.md; do
 		install -m 0644 "$repo/$f" "$dir/$f"
@@ -172,7 +181,7 @@ pack)
 	;;
 programs)
 	check_build_options
-	build_programs "$1" "$version" "$commit"
+	build_programs "$1" "$version" "$commit" "$digests"
 	;;
 list)
 	list_files "$1"

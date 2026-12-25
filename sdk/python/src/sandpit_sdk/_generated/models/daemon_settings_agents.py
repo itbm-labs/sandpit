@@ -11,7 +11,10 @@ T = TypeVar("T", bound="DaemonSettingsAgents")
 
 @_attrs_define
 class DaemonSettingsAgents:
-    """The template of each agent that the settings change (`agents`): agent name to template reference."""
+    """The template of each agent whose template the settings change (`agents.<name>.template`): agent name to template
+    reference, or to the short name of a base template.
+
+    """
 
     additional_properties: dict[str, str] = _attrs_field(init=False, factory=dict)
 

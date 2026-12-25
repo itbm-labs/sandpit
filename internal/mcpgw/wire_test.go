@@ -996,3 +996,48 @@ func TestHelperRedactor(t *testing.T) {
 		t.Errorf("redacted audit text = %q", got)
 	}
 }
+
+// TestServiceChanged checks the calls of ServiceOptions.Changed and Serves:
+// only a definition that is approved and enabled, and that the agent can
+// use, counts.
+func TestServiceChanged(t *testing.T) {
+	var scopes []string
+	h := newServiceHarness(t, func(o *ServiceOptions) {
+		o.Changed = func(scope string) { scopes = append(scopes, scope) }
+	})
+	s := h.svc
+	if s.Serves("box", "gemini") {
+		t.Error("a server with no definition")
+	}
+	srv := def("docs")
+	srv.Scope = "box"
+	srv.Agents = []string{"claude"}
+	if _, err := s.Put(srv); err != nil {
+		t.Fatal(err)
+	}
+	if s.Serves("box", "gemini") || !s.Serves("box", "claude") || s.Serves("other", "claude") {
+		t.Error("Serves does not follow the scope and the agents of the definition")
+	}
+	srv.Enabled = false
+	if _, err := s.Put(srv); err != nil {
+		t.Fatal(err)
+	}
+	if s.Serves("box", "claude") {
+		t.Error("a definition that is off counts")
+	}
+	if _, err := s.Put(def("all")); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Serves("other", "gemini") {
+		t.Error("a global definition does not count")
+	}
+	if _, err := s.Remove(context.Background(), "box", "docs"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"box", "box", "global", "box", "global"}; !slices.Equal(scopes, want) {
+		t.Errorf("Changed calls %q, want %q", scopes, want)
+	}
+}

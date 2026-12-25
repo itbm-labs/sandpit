@@ -171,6 +171,8 @@ function SandboxDetail({ params }: ScreenProps) {
       void runOp("Starting", "Cannot start the sandbox", () => SandboxService.Start(sb.id));
     }
   };
+  const startToContinue = async () =>
+    sb ? runOp("Starting", "Cannot start the sandbox", () => SandboxService.StartToContinue(sb.id)) : false;
   const stop = () => {
     if (sb) {
       void runOp("Stopping", "Cannot stop the sandbox", () => SandboxService.Stop(sb.id));
@@ -278,7 +280,7 @@ function SandboxDetail({ params }: ScreenProps) {
           ) : null}
           {terminalSeen ? (
             <div hidden={tab !== "terminal"} className="tab-panel">
-              <TerminalTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} />
+              <TerminalTab key={sb.id} sandbox={sb} busy={actionBusy} onStart={start} onStartToContinue={startToContinue} />
             </div>
           ) : null}
           {tab === "overview" ? <OverviewTab key={sb.id} sandbox={sb} /> : null}

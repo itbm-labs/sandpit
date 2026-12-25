@@ -19,27 +19,12 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
-// The commands of the agents: the built-in agents and the agent files of the
-// user. The daemon keeps the agent files (see package agentdef). The sources
-// of agent add are in useragents_add.go.
+// The commands for the agent files of the user. The daemon keeps the agent
+// files (see package agentdef). The sources of agent add are in
+// useragents_add.go. The commands agent ls and agent update are in agents.go.
 
 // agentFileDocs tells where the format of an agent file is.
 const agentFileDocs = `The keys of an agent file are in docs/agents.md, in the section "Your own agents".`
-
-func (a *app) userAgentCmd() *cobra.Command {
-	cmd := groupCmd("agent", "Show the agents, and add agents of your own")
-	cmd.Aliases = []string{"agents"}
-	cmd.Long = `Sandpit has built-in agents, for example claude and codex. You can add an
-agent of your own with an agent file: one YAML file that tells how to
-install and start the agent, and which credentials and hosts it needs. An
-agent file with the name of a built-in agent changes that agent.
-
-The daemon keeps the agent files. You can also edit them in the folder that
-sandpit agent show gives. A change applies to new sandboxes. An existing
-sandbox keeps the values that it was made with.`
-	cmd.AddCommand(a.userAgentLsCmd(), a.userAgentAddCmd(), a.userAgentShowCmd(), a.userAgentRmCmd())
-	return cmd
-}
 
 // noAgentsErr changes the error of a daemon that does not have the calls of
 // the agents. Another error stays as it is.
@@ -50,55 +35,7 @@ func (a *app) noAgentsErr(err error) error {
 	return err
 }
 
-func (a *app) userAgentLsCmd() *cobra.Command {
-	return &cobra.Command{
-		Use:     "ls",
-		Aliases: []string{"list"},
-		Short:   "List the agents",
-		Long: `Ls shows the built-in agents and your own agents.
-
-SOURCE is "built-in", "agent file", or "changed" for a built-in agent that
-an agent file changes. TEMPLATE is "ready" when the template of the agent is
-on the host. If not, the first sandbox of the agent builds it or pulls it.`,
-		Args: noArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			c, err := a.client()
-			if err != nil {
-				return err
-			}
-			list, err := c.ListAgents(cmd.Context())
-			if err != nil {
-				return a.noAgentsErr(err)
-			}
-			switch {
-			case a.jsonOut():
-				if list == nil {
-					list = []api.AgentInfo{}
-				}
-				return a.printJSON(list)
-			case a.quiet:
-				for _, ag := range list {
-					fmt.Fprintln(a.out, oneLine(ag.Name))
-				}
-				return nil
-			}
-			t := newTable(a.out, "AGENT", "SOURCE", "TEMPLATE", "DESCRIPTION")
-			for _, ag := range list {
-				desc := ag.Description
-				if ag.Error != nil {
-					desc = "Error: " + *ag.Error
-				}
-				t.row(ag.Name, agentapi.SourceText(ag), agentapi.TemplateText(ag), oneLine(truncateCell(desc)))
-			}
-			return t.flush()
-		},
-	}
-}
-
-// truncateCell cuts a text for the last column of a table.
-func truncateCell(s string) string { return kitCell(s) }
-
-func (a *app) userAgentShowCmd() *cobra.Command {
+func (a *app) agentShowCmd() *cobra.Command {
 	var yaml bool
 	cmd := &cobra.Command{
 		Use:   "show NAME [--yaml]",
@@ -146,7 +83,7 @@ With --yaml, show prints the agent file as the daemon has it.`,
 	return cmd
 }
 
-func (a *app) userAgentRmCmd() *cobra.Command {
+func (a *app) agentRmCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:     "rm NAME...",
 		Aliases: []string{"remove"},
@@ -243,7 +180,7 @@ func (a *app) agentWords(cmd *cobra.Command, want func(api.AgentInfo) bool) []st
 	}
 	ctx, cancel := context.WithTimeout(cmd.Context(), 2*time.Second)
 	defer cancel()
-	list, err := c.ListAgents(ctx)
+	list, err := c.ListAgents(ctx, false)
 	if err != nil {
 		return nil
 	}

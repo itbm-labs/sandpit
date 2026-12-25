@@ -113,8 +113,11 @@ func TestSameLayers(t *testing.T) {
 	}, func(done, n int64) { most, total = max(most, done), max(total, n) }); err != nil {
 		t.Fatal(err)
 	}
-	if len(lines) != 2 {
-		t.Errorf("the downloads are %q, want 2", lines)
+	// The progress has one line for all layers, with the size of the
+	// downloads.
+	want := "Download (" + formatBytes(mf.Layers[0].Size+mf.Layers[1].Size) + ")"
+	if len(lines) != 1 || lines[0] != want {
+		t.Errorf("the downloads are %q, want %q", lines, want)
 	}
 	if want := mf.Layers[0].Size + mf.Layers[1].Size; total != want || most != want {
 		t.Errorf("the download has %d of %d bytes, want %d", most, total, want)

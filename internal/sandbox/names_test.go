@@ -2,12 +2,14 @@ package sandbox
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/itbm-labs/sandpit/internal/agents"
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 )
@@ -209,6 +211,46 @@ func validStateSandbox() *Sandbox {
 		Shadows:   []string{"/home/me/proj/node_modules"},
 		Workdir:   "/home/me/proj",
 		CreatedAt: time.Unix(1700000000, 0).UTC(),
+	}
+}
+
+// A sandbox of an earlier version has the command of the shell agent that gave
+// no argument to the shell.
+func TestParseStateOldShell(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		command []string
+		args    []string
+		want    []string
+		warn    bool
+	}{
+		{"no arguments", oldShellCommand, nil, agents.ShellCommand(), false},
+		{"arguments", oldShellCommand, []string{"-c", "echo private"}, agents.ShellCommand(), true},
+		{"new", agents.ShellCommand(), []string{"-c", "x"}, agents.ShellCommand(), false},
+		{"own command", []string{"/bin/sh", "-c", "exec sh -l"}, []string{"x"}, []string{"/bin/sh", "-c", "exec sh -l"}, false},
+	} {
+		sb := validStateSandbox()
+		sb.AgentArgs = tt.args
+		data, err := encodeState(sb, agentState{Command: tt.command})
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The second read is after a save of the first one.
+		for range 2 {
+			got, ag, err := parseState(data, sb.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(ag.Command, tt.want) || !slices.Equal(got.AgentArgs, tt.args) {
+				t.Errorf("%s: command %q, arguments %q", tt.name, ag.Command, got.AgentArgs)
+			}
+			if w := strings.Join(got.Warnings, "\n"); strings.Count(w, "The shell now gets the agent arguments") != map[bool]int{true: 1}[tt.warn] || strings.Contains(w, "private") {
+				t.Errorf("%s: warnings %q", tt.name, w)
+			}
+			if data, err = encodeState(got, ag); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 

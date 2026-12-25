@@ -367,15 +367,15 @@ func TestCreateExisting(t *testing.T) {
 	} {
 		code := h.run(append([]string{"create", "claude", ws}, tc.args...)...)
 		for _, w := range tc.want {
-			if code != exitFailed || !strings.Contains(h.errs(), w) {
+			if code != exitSandpit || !strings.Contains(h.errs(), w) {
 				t.Errorf("%q: exit %d, %q, want %q", tc.args, code, h.errs(), w)
 			}
 		}
 	}
-	if code := h.run("create", "claude", shared, "--name", "claude-app"); code != exitFailed || !strings.Contains(h.errs(), "the PATH "+shared) {
+	if code := h.run("create", "claude", shared, "--name", "claude-app"); code != exitSandpit || !strings.Contains(h.errs(), "the PATH "+shared) {
 		t.Errorf("other folder: exit %d, %q", code, h.errs())
 	}
-	if code := h.run("create", "codex", ws, "--name", "claude-app"); code != exitFailed || !strings.Contains(h.errs(), "exists for the agent claude, not codex") {
+	if code := h.run("create", "codex", ws, "--name", "claude-app"); code != exitSandpit || !strings.Contains(h.errs(), "exists for the agent claude, not codex") {
 		t.Errorf("other agent: exit %d, %q", code, h.errs())
 	}
 	if m := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); m != n {
@@ -413,14 +413,14 @@ func TestCreateExistingShadowFiles(t *testing.T) {
 	sb := h.srv.AddSandbox(api.Sandbox{Name: "claude-app", Agent: "claude", Workspace: &ws, Workdir: &guest, State: api.SandboxStateStopped,
 		Shadows: &files, ShadowFiles: ptr([]string{files[0]})})
 	h.mustRun(0, "create", "claude", ws, "--shadow", ".env:file", "--shadow", ".env.local", "--shadow", ".env*")
-	if code := h.run("create", "claude", ws, "--shadow", ".env.local:file"); code != exitFailed || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow .env.local:file") {
+	if code := h.run("create", "claude", ws, "--shadow", ".env.local:file"); code != exitSandpit || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow .env.local:file") {
 		t.Errorf("another type: exit %d, %q", code, h.errs())
 	}
 	// A new file that the pattern matches has no shadow.
 	if err := os.WriteFile(filepath.Join(ws, ".env.test"), []byte("A=1"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code := h.run("create", "claude", ws, "--shadow", ".env*"); code != exitFailed || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow '.env*'") {
+	if code := h.run("create", "claude", ws, "--shadow", ".env*"); code != exitSandpit || !strings.Contains(h.errs(), "run: sandpit update claude-app --shadow '.env*'") {
 		t.Errorf("new file: exit %d, %q", code, h.errs())
 	}
 
@@ -440,8 +440,8 @@ func TestRunExistingOptions(t *testing.T) {
 	if strings.Contains(h.errs(), "Warning") {
 		t.Errorf("same options: %q", h.errs())
 	}
-	h.mustRun(0, "run", "claude", ws, "-d", "--cpus", "4", "--", "--verbose")
-	if !strings.Contains(h.errs(), "these options have no effect: --cpus 4 (it has 2), the agent arguments. To change the sandbox, run: sandpit update claude-app --cpus 4. Only a new sandbox can have the agent arguments:") {
+	h.mustRun(0, "run", "claude", ws, "-d", "--cpus", "4")
+	if !strings.Contains(h.errs(), "these options have no effect: --cpus 4 (it has 2). To change the sandbox, run: sandpit update claude-app --cpus 4\n") {
 		t.Errorf("other options: %q", h.errs())
 	}
 }

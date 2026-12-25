@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -85,7 +84,8 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// runsc is an executable file, the other paths are folders.
+	// runsc, sandpitd and scripts are executable files, the other paths are
+	// folders.
 	exe := filepath.Join(t.TempDir(), "runsc")
 	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -120,7 +120,7 @@ func (f *fakeHost) probes(t *testing.T) *probes {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if f.stats[p] {
-				if filepath.Base(p) == "runsc" {
+				if b := filepath.Base(p); b == "runsc" || b == "sandpitd" || filepath.Ext(b) == ".sh" {
 					return exeInfo{exeFi}, nil
 				}
 				return fi, nil
@@ -305,6 +305,8 @@ func TestDoctorSubIDs(t *testing.T) {
 	h := newHarness(t)
 	noSocket(t, h)
 	host := newFakeHost(t)
+	// With no KVM, new sandboxes need gVisor.
+	delete(host.stats, "/dev/kvm")
 	for _, c := range []struct{ subuid, subgid, want string }{
 		{"user:100000:32768\nuser:200000:32768\n", "", "fail  subuid           /etc/subuid has no range of at least 65536 IDs for user"},
 		{"user:0:65536\n", "", "fail  subuid           /etc/subuid: the range 0:65536 of user contains the ID 1000 of the user itself"},
@@ -343,6 +345,8 @@ func TestDoctorRunscSearch(t *testing.T) {
 	noSocket(t, h)
 	host := newFakeHost(t)
 	host.mu.Lock()
+	// With no KVM, new sandboxes need gVisor.
+	delete(host.stats, "/dev/kvm")
 	delete(host.stats, "/usr/bin/gvisor-bin")
 	host.stats["/usr/lib/sandpit/runsc"] = true
 	host.stats["/usr/lib/sandpit/gvisor-bin"] = true
@@ -367,6 +371,29 @@ func TestDoctorRunscSearch(t *testing.T) {
 		if !strings.Contains(h.out(), want) {
 			t.Errorf("doctor output has no %q:\n%s", want, h.out())
 		}
+	}
+}
+
+// TestDoctorRunscTarball checks that doctor finds the runsc of a release
+// tarball: it is in lib/sandpit next to sandpitd.
+func TestDoctorRunscTarball(t *testing.T) {
+	h := newHarness(t)
+	noSocket(t, h)
+	host := newFakeHost(t)
+	host.mu.Lock()
+	delete(host.stats, "/dev/kvm")
+	delete(host.stats, "/usr/bin/runsc")
+	delete(host.stats, "/usr/bin/gvisor-bin")
+	const dir = "/home/user/.local/lib/sandpit"
+	host.stats[dir+"/sandpitd"] = true
+	host.stats[dir+"/lib/sandpit/runsc"] = true
+	host.stats[dir+"/lib/sandpit/gvisor-bin"] = true
+	host.mu.Unlock()
+	h.probes = host.probes(t)
+	h.probes.executable = func() (string, error) { return dir + "/sandpit", nil }
+	h.mustRun(0, "doctor")
+	if want := "ok    runsc            " + dir + "/lib/sandpit/runsc (runsc version release-20261101.0)\n"; !strings.Contains(h.out(), want) {
+		t.Errorf("doctor output has no %q:\n%s", want, h.out())
 	}
 }
 
@@ -650,7 +677,7 @@ func unknownCall(w http.ResponseWriter, r *http.Request) {
 // pid. With 0 it does not have the call.
 func shutdownServerPID(t *testing.T, sock string, code, pid int) *atomic.Int32 {
 	t.Helper()
-	l, err := net.Listen("unix", sock)
+	l, err := clienttest.Listen(sock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -904,7 +931,7 @@ func TestDaemonStopPIDFile(t *testing.T) {
 
 func TestDaemonLogs(t *testing.T) {
 	h := newHarness(t)
-	if code := h.run("daemon", "logs"); code != 1 || !strings.Contains(h.errs(), "Hint: With systemd, run: journalctl --user -u sandpitd") {
+	if code := h.run("daemon", "logs"); code != 125 || !strings.Contains(h.errs(), "Hint: With systemd, run: journalctl --user -u sandpitd") {
 		t.Errorf("no log: exit %d, %q", code, h.errs())
 	}
 	if err := os.MkdirAll(h.paths.StateDir, 0o700); err != nil {
@@ -1065,7 +1092,7 @@ func TestSystemCommands(t *testing.T) {
 		}
 	}
 
-	if code := h.run("--no-input", "reset"); code != 1 || !strings.Contains(h.errs(), "Hint: Run: sandpit reset -f") {
+	if code := h.run("--no-input", "reset"); code != 125 || !strings.Contains(h.errs(), "Hint: Run: sandpit reset -f") {
 		t.Errorf("reset --no-input: exit %d, %q", code, h.errs())
 	}
 	h.mustRun(0, "reset", "-f")

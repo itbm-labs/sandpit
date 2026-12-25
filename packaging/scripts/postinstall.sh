@@ -6,7 +6,7 @@
 # The script:
 #   1. Installs the AppArmor profiles in /etc/apparmor.d when the host has
 #      AppArmor 4.0 or later, and loads them when AppArmor is active.
-#   2. Tells the user how to start the daemon.
+#   2. Tells the user to run "sandpit setup".
 
 set -e
 
@@ -42,21 +42,18 @@ cat <<'EOF'
 
 Sandpit is installed.
 
-Start the daemon as your own user (not as root):
+Prepare this computer and start the daemon, as your own user (not as root):
 
-    systemctl --user daemon-reload
-    systemctl --user enable --now sandpitd
+    sandpit setup
 
-Then check the host:
-
-    sandpit doctor
+It checks the host, offers to correct each problem, and ends with the
+command that starts your agent.
 
 After an upgrade, restart the daemon. The sandboxes keep running:
 
-    systemctl --user restart sandpitd
+    sandpit daemon restart
 
-The gVisor backend needs subordinate user and group IDs for your user in
-/etc/subuid and /etc/subgid. See /usr/share/doc/sandpit/docs/install.md.
+To do these steps yourself, see /usr/share/doc/sandpit/docs/install.md.
 
 EOF
 

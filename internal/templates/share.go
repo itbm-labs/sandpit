@@ -219,7 +219,7 @@ func (s *Store) Push(ctx context.Context, key, dest string, progress func(string
 	if err != nil {
 		return fmt.Errorf("read the template: %w", err)
 	}
-	opts := remoteOptions(ctx)
+	opts := s.impl.remoteOptions(ctx)
 	if progress != nil {
 		ch := make(chan v1.Update, 64)
 		stop, done := make(chan struct{}), make(chan struct{})

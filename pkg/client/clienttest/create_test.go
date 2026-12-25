@@ -2,6 +2,7 @@ package clienttest
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,10 +16,11 @@ func TestStrictCreate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	srv.StrictCreate = true
+	srv.Info.Features = nil
 	folder := t.TempDir()
 	req := api.SandboxCreate{Agent: "claude", Workspace: &folder}
 
-	// The daemon does not build templates.
+	// A daemon of an earlier version does not make official templates.
 	_, err := c.CreateSandbox(ctx, req)
 	wantKitLibErr(t, err, 404, client.CodeNotFound, "")
 	if n := len(srv.Sandboxes); n != 0 {
@@ -118,4 +120,58 @@ func TestStrictCreate(t *testing.T) {
 	if len(srv.Templates) != 0 {
 		t.Errorf("templates %+v after a create that stopped", srv.Templates)
 	}
+}
+
+// The create makes the official agent template that the host does not have:
+// first the download of the base image, then the layer of the agent.
+func TestStrictCreateOfficial(t *testing.T) {
+	c, srv := newStubClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	srv.StrictCreate = true
+	srv.OpPolls = 3
+	base := officialtemplates.DefaultBaseImage()
+	for _, tc := range []struct {
+		name  string
+		have  []api.Template
+		loads int
+	}{
+		{"no base image", nil, 2},
+		{"base image", []api.Template{{Id: "1", Ref: base}}, 0},
+	} {
+		srv.Lock()
+		srv.Templates = tc.have
+		srv.Unlock()
+		folder := t.TempDir()
+		op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Workspace: &folder})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 3 {
+			o, err := c.GetOperation(ctx, op.Id)
+			if err != nil || o.Progress == nil || (o.Download != nil) != (i < tc.loads) {
+				t.Fatalf("%s: poll %d gives %+v, %v", tc.name, i, o, err)
+			}
+			if i == tc.loads-1 && o.Download.DoneBytes != o.Download.TotalBytes {
+				t.Errorf("%s: the last download %+v", tc.name, o.Download)
+			}
+			if i >= tc.loads && !strings.Contains(*o.Progress, "claude-code") {
+				t.Errorf("%s: progress %q", tc.name, *o.Progress)
+			}
+		}
+		if _, err := c.Wait(ctx, op.Id); err != nil {
+			t.Fatal(err)
+		}
+		ref, err := officialtemplates.RefFor("claude-code", base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(srv.Templates); n != len(tc.have)+1 || srv.Templates[n-1].Ref != ref {
+			t.Errorf("%s: templates %+v", tc.name, srv.Templates)
+		}
+	}
+	// The name of another Sandpit version: the daemon cannot make it.
+	folder, old := t.TempDir(), "sandpit.invalid/claude-code:0123456789ab"
+	_, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Workspace: &folder, Template: &old})
+	wantKitLibErr(t, err, 404, client.CodeNotFound, "")
 }

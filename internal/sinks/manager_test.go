@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -184,6 +185,15 @@ func testManager(t *testing.T, tm *timing) (*Manager, *events.Bus, *fakeSenders)
 		m.Close(ctx)
 	})
 	return m, bus, fs
+}
+
+// absPath makes the slash path p absolute on this system: C:/w for /w on
+// Windows.
+func absPath(p string) string {
+	if runtime.GOOS == "windows" {
+		return "C:" + p
+	}
+	return p
 }
 
 func jsonlSpec(name string, types ...string) Spec {

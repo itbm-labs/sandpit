@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 func TestTemplateCacheCommands(t *testing.T) {
@@ -17,7 +19,7 @@ func TestTemplateCacheCommands(t *testing.T) {
 	h.mustRun(0, "template", "build", "app")
 	name := builderName(t, h)
 	h.mustRun(0, "template", "cache", "ls")
-	if !strings.Contains(h.out(), name+"   "+projectCache(cacheDocker, dir)+"   "+defaultBaseTemplate+"   gvisor    no ") {
+	if !strings.Contains(h.out(), name+"   "+projectCache(cacheDocker, dir)+"   "+officialtemplates.BuilderImage("")+"   gvisor    no ") {
 		t.Errorf("ls: %q", h.out())
 	}
 	// An ordinary list does not have the builder.

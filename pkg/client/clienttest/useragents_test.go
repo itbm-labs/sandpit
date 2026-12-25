@@ -17,7 +17,7 @@ func TestUserAgents(t *testing.T) {
 
 	names := func() []string {
 		t.Helper()
-		list, err := c.ListAgents(ctx)
+		list, err := c.ListAgents(ctx, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +72,7 @@ func TestUserAgents(t *testing.T) {
 	wantKitLibErr(t, c.RemoveAgent(ctx, "claude"), http.StatusNotFound, "not_found", "")
 
 	srv.SetNoAgents()
-	if _, err = c.ListAgents(ctx); err == nil {
+	if _, err = c.ListAgents(ctx, false); err == nil {
 		t.Error("no error from a daemon with no agent endpoints")
 	}
 }

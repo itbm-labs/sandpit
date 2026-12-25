@@ -488,7 +488,7 @@ func TestEnvUpSecretNoInput(t *testing.T) {
 	// A short value is refused, and nothing is created.
 	h.term.isTerm = true
 	h.term.password = "short"
-	h.mustRun(exitFailed, "env", "up", "--yes")
+	h.mustRun(exitSandpit, "env", "up", "--yes")
 	if !strings.Contains(h.errs(), "must have at least 8 bytes") || strings.Contains(h.errs(), "short\n") {
 		t.Errorf("stderr:\n%s", h.errs())
 	}

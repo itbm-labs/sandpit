@@ -449,7 +449,12 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 	}
 	a.printKitPrompt(ap)
 	fmt.Fprint(a.errOut, "Allow the new permissions? y: yes, this time; a: always, and store a grant; N: no [y/a/N] ")
-	ans, err := a.readLine()
+	ans, err := a.readAnswer(ctx)
+	if ctx.Err() != nil {
+		// Ctrl-C: the caller cancels the operation, so it needs no answer.
+		fmt.Fprintln(a.errOut)
+		return ctx.Err()
+	}
 	if err != nil {
 		ans = ""
 	}
@@ -462,7 +467,11 @@ func (a *app) answerKitApproval(ctx context.Context, c *client.Client, ap api.Ap
 		answer.Scope = ptr(api.ApprovalAnswerScopeAlways)
 	}
 	if answer.Decision == api.ApprovalAnswerDecisionAllow && ap.Kit != nil {
-		if reject := a.askOptionalTypes(deref(ap.Kit.Optional)); len(reject) > 0 {
+		reject, err := a.askOptionalTypes(ctx, deref(ap.Kit.Optional))
+		if err != nil {
+			return err
+		}
+		if len(reject) > 0 {
 			answer.Reject = &reject
 		}
 	}
@@ -1195,7 +1204,7 @@ needs the admin scope.`,
 				fmt.Fprint(a.errOut, "Store a grant for these permissions? [y/N] ")
 				ans, err := a.readLine()
 				if err != nil || !slices.Contains([]string{"y", "yes"}, strings.ToLower(ans)) {
-					return &cmdError{msg: "cancelled"}
+					return errDeclined
 				}
 			}
 			greq := api.KitGrantRequest{Kits: kits, Accept: ptr(acceptTypes(ins))}

@@ -54,7 +54,10 @@ export interface TerminalActions {
   items: () => MenuItem[];
   find: () => void;
   signal: (s: Signal) => void;
-  connect: () => void;
+  /** connect opens a new session. With resume, the agent goes on with its last conversation. */
+  connect: (resume?: boolean) => void;
+  /** resumeNext tells if the agent goes on with its last conversation when the sandbox runs. */
+  resumeNext: (on: boolean) => void;
   disconnect: () => void;
   focus: () => void;
 }
@@ -110,11 +113,16 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
   // afterFail tells that the last connection failed. The command can still
   // run, so the view asks for the shells before it connects again.
   const afterFail = useRef(false);
+  // resume tells that the next agent session goes on with the last
+  // conversation of the agent.
+  const resume = useRef(false);
   const [wanted, setWanted] = useState(true);
   const [generation, setGeneration] = useState(0);
   const [status, setStatus] = useState<Status>({ state: "idle", detail: {} });
   const [error, setError] = useState<AppError | null>(null);
   const [note, setNote] = useState<{ title: string; error: AppError } | null>(null);
+  // told tells what came of the last conversation.
+  const [told, setTold] = useState("");
   const [finding, setFinding] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; from: Element } | null>(null);
   const [pasting, setPasting] = useState(false);
@@ -154,7 +162,8 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
       { label: "Find…", onSelect: () => setFinding(true), keys: keys("Ctrl+Shift+F", "Meta+F") },
     ];
   };
-  const connect = () => {
+  const connect = (goOn = false) => {
+    resume.current = goOn;
     if (kind === "shell" && status.state === "exited") {
       ended.current = exec.current;
       exec.current = "";
@@ -163,11 +172,17 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
     setWanted(true);
     setGeneration((g) => g + 1);
   };
+  const resumeNext = (on: boolean) => {
+    resume.current = on;
+    if (on) {
+      setWanted(true);
+    }
+  };
   const disconnect = () => {
     setWanted(false);
     setStatus({ state: "closed", detail: {} });
   };
-  useImperativeHandle(ref, () => ({ items, find: () => setFinding(true), signal: (s) => sessRef.current?.signal(s), connect, disconnect, focus }));
+  useImperativeHandle(ref, () => ({ items, find: () => setFinding(true), signal: (s) => sessRef.current?.signal(s), connect, resumeNext, disconnect, focus }));
 
   // The callbacks of the terminal and of the session always use the last
   // functions of the tab.
@@ -311,6 +326,17 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
     shownNow.current = shown;
   }, [shown]);
 
+  // After a stop, the next session is a usual one again.
+  useEffect(
+    () =>
+      running
+        ? () => {
+            resume.current = false;
+          }
+        : undefined,
+    [running],
+  );
+
   // The session: a new one for each connect. A shell that runs keeps its
   // session: the app shows the output of the time between.
   useEffect(() => {
@@ -320,6 +346,7 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
     }
     let live = true;
     setError(null);
+    setTold("");
     now.current.onTitle("");
     setStatus({ state: "connecting", detail: {} });
     const fail = (e: AppError) => {
@@ -369,12 +396,13 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
     } else if (kind === "shell" && old !== "") {
       attach(old);
     } else {
+      const goOn = kind === "agent" && resume.current;
       const open = async () => {
         if (ended.current !== "") {
           await attempt(TerminalService.Close(ended.current));
           ended.current = "";
         }
-        return TerminalService.Open(sandboxID, kind, term.cols, term.rows);
+        return goOn ? TerminalService.Continue(sandboxID, term.cols, term.rows) : TerminalService.Open(sandboxID, kind, term.cols, term.rows);
       };
       open().then(
         (info) => {
@@ -390,6 +418,11 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
             return;
           }
           exec.current = id;
+          if (goOn && !info.started) {
+            setTold("The agent runs already, so it goes on with its current conversation.");
+          } else if (goOn && !info.resumed) {
+            setTold("The agent has no earlier conversation that it can open in a terminal, so it started a new one.");
+          }
           now.current.onOpened(id, info.number ?? 0);
           attach(id);
         },
@@ -418,6 +451,11 @@ export function TerminalView({ sandboxID, kind, execID, running, shown, fontSize
       {error ? <ErrorNote error={error} title="Cannot open a terminal" /> : null}
       {failMessage ? <ErrorNote error={{ code: Codes.unavailable, message: failMessage, hint: "" }} title="The terminal stopped" /> : null}
       {note ? <ErrorNote error={note.error} title={note.title} onDismiss={() => setNote(null)} /> : null}
+      {running && told ? (
+        <p className="muted" role="status" data-testid="terminal-note">
+          {told}
+        </p>
+      ) : null}
       <div className="terminal-frame">
         {finding ? (
           <FindBar

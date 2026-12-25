@@ -148,6 +148,9 @@ func (m *manager) saveRef(ref string) (string, *Error) {
 	if r == "" {
 		return "", errInvalid(hint, "no template reference; name the new template")
 	}
+	if xerr := checkShortName(r); xerr != nil {
+		return "", xerr
+	}
 	if strings.HasPrefix(r, "oci-layout:") || strings.HasPrefix(r, "docker-archive:") {
 		return "", errInvalid(hint, "a saved template needs a registry reference, not %q", cleanText(r, 256))
 	}
@@ -159,10 +162,13 @@ func (m *manager) saveRef(ref string) (string, *Error) {
 		return "", errInvalid(hint, "the reference of a saved template must not have a digest: %q", cleanText(r, 256))
 	}
 	if _, _, ok := officialtemplates.ParseRef(norm); ok || strings.HasPrefix(norm, officialtemplates.Registry+"/") {
-		return "", errInvalid("The CLI builds the official templates. Give another name, such as my-template:1.",
+		return "", errInvalid("The daemon makes the official templates. Give another name, such as my-template:1.",
 			"%q is the name of an official template", cleanText(r, 256))
 	}
-	if base, err := templates.NormaliseRef(m.settings().BaseImage()); err == nil && norm == base {
+	if slices.ContainsFunc(baseImages(m.settings()), func(b string) bool {
+		n, err := templates.NormaliseRef(b)
+		return err == nil && n == norm
+	}) {
 		return "", errInvalid("The official templates are built on the base image. Give another name, such as my-template:1.",
 			"%q is the base image of the official templates", cleanText(r, 256))
 	}
@@ -505,7 +511,8 @@ func (m *manager) saveExcludes(sb *Sandbox, base *templates.Template, req SaveRe
 
 // saveScrubbers returns the scrubbers of the files that sandpit-init
 // writes: the Sandpit CA in the CA bundles, the host Git identity in the
-// .gitconfig files, and the registry mirror file.
+// .gitconfig files, the configuration of the user for the agent, and the
+// registry mirror file.
 func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Scrubber {
 	var der [][]byte
 	for rest := m.caPEM; ; {
@@ -529,7 +536,7 @@ func (m *manager) saveScrubbers(ctx context.Context, sb *Sandbox) []savelayer.Sc
 			}
 		}
 	}
-	return append(out, savelayer.MarkerFileScrubber(mirrorHostsFile, mirrorHostsMarker))
+	return append(out, agentConfigScrub(m.saveHomes(sb)), savelayer.MarkerFileScrubber(mirrorHostsFile, mirrorHostsMarker))
 }
 
 // saveScanner returns the scanner of the save of a sandbox. Its patterns

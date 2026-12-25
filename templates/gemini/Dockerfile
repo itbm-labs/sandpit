@@ -7,19 +7,33 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 # The npm version of Gemini CLI (the package @google/gemini-cli). Change it
 # only when you upgrade Sandpit.
 ARG GEMINI_CLI_VERSION=0.71.1
+# The integrity values of the npm packages (the "dist.integrity" field of the
+# registry). Sandpit makes this template from the packages with no Docker,
+# and checks each download against these values (templates/layer.go). This
+# Dockerfile does not read them: npm checks its downloads against the
+# registry. After a change of the version, run "make agent-pins".
+ARG GEMINI_CLI_INTEGRITY=sha512-FYDTjU+9BFPYKBcFS3vCjJol8pFyV0iHVigUNr2wZqk4vYNFgacGB5ubyrySFGM5jWxCK+1EFdcDJiEQjNomaw==
+# The npm versions of the native modules that Gemini CLI loads: the keyring
+# (@github/keytar) and the terminal (@lydell/node-pty).
+ARG GEMINI_KEYTAR=7.10.6
+ARG GEMINI_KEYTAR_INTEGRITY=sha512-mRW6cUsSG+nj4jp5gp8e91zPySaT73r+2JM6VyMZfrEgksjPmjSMr+tPGNOK3HUHV+GUU9B1LAiiYy/wmAnIxA==
+ARG GEMINI_NODE_PTY=1.1.0
+ARG GEMINI_NODE_PTY_INTEGRITY=sha512-VDD8LtlMTOrPKWMXUAcB9+LTktzuunqrMwkYR1DMRBkS6LQrCt+0/Ws1o2rMml/n3guePpS7cxhHF7Nm5K4iMw==
+ARG GEMINI_NODE_PTY_INTEGRITY_AMD64=sha512-NcNqRTD14QT+vXcEuqSSvmWY+0+WUBn2uRE8EN0zKtDpIEr9d+YiFj16Uqds6QfcLCHfZmC+Ls7YzwTaqDnanA==
+ARG GEMINI_NODE_PTY_INTEGRITY_ARM64=sha512-yyDBmalCfHpLiQMT2zyLcqL2Fay4Xy7rIs8GH4dqKLnEviMvPGOK7LADVkKAsbsyXBSISL3Lt1m1MtxhPH6ckg==
 
 USER root
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -41,18 +55,16 @@ RUN set -eux; \
 # boundary. When folder trust is on, Gemini CLI does not trust the
 # workspace and changes YOLO mode back to the default approval mode.
 # The user settings in ~/.gemini/settings.json cannot change these values.
-RUN install -d -m 0755 /etc/gemini-cli \
- && printf '%s\n' \
-      '{' \
-      '  "general": {"enableAutoUpdate": false, "enableAutoUpdateNotification": false},' \
-      '  "privacy": {"usageStatisticsEnabled": false},' \
-      '  "security": {"folderTrust": {"enabled": false}}' \
-      '}' > /etc/gemini-cli/settings.json \
- && jq -e . /etc/gemini-cli/settings.json >/dev/null
+#
+# COPY also gives its mode to a folder that it makes. The agent user cannot
+# open a folder with the mode 0644, so the folder comes first.
+RUN install -d -m 0755 /etc/gemini-cli
+COPY --chmod=0644 settings.json /etc/gemini-cli/settings.json
 
 # The sandbox is the isolation boundary, so Gemini CLI runs in YOLO mode
 # (no approval prompts).
 LABEL io.sandpit.agent.name="gemini" \
+      io.sandpit.agent.version="${GEMINI_CLI_VERSION}" \
       io.sandpit.agent.command='["gemini","--yolo"]' \
       io.sandpit.agent.services='["google","github"]' \
       io.sandpit.agent.rules='["generativelanguage.googleapis.com:443","accounts.google.com:443","oauth2.googleapis.com:443","cloudcode-pa.googleapis.com:443"]' \

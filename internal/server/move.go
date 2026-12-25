@@ -266,7 +266,10 @@ type importCheckRequest struct {
 	Name       *string         `json:"name,omitempty"`
 	Workspace  *string         `json:"workspace,omitempty"`
 	DropMounts *bool           `json:"drop_mounts,omitempty"`
-	Backend    *string         `json:"backend,omitempty"`
+	// AllowSensitiveFolders accepts the home folder and the folders with
+	// keys.
+	AllowSensitiveFolders *bool   `json:"allow_sensitive_folders,omitempty"`
+	Backend               *string `json:"backend,omitempty"`
 }
 
 // CheckSandboxImport implements api.ServerInterface.
@@ -296,6 +299,8 @@ func (s *server) CheckSandboxImport(w http.ResponseWriter, r *http.Request, _ ap
 		Workspace:  deref(req.Workspace),
 		DropMounts: deref(req.DropMounts),
 		Backend:    deref(req.Backend),
+
+		AllowSensitive: deref(req.AllowSensitiveFolders),
 	})
 	if err != nil {
 		s.writeError(w, r, err)
@@ -359,6 +364,8 @@ func (s *server) ImportSandbox(w http.ResponseWriter, r *http.Request, params ap
 		DropMounts: deref(params.DropMounts),
 		Backend:    deref(params.Backend),
 		Start:      deref(params.Start),
+
+		AllowSensitive: deref(params.AllowSensitiveFolders),
 	})
 	if err != nil {
 		if body.tooLarge {

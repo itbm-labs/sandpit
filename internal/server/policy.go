@@ -86,7 +86,10 @@ func (s *server) UpdatePolicy(w http.ResponseWriter, r *http.Request) {
 		}
 		s.log.Info("approval settings changed", "enabled", a.Enabled, "timeout_seconds", a.TimeoutSeconds)
 	}
-	if body.Default != nil && policy.Preset(*body.Default) != s.opts.Policy.Preset() {
+	// A preset that is in use already changes nothing. But when the user
+	// selects the default preset, the policy file gets it, so that the file
+	// shows the choice.
+	if body.Default != nil && (policy.Preset(*body.Default) != s.opts.Policy.Preset() || !s.opts.Policy.PresetSaved()) {
 		if err := s.opts.Policy.SetPreset(policy.Preset(*body.Default)); err != nil {
 			s.writeError(w, r, s.policyChangeError(err))
 			return

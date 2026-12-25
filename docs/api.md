@@ -239,6 +239,32 @@ Some errors also have `reason`, a stable detail code. Use it together with
 | `kit_approval_required` | The kits ask for more than their grant, and the daemon cannot ask for an approval. The hint gives the kits to approve. |
 | `kit_credential_missing` | A kit needs a credential that has no secret. |
 | `display_off` | The sandbox has no display. The code is `conflict`. |
+| `host_only` | Only a client on the computer of the daemon can change the setting. The code is `forbidden`. |
+| `sensitive_folder` | The workspace or a mount is the home folder of the user, holds it, or has keys or logins. The code is `forbidden`. The message names what an agent can read there. Ask the user, then send the request again with `allow_sensitive_folders`. See [Sensitive folders](workspaces.md#sensitive-folders). |
+| `agent_running` | The agent session runs already, so the request cannot give it arguments or an earlier conversation. The code is `conflict`. Attach to the session with no `agent_args` and no `resume`, or wait until the agent ends. |
+
+### The terminal of the client
+
+The requests that can start a session accept a `Sandpit-Terminal` header:
+the create, the start and the recreate of a sandbox, and
+`POST /v1/sandboxes/{id}/exec`. It tells the programs in the sandbox which
+colours and features the terminal of the user has:
+
+```text
+Sandpit-Terminal: COLORTERM=truecolor; TERM_PROGRAM=iTerm.app; TERM_PROGRAM_VERSION=3.5.0
+```
+
+- The names are `COLORTERM`, `TERM_PROGRAM` and `TERM_PROGRAM_VERSION`. A
+  value has 1 to 64 letters, digits, spaces and characters of `._+:/()-`.
+  The daemon ignores each other name and value.
+- The agent session gets the variables when it starts. A session of `exec`
+  gets them when `tty` is `true`.
+- A variable of `env`, of the sandbox or of the session, has priority.
+- With no header, an agent session keeps the variables of the last client.
+  When the terminal of the user has none of the variables, send the value
+  `none`. Then the agent does not get those of an earlier terminal.
+- In the Go SDK, use the option `client.WithTerminal`. The CLI sends the
+  values of its environment, or `none` in a terminal that has none.
 
 ### Idempotency
 
@@ -292,7 +318,7 @@ with an operation object:
 | `sandbox.stop` | `POST /v1/sandboxes/{id}/stop` | The sandbox ID. |
 | `sandbox.restart` | `POST /v1/sandboxes/{id}/restart` | The sandbox ID. |
 | `sandbox.remove` | `DELETE /v1/sandboxes/{id}` | The sandbox ID. |
-| `template.pull` | `POST /v1/templates/pull` | The template reference. |
+| `template.pull` | `POST /v1/templates/pull` | The template reference. For the template of an agent, it can be the name of the agent. |
 | `template.save` | `POST /v1/templates/save` | The full reference of the new template, for example `docker.io/library/my-template:1`. |
 | `secret.login` | `POST /v1/secrets/{scope}/{name}/login` | The secret, as `<scope>/<name>`. |
 | `template.import` | `POST /v1/templates/import` | The reference of the new template. |
@@ -302,6 +328,7 @@ with an operation object:
 | `sandbox.recreate` | `POST /v1/sandboxes/{id}/recreate` | The sandbox ID. |
 | `sandbox.import` | `POST /v1/sandboxes/import` | The name of the new sandbox. |
 | `mcp.login` | `POST /v1/mcp/servers/{scope}/{name}/login` | The server, as `<scope>/<name>`. |
+| `agent.update` | `POST /v1/agents/{name}/update` | The agent. |
 
 The `state` of an operation is `pending`, `running`, `succeeded` or
 `failed`. Read `GET /v1/operations/{id}`, or read the `operation` events of
@@ -323,8 +350,11 @@ time between two requests. The SDKs do all of this in their `wait` function.
 
 - A failed operation has `error`, with the fields of an error answer.
 - When it ends, an operation has `sandbox` with the sandbox, and a
-  `template.pull`, a `template.save`, a `template.import` or a
-  `template.push` has `template` with the template.
+  `template.pull`, a `template.save`, a `template.import`, a
+  `template.push` or an `agent.update` has `template` with the template.
+- `warnings` tells what is special in the result. For example, the registry
+  does not have the base image, and the daemon used another one. The warnings
+  of a new sandbox are in `sandbox.warnings`.
 - While an operation downloads the layers of a template, it has `download`
   with `done_bytes` and `total_bytes`. The layers that the host has already
   do not count. The `operation` events never have it, so ask for
@@ -336,11 +366,11 @@ time between two requests. The SDKs do all of this in their `wait` function.
 - `DELETE /v1/operations/{id}` cancels an operation of these kinds that
   has not ended: `sandbox.create`, `secret.login`, `mcp.login`,
   `template.pull`, `template.save`, `template.push`, `template.import`,
-  `kit.pull` and `sandbox.import`. A cancel of a login needs the `admin`
-  scope. The answer is `202` with the operation. The operation then ends in
-  the state `failed`, with the code `conflict` and the message "the
-  operation was cancelled". An operation of another kind, or an operation
-  that has ended, gives `409 conflict`.
+  `kit.pull`, `sandbox.import` and `agent.update`. A cancel of a login or of an agent
+  update needs the `admin` scope. The answer is `202` with the operation.
+  The operation then ends in the state `failed`, with the code `conflict`
+  and the message "the operation was cancelled". An operation of another
+  kind, or an operation that has ended, gives `409 conflict`.
 - The cancel of a `sandbox.create` removes the new sandbox. When the create
   found a sandbox that exists, the sandbox stays, and only its start stops.
   `DELETE /v1/sandboxes/{id}?force=true` also stops the create of the
@@ -362,11 +392,12 @@ The request accepts these fields: `agent` (required), `name`, `workspace`,
 `mode` (`direct`, `mountless`, `clone` or `review`), `template`, `backend`,
 `resources`, `mounts`, `shadows`, `worktree`, `worktree_from`, `include`,
 `include_uncommitted`, `clone_origin`, `ssh_agent`, `env`, `agent_args`,
-`ports`, `workdir`, `pull`, `allow_network`, `deny_network`, `labels`,
-`kits`, `reject_capabilities`, `kit_options`, `mcp`, `credentials`,
-`accounts`, `restart_policy`, `idle_timeout_seconds`, `auto_remove`, `model`,
-`ask` and `start` (default `true`). If a sandbox for the same workspace,
-agent and mode exists, the operation returns it.
+`agent_config`, `allow_sensitive_folders`, `ports`, `workdir`, `pull`,
+`allow_network`, `deny_network`, `labels`, `kits`, `reject_capabilities`,
+`kit_options`, `mcp`, `credentials`, `accounts`, `restart_policy`,
+`idle_timeout_seconds`, `auto_remove`, `model`, `ask`, `start` (default
+`true`) and `start_agent` (default `true`). If a sandbox for the same
+workspace, agent and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `antigravity`, `copilot`,
   `cursor`, `droid`, `goose`, `grok`, `kiro`, `opencode`, `pi`,
@@ -381,6 +412,23 @@ agent and mode exists, the operation returns it.
   backend that does not work on the host, or a backend of another
   operating system, gives `503 unavailable` with the reason. For example,
   `openvmm` on Linux gives "the openvmm backend needs Windows".
+- `mounts` lists the extra folders. A `destination` is an absolute path in
+  the sandbox, or a path that starts with `~/`, for the home folder of the
+  sandbox user. The sandbox object shows the absolute path.
+- `agent_args` are the arguments that the sandbox keeps for each start of
+  its agent. For the arguments of one run, see
+  [Run an agent](#run-an-agent).
+- `start_agent: false` starts the sandbox with no agent session. The next
+  start of the sandbox starts the agent again.
+- `agent_config` gives the sandbox a read-only copy of the user's own
+  instructions, skills and commands for the agent, or leaves them out. The
+  default is the setting `agent_config`. It needs the `admin` scope. A
+  sandbox with kits, and an agent with no such files (`shell`), give
+  `400 invalid_argument`. See
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+- `allow_sensitive_folders` accepts a home folder, or a folder with keys or
+  logins. It needs the `admin` scope. See
+  [Sensitive folders](workspaces.md#sensitive-folders).
 - `kits` lists at most 32 kits, the workload kit first. Each item has
   `ref` and `args`, the arguments of the kit. A sandbox with kits cannot
   have a `template`. `reject_capabilities` lists the optional capability
@@ -467,10 +515,22 @@ agent and mode exists, the operation returns it.
 - `ask: true` keeps the permission prompts of the agent. With no `ask`, a
   new sandbox gets the value of the setting `agent_ask`, and an existing
   sandbox keeps its value. See [Permission prompts](agents.md#permission-prompts).
-- An official agent template that the host does not have gives
-  `404 not_found` with a hint. The daemon does not build official
-  templates: the CLI builds them. See
+- When the host does not have the official template of the agent, the
+  daemon makes it. The operation shows the progress, as for a pull. See
   [Agent templates on first use](templates.md#agent-templates-on-first-use).
+- A `template` with the value `slim`, `docker` or `full` selects a
+  [base template](templates.md#base-templates). For an agent with an
+  official template, the sandbox gets that agent on the base template. The
+  sandbox of the answer then has `template.base`, the name of its base
+  template. A daemon that knows these names has `base-templates` in the
+  `features` of `GET /v1/system/info`. An older daemon pulls an image with
+  this name from Docker Hub, so look for the feature first.
+- When a sandbox exists for the request and its base template does not have
+  all that the `template` of the request has, the answer is
+  `409 conflict`.
+- A `template` with the official name of another Sandpit version or of
+  another base template gives `404 not_found` with a hint, when the host
+  does not have it.
 
 Read the operation (see [Long operations](#long-operations)):
 
@@ -484,7 +544,7 @@ Other calls:
 | --- | --- |
 | List sandboxes | `GET /v1/sandboxes` (filters: `workspace`, `agent`, `label`; and `usage` and `helpers`) |
 | Get a sandbox | `GET /v1/sandboxes/{id}` (an ID or a name) |
-| Start | `POST /v1/sandboxes/{id}/start` |
+| Start | `POST /v1/sandboxes/{id}/start` (`start_agent=false` starts it with no agent session) |
 | Stop | `POST /v1/sandboxes/{id}/stop?timeout=10` |
 | Restart | `POST /v1/sandboxes/{id}/restart?timeout=10` |
 | Change the settings | `PATCH /v1/sandboxes/{id}`. See [Change a sandbox](#change-a-sandbox). |
@@ -558,8 +618,8 @@ $ curl --unix-socket "$SOCK" -X PATCH \
 ```
 
 The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
-`remove_mounts`, `add_shadows`, `remove_shadows`, `restart_policy`,
-`idle_timeout_seconds` and `auto_remove`.
+`remove_mounts`, `allow_sensitive_folders`, `add_shadows`, `remove_shadows`,
+`restart_policy`, `idle_timeout_seconds` and `auto_remove`.
 
 - `restart_policy`, `idle_timeout_seconds` and `auto_remove` apply at once. The
   other settings apply at the next start. While the sandbox runs, `pending`
@@ -567,7 +627,9 @@ The body accepts `resources`, `env`, `remove_env`, `add_mounts`,
 - The disk limit of a microVM can only grow: a smaller `disk_bytes` gives
   `400 invalid_argument`.
 - `add_mounts` replaces the extra mount with the same `destination`.
-  `remove_mounts` lists guest paths. Neither can change the workspace.
+  `remove_mounts` lists guest paths. Neither can change the workspace. A
+  folder in `add_mounts` that is a home folder, or that has keys or logins,
+  needs `allow_sensitive_folders` and the `admin` scope, as at a create.
 - `add_shadows` takes the same paths and patterns as `shadows` of a create. A
   pattern gives a shadow to each path that matches at the update.
   `remove_shadows` takes paths only.
@@ -605,6 +667,7 @@ A sandbox object has these fields, and others:
 | `memory_usage_bytes` | The memory that a running sandbox uses, in bytes. On vz and openvmm, the guest reports it. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `memory_kill` | Only on gVisor, for a running sandbox: the processes that the kernel of the host stopped because of the memory, since the sandbox started. `count` is their number, `at` is the time of the last one, and `reason` is `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). The sandbox continues to run. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when there is no such process. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used since its start, in nanoseconds. On vz and openvmm, the guest reports it. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
+| `operation` | The ID of the operation that works on the sandbox now, for example the create of another client. Only `GET /v1/sandboxes/{id}` sets it, and only in the states `creating`, `starting`, `stopping` and `removing`. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
 | `helper` | Only for a helper sandbox: `kind` (`mcp` for a local MCP server, `build` for the template of an agent file), `parent` (the sandbox that uses it) and `server` (the name of the MCP server). |
 | `agent_changed` | True when the [agent file](agents.md#where-sandpit-keeps-the-files) of the agent changed after the create. The sandbox keeps the earlier values. Only `GET /v1/sandboxes/{id}` sets it. |
@@ -895,6 +958,63 @@ $ curl --unix-socket "$SOCK" -X POST \
 - With `"detach": false` (the default), the command starts when the first
   client attaches.
 - `GET /v1/execs/{id}` shows if the command runs, and its exit code.
+
+### Run an agent
+
+With `"agent": true`, a request can change how the agent starts. The fields
+are for one run, and the sandbox does not keep them:
+
+| Field | Effect |
+| --- | --- |
+| `agent_args` | The arguments of the agent. They take the place of the `agent_args` of the sandbox. An empty list gives no arguments. At most 256. |
+| `resume` | The agent goes on with its last conversation. When it has none, it starts a new one. |
+| `prompt` | The agent does this one task and ends. At most 64 KiB. An agent with no command for a task, for example `shell`, gives `400 invalid_argument`. |
+| `headless` | The start command of the agent runs with no terminal. |
+
+There are two kinds of run:
+
+- **The agent session.** With no `prompt` and no `headless`, the request
+  returns the terminal session of the agent. When the agent runs already, a
+  request with `agent_args` or `resume` gives `409 conflict` with the reason
+  `agent_running`.
+- **A headless run.** With `prompt` or `headless`, the agent runs as a
+  command of its own, beside the agent session. It has no terminal, so stdout
+  and stderr are separate, and a client can send the input. The exit code is
+  the exit code of the agent.
+
+For example, give the agent one task that goes on with its last
+conversation:
+
+```console
+$ curl --unix-socket "$SOCK" -X POST \
+    -H 'Content-Type: application/json' \
+    -d '{"agent": true, "prompt": "fix the failing test", "resume": true, "detach": true}' \
+    http://sandpitd/v1/sandboxes/claude-my-app/exec
+```
+
+The answer has these fields, only with `agent`:
+
+- `started`: true when the request started the agent, and false when the
+  agent session ran already.
+- `resumed`: true when the agent goes on with its last conversation.
+- `conversation`: true when the agent started, and the sandbox has an
+  earlier conversation of the agent. A later `resume` can continue it.
+- `prompt_conversation`: true when a request with `resume` and no `prompt`
+  found only a conversation that comes from a `prompt`, and the agent cannot
+  open it in a terminal. A request with `prompt` and `resume` continues it.
+
+The daemon starts the agent with the start of the sandbox. To give the
+arguments of a run to an agent of a stopped sandbox, start the sandbox with
+`start_agent=false` first.
+
+An older daemon refuses the fields that it does not know. Look for these
+names in `features` of `GET /v1/system/info` before you use them:
+
+| Feature | Fields |
+| --- | --- |
+| `agent-run` | `agent_args`, `resume`, `prompt` and `headless` of an exec, and `start_agent` of a create and a start |
+| `sensitive-folders` | `allow_sensitive_folders` of a create and an update |
+| `agent-config` | `agent_config` of a create |
 
 ### Attach
 
@@ -1214,6 +1334,14 @@ a service name, for example `anthropic`, or the name of a custom secret.
   See [Kit credentials](credentials.md#kit-credentials).
 - Else a `PUT` with no `custom` to a name with no definition gives
   `400 invalid_argument` with the hint `sandpit secret set-custom`.
+- The answer of a `PUT` has `sandboxes`: the running sandboxes that use the
+  secret, each with a `name` and a `restart` field. With `none`, the agent
+  can use the secret now. With `agent`, the agent runs since before the
+  change: exit it and start it again. With `sandbox`, only the next start
+  of the sandbox has the secret. A sandbox that does not run is not in the
+  list. The answer of an earlier version of the daemon has no `sandboxes`.
+  The daemon waits at most 10 seconds for the sandboxes. See
+  [New credentials and running sandboxes](credentials.md#new-credentials-and-running-sandboxes).
 - `PUT /v1/secrets/{scope}/{name}/helper` makes a helper secret. The daemon
   runs the program `sandpit-credential-<helper>` with `key` when it needs
   the value. It keeps the value in memory for `cache_seconds`; 0 means the
@@ -1302,7 +1430,9 @@ The answer is `202` with an operation of the kind `secret.login`. Its
   `400 invalid_argument`, and the login continues to wait.
 - The daemon never puts the code in a log, an event or an error.
 - After the login, the daemon sends the agent files with the new
-  placeholders to the running sandboxes that use the login.
+  placeholders to the running sandboxes that use the login. `login` then
+  has `sandboxes`, with the same fields as the answer of a `PUT` of a
+  secret.
 
 ## Approvals
 
@@ -1356,10 +1486,11 @@ An approval has a `kind`:
 
 | Task | Request |
 | --- | --- |
-| List the built-in agents and your own agents | `GET /v1/agents` |
+| List the built-in agents and your own agents, with their versions | `GET /v1/agents` |
 | Get one agent | `GET /v1/agents/{name}` |
 | Add an agent file, or replace it | `POST /v1/agents` with `{"definition": "version: 1\nname: my-agent\n...", "replace": false}` |
 | Remove an agent file | `DELETE /v1/agents/{name}` |
+| Give new sandboxes another version of an agent | `POST /v1/agents/{name}/update` with `{"version": "latest"}` |
 
 The `definition` is the text of an [agent file](agents.md#your-own-agents).
 `origin` tells where the file comes from, for example its URL. The daemon
@@ -1372,10 +1503,27 @@ An agent has these fields, and others:
 | `source` | `builtin`, or `user` for an agent with an agent file. |
 | `overrides` | True when the agent file changes a built-in agent. |
 | `error` | Why the agent file is not valid. A create with the agent then fails. |
-| `template`, `template_ready` | The template of a new sandbox, and if the host has it. |
-| `official_template` | The official template that a client must build before the create. See [Agent templates on first use](templates.md#agent-templates-on-first-use). The daemon itself builds the template of an agent file with `build`. |
+| `template`, `template_ready` | The template of a new sandbox, and if the host has it. The first sandbox makes or pulls a template that is not there. See [Agent templates on first use](templates.md#agent-templates-on-first-use). |
+| `template_bases` | The base templates (`slim`, `docker`, `full`) on which the host has the template with this version. When the registry has only `full`, a new sandbox uses the template on `full`, and `template_ready` stays false. |
+| `custom_template` | True when the settings or the agent file give the template. |
+| `version` | The version of the agent in a new sandbox. It is not set when the daemon does not know it, for example with the setting `latest` before the first check. |
+| `version_setting` | The setting `agents.<name>.version`. |
+| `pinned_version` | The version that the Sandpit project tested. |
+| `latest_version`, `checked_at` | The newest version at the last check. |
 | `command`, `prompt`, `resume`, `permission_flags`, `env`, `services`, `hosts` | The values that a new sandbox gets. |
 | `definition` | The text of the agent file. The list does not have it. |
+
+With `check=true`, the daemon first asks the vendors for the newest
+versions, which can take up to one minute. A token then needs the `run`
+scope. An agent whose vendor does not answer has `check_error`.
+
+`POST /v1/agents/{name}/update` needs the `admin` scope, because it changes
+the settings of the daemon. `version` is `pinned`, `latest` or a version
+number. With the body `{}`, the agent gets the newest version. The daemon
+makes the template first, and then changes the setting. See
+[Agent versions](templates.md#agent-versions). A daemon with the
+requests of this section has `agent-versions` in the `features` of
+`GET /v1/system/info`.
 
 The daemon does not ask the user before it adds an agent file. A client that
 gets the file from another person must show the commands, the credentials, the
@@ -1389,7 +1537,8 @@ An older daemon answers `404` to these requests.
 | Task | Request |
 | --- | --- |
 | List the templates | `GET /v1/templates` |
-| Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/itbm-labs/sandpit/base:1"}`. The daemon does not pull or build an official agent template (`sandpit.invalid/...`): the CLI builds it (see [Templates](templates.md#agent-templates-on-first-use)). |
+| Pull a template | `POST /v1/templates/pull` with `{"ref": "registry.example.com/team/tools:2"}`. The names `slim`, `docker` and `full` get the newest build of a [base template](templates.md#base-templates). For the name of an official agent template (`sandpit.invalid/...`), the daemon makes the template (see [Templates](templates.md#agent-templates-on-first-use)). |
+| Make the template of an agent again | `POST /v1/templates/pull` with `{"ref": "", "agent": "claude"}`. The daemon uses the newest base image, and the version of the agent that the settings select. To select the base image, set `ref` to `slim`, `docker` or `full`. |
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
 | Export a template as a tar stream | `GET /v1/templates/{id}/archive` |
 | Push a template to a registry | `POST /v1/templates/push` with `{"template": "my-template:1", "destination": "ghcr.io/acme/my-template:1"}` |
@@ -1404,16 +1553,33 @@ An older daemon answers `404` to these requests.
 | Remove the build cache | `DELETE /v1/system/build-cache` |
 | Get the defaults of new sandboxes | `GET /v1/system/settings` |
 | Change the defaults of new sandboxes | `PUT /v1/system/settings` |
+| List all keys of the settings file | `GET /v1/system/settings/keys` |
+| Change keys of the settings file | `PATCH /v1/system/settings/keys` |
+| Read the settings and the policy again | `POST /v1/system/reload` |
+| Change the level of the daemon log | `PUT /v1/system/log-level` |
 | List the event sinks and their state | `GET /v1/system/sinks` |
 | Set the credential headers of an event sink | `PUT /v1/system/sinks/{name}/credential` |
 | List the driver plug-ins and their state | `GET /v1/system/plugins` |
 | Get the state of the remote socket and the TLS listener | `GET /v1/system/remote` |
 | Stop the daemon | `POST /v1/system/shutdown` |
 
-`GET /v1/templates` gives `size_bytes`, the disk space of the unpacked
-files of the gVisor backend, and `base_disk_bytes`, the disk space of the
-base disk of the microVM backends. A template with no base disk has no
-`base_disk_bytes`. A template with only a base disk has `size_bytes` 0.
+`GET /v1/templates` gives `agent_version`, the version of the agent, when
+the template tells it. It also gives these sizes:
+
+- `disk_bytes` is all the disk space of the template: the downloaded layers,
+  the unpacked files and the base disks.
+- `shared_bytes` is the part of `disk_bytes` that other templates or kits
+  also use. A removal of the template frees `disk_bytes` minus
+  `shared_bytes`.
+- `shares` lists the parts of `shared_bytes`. The templates that use the same
+  part have it with the same `id`. For the disk space of all templates, add
+  `disk_bytes` minus `shared_bytes` of each template, and the `bytes` of each
+  `id` one time.
+- `size_bytes` is the disk space of the unpacked files of the gVisor backend.
+  It is 0 for a template with only a base disk.
+- `base_disk_bytes` is the disk space of the base disks of the microVM
+  backends. A template with no base disk does not have it.
+
 `ref` is the newest name of the template, and `refs` has all its names.
 
 `POST /v1/templates/prune` with `{}` removes the templates that lost their
@@ -1458,6 +1624,11 @@ pull, a create, a recreate or an import runs, the answer is `409 conflict`.
   daemon.
 - `client`: the access of the request. See
   [Select the daemon](#select-the-daemon).
+- `features`: the names of the functions that a client can look for before
+  it uses them. An old daemon does not send the field.
+  `official-templates` tells that the daemon makes the official agent
+  templates. `base-templates` tells that it knows the names of the
+  [base templates](templates.md#base-templates).
 - `kit_capabilities`: the capability types of kits that this daemon
   supports, for example `network-policy@2`. `kit_spec_version` is the
   version of the Kit Specification that the daemon uses, for example
@@ -1512,7 +1683,7 @@ $ curl --unix-socket "$SOCK" -X POST \
 - These requests give `400 invalid_argument`:
   - a reference that is not valid, or that has a digest,
   - an `oci-layout:` or `docker-archive:` reference,
-  - the name of an official template or of the base template,
+  - the name of an official template or of a base template,
   - `include_workspace` for a sandbox in another mode,
   - a bad `exclude` path.
 - When the new layer holds secret material, the operation fails with
@@ -1627,11 +1798,17 @@ default of the host. The answer also has these fields:
 - `ports_auto_publish`: `off`, `ask` or `on` (the setting
   `ports.auto_publish`). With `ask`, a client asks the user before it
   publishes a port that a program listens on. It is read-only.
+- `agent_config`: `share` when the sandboxes get the user's own
+  configuration of the agent, else `off` (the setting `agent_config`). The
+  field is not there when the settings file has no value. A `PUT` can change
+  it, and the change applies at the next start of a sandbox. See
+  [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
 - `templates_base_image`: the base image of the templates (the setting
   `templates.base_image`, or the default). It is read-only.
-- `agents`: the template of each agent that the settings change (the
-  setting `agents`), as agent name and template reference. It is
-  read-only.
+- `agents`: the template of each agent whose template the settings change
+  (the setting `agents.<name>.template`), as agent name and template
+  reference. It is read-only. For the versions of the agents, use
+  `GET /v1/agents`.
 
 `PUT /v1/system/settings` changes the defaults:
 
@@ -1659,6 +1836,52 @@ $ curl --unix-socket "$SOCK" -X PUT \
 | `disk_bytes` that is not 0 and is below 1 GiB | `400 invalid_argument` |
 | `memory_bytes` or `disk_bytes` above 1 PiB (1125899906842624 bytes) | `400 invalid_argument` |
 | A settings file that has an error | `409 conflict`, with the hint "Fix the error in the settings file, then try again." The daemon does not change the file. |
+
+### Keys of the settings file
+
+`GET /v1/system/settings/keys` gives each key of
+[`settings.yaml`](configuration.md): its value, its default, the source of
+the value, and the time at which a change applies. `PATCH` changes keys:
+
+```console
+$ curl --unix-socket "$SOCK" -X PATCH \
+    -H 'Content-Type: application/json' \
+    -d '{"set": [{"key": "approvals.timeout", "values": ["2m"]}], "unset": ["docker"]}' \
+    http://sandpitd/v1/system/settings/keys
+```
+
+- Both requests need the `admin` scope.
+- The daemon writes all changes in one step, and keeps the comments and the
+  order of the file. When one value is not valid, no key changes.
+- `values` has one text, or the items of a list. A list or a map can also be
+  one text in YAML or JSON.
+- The daemon then reads its files again, as with `POST /v1/system/reload`.
+  The answer has the new values, and the result in `reload`.
+- No answer has a password or a token. The daemon writes `[hidden]` in their
+  place. Do not send such a value back.
+- The daemon refuses a change of a key with `host_only` when the client is
+  on another computer.
+- When `settings.yaml` has an error, `GET` gives the error in `error`, and
+  the settings from before the error. `GET /v1/system/info` has the same
+  error in `settings_error`.
+
+### Reload the daemon
+
+`POST /v1/system/reload` makes the daemon read these files again: the
+settings, the policy, the organisation policy and the MCP server
+definitions. It also applies the event sinks. `SIGHUP` does the same.
+
+- The answer is `200` also when a part has an error. Then `ok` is false, and
+  the part in `parts` has `error`. The old state of that part stays, and the
+  other parts have their new state.
+- `restart_keys` has the settings with a new value that applies only after a
+  restart of the daemon.
+
+### Level of the daemon log
+
+`PUT /v1/system/log-level` with `{"level": "debug"}` changes the level of the
+daemon log until the daemon stops. The levels are `debug`, `info`, `warn` and
+`error`. `GET /v1/system/info` has the present level in `log_level`.
 
 ### Event sinks
 
@@ -1923,7 +2146,7 @@ its rules and its settings. Secrets do not move. `sandpit move` and
 - The problem codes are `name_taken`, `workspace_missing`,
   `workspace_in_use`, `mount_missing`, `agent_unknown`,
   `backend_unavailable`, `review_changes`, `format_unknown`, `no_space`,
-  `kit_missing` and `kit_approval_required`.
+  `kit_missing`, `kit_approval_required` and `sensitive_folder`.
 
 ## Events
 
@@ -2147,7 +2370,9 @@ endpoints:
 | Save a sandbox as a template | `SaveTemplate(ctx, api.TemplateSave{...})` |
 | Empty the cache of the registry mirror | `ClearMirror(ctx)`, which returns the freed bytes |
 | Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |
+| List or change the keys of the settings file | `Settings(ctx)`, `ChangeSettings(ctx, api.SettingsChange{...})` |
 | Read the settings and the policy again | `ReloadDaemon(ctx)` |
+| Change the level of the daemon log | `SetLogLevel(ctx, api.LogLevelDebug)` |
 | Stop the daemon | `ShutdownDaemon(ctx)` |
 | Export a template as a tar stream | `ExportTemplate(ctx, id)` |
 | Push a template to a registry | `PushTemplate(ctx, id, destination)` |

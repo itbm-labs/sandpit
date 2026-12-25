@@ -111,6 +111,24 @@ describe("Defaults part", () => {
     expect(save.disabled).toBe(true);
   });
 
+  it("shares the agent configuration only after the user turns it on", async () => {
+    renderPart("defaults");
+    const box = (await screen.findByTestId("defaults-agent-config")) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.getByTestId("defaults-note").textContent).toContain("Saved the defaults"));
+    expect(mockCalls("SystemService.UpdateDaemonSettings").map((c) => c.args)).toEqual([[{ agent_config: "share" }]]);
+    expect(box.checked).toBe(true);
+  });
+
+  it("does not show the agent configuration for an old daemon", async () => {
+    mockState().info.features = undefined;
+    renderPart("defaults");
+    await screen.findByTestId("defaults-backend");
+    expect(screen.queryByTestId("defaults-agent-config")).toBeNull();
+  });
+
   it("shows why a backend is not available, and refuses a bad size", async () => {
     renderPart("defaults");
     const backend = await screen.findByTestId("defaults-backend");

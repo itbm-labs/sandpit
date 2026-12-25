@@ -13,6 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 )
 
 // tapQueueLen is the queue length of the TAP device. A longer queue drops
@@ -96,23 +97,46 @@ func makeMountsPrivate() error {
 	return nil
 }
 
-// mountOverlay mounts an overlay file system at target. The mount has no
-// device nodes and no setuid programs on the host side (nodev, nosuid), so
-// that the host never uses a device node or a setuid bit that the guest
-// made there. The guest does not need them: gVisor implements its devices
-// itself and refuses device nodes on this mount, and with --allow-suid it
-// applies setuid bits in the guest itself.
-func mountOverlay(lower, upper, work, target string, userxattr bool) error {
-	for _, p := range []string{lower, upper, work} {
+// mountOverlay mounts an overlay file system at target. The lower folders
+// come with the lowest first. flags and extra are more mount flags and
+// options; extra can be empty.
+//
+// The mount has no device nodes and no setuid programs on the host side
+// (nodev, nosuid), so that the host never uses a device node or a setuid
+// bit that the guest made there. The guest does not need them: gVisor
+// implements its devices itself and refuses device nodes on this mount, and
+// with --allow-suid it applies setuid bits in the guest itself.
+//
+// The kernel gets the lower folders as open file descriptors: the mount
+// options have a limit of one page, and the paths of many folders are
+// longer than that.
+func mountOverlay(lowers []string, upper, work, target string, userxattr bool, flags uintptr, extra string) error {
+	for _, p := range []string{upper, work} {
 		if strings.ContainsAny(p, ",:\\") {
 			return fmt.Errorf("overlayfs cannot use the path %q", p)
 		}
 	}
-	opts := "lowerdir=" + lower + ",upperdir=" + upper + ",workdir=" + work
+	if len(lowers) == 0 || len(lowers) > vmmconf.MaxLowerDirs {
+		return fmt.Errorf("overlayfs with %d lower folders; the limit is 1 to %d", len(lowers), vmmconf.MaxLowerDirs)
+	}
+	// overlayfs wants the topmost folder first.
+	names := make([]string, 0, len(lowers))
+	for i := len(lowers) - 1; i >= 0; i-- {
+		fd, err := unix.Open(lowers[i], unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return &os.PathError{Op: "open", Path: lowers[i], Err: err}
+		}
+		defer unix.Close(fd)
+		names = append(names, "/proc/self/fd/"+strconv.Itoa(fd))
+	}
+	opts := "lowerdir=" + strings.Join(names, ":") + ",upperdir=" + upper + ",workdir=" + work
 	if userxattr {
 		opts += ",userxattr"
 	}
-	if err := unix.Mount("overlay", target, "overlay", unix.MS_NODEV|unix.MS_NOSUID, opts); err != nil {
+	if extra != "" {
+		opts += "," + extra
+	}
+	if err := unix.Mount("overlay", target, "overlay", unix.MS_NODEV|unix.MS_NOSUID|flags, opts); err != nil {
 		return fmt.Errorf("mount overlayfs at %s: %w", target, err)
 	}
 	return nil

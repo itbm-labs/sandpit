@@ -68,8 +68,9 @@ func (m *manager) reuseAsk(e *entry, req *bool) *Error {
 	return nil
 }
 
-// agentCommand returns the command of the agent session.
-func (sb *Sandbox) agentCommand(ag agentState) []string {
+// startCommand returns the command of the agent session with no arguments of
+// the user.
+func (sb *Sandbox) startCommand(ag agentState) []string {
 	cmd := ag.Command
 	if sb.Ask {
 		if a, ok := sb.adapter(nil); ok {
@@ -78,5 +79,10 @@ func (sb *Sandbox) agentCommand(ag agentState) []string {
 			cmd = a.WithAsk().Command
 		}
 	}
-	return append(slices.Clone(cmd), sb.AgentArgs...)
+	return slices.Clone(cmd)
+}
+
+// agentCommand returns the command of the agent session.
+func (sb *Sandbox) agentCommand(ag agentState) []string {
+	return append(sb.startCommand(ag), sb.AgentArgs...)
 }

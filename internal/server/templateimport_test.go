@@ -236,7 +236,7 @@ func TestTemplateImportHooks(t *testing.T) {
 	})
 
 	// The values of the settings file.
-	file := "templates:\n  base_image: registry.example/base:2\nagents:\n  claude: registry.example/claude:2\n"
+	file := "templates:\n  base_image: registry.example/base:2\nagents:\n  claude: registry.example/claude:2\n  codex: {version: latest}\n"
 	if err := os.WriteFile(h.paths.SettingsFile(), []byte(file), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -246,7 +246,7 @@ func TestTemplateImportHooks(t *testing.T) {
 	var got api.DaemonSettings
 	h.expect(http.StatusOK, "GET", "/v1/system/settings", nil, &got)
 	if got.TemplatesBaseImage == nil || *got.TemplatesBaseImage != "registry.example/base:2" ||
-		got.Agents == nil || (*got.Agents)["claude"] != "registry.example/claude:2" {
+		got.Agents == nil || len(*got.Agents) != 1 || (*got.Agents)["claude"] != "registry.example/claude:2" {
 		t.Errorf("settings %+v", got)
 	}
 }

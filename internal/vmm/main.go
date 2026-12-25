@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/itbm-labs/sandpit/internal/diskspace"
 	"github.com/itbm-labs/sandpit/internal/ownership"
 	"github.com/itbm-labs/sandpit/internal/vmm/openvmm"
+	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
 	"github.com/itbm-labs/sandpit/internal/vmm/vz"
 )
 
@@ -23,6 +25,10 @@ Commands:
                                       (Windows)
   unpack --dst <dir> --plan <json> -- <layer>...
                                       unpack image layers with guest owners
+  unpack-stack                        read a list of folders and layers as
+                                      JSON on standard input, and unpack the
+                                      layers into the folders, each above
+                                      the ones before it
   rm -- <dir>...                      remove sandbox folders
   du -- <dir>                         print the bytes that a folder uses on
                                       the disk
@@ -87,6 +93,8 @@ func main(args []string) int {
 		return openvmm.Main(args[1:])
 	case "unpack":
 		return runUnpack(args[1:])
+	case "unpack-stack":
+		return runUnpackStack(args[1:])
 	case "rm":
 		return runRemove(args[1:])
 	case "du":
@@ -116,8 +124,12 @@ func main(args []string) int {
 	}
 }
 
-// fail prints an error and returns exit code 1.
+// fail prints an error and returns the exit code: vmmconf.ExitDiskFull for
+// a disk with no free space, else 1.
 func fail(err error) int {
 	fmt.Fprintln(os.Stderr, "sandpit-vmm:", err)
+	if diskspace.IsFull(err) {
+		return vmmconf.ExitDiskFull
+	}
 	return 1
 }

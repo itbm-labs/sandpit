@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,6 +62,10 @@ type MoveOptions struct {
 	Workspace string
 	// DropMounts leaves out the extra mounts of the sandbox.
 	DropMounts bool
+	// AllowSensitive accepts a workspace or a mount on the target that is
+	// the home folder of the user, that holds it, or that has keys or
+	// logins.
+	AllowSensitive bool
 	// Backend is the backend of the sandbox on the target.
 	Backend string
 	// Keep keeps the source sandbox. It stays stopped.
@@ -222,6 +227,10 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 	if dstID == "" {
 		return nil, errors.New("the target daemon does not tell its ID, so Move cannot make sure that it is another daemon; update Sandpit on the target host")
 	}
+	if !slices.Contains(moveValue(dstInfo.Features), api.FeatureSensitiveFolders) {
+		// An old target has no check, and it refuses the field.
+		m.o.AllowSensitive = false
+	}
 	if id := moveValue(srcInfo.DaemonId); id != "" && id == dstID {
 		return nil, fmt.Errorf("cannot move sandbox %s: %w", cleanText(m.name, maxMoveName), ErrSameDaemon)
 	}
@@ -244,6 +253,8 @@ func (m *mover) run(ctx context.Context) (*MoveResult, error) {
 		Workspace:  ptrIfSet(m.o.Workspace),
 		Backend:    ptrIfSet(m.o.Backend),
 		DropMounts: ptrIfTrue(m.o.DropMounts),
+
+		AllowSensitiveFolders: ptrIfTrue(m.o.AllowSensitive),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("target daemon: %w", err)
@@ -333,6 +344,8 @@ func (m *mover) copy(ctx context.Context, plan *api.SandboxImportPlan, start boo
 		Backend:    plan.Backend,
 		DropMounts: m.o.DropMounts,
 		Start:      start,
+
+		AllowSensitive: m.o.AllowSensitive,
 	})
 	total, rerr := body.stop()
 	rc.Close()

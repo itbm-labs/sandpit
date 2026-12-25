@@ -46,7 +46,8 @@ decisions, the changes of review mode and the approvals. See
 - **Logins stay on the host.** Claude Code, Codex and Gemini CLI can use
   your account in place of an API key. The daemon keeps the OAuth tokens
   on the host and refreshes them there. The agent gets only placeholder
-  tokens.
+  tokens. For Gemini CLI, Google accepts only an account with a Gemini Code
+  Assist Standard or Enterprise licence.
 - **SSH keys stay on the host.** SSH agent forwarding is off by default.
   When you turn it on, the sandbox sees only the keys that you select, and
   each signature waits for your approval.
@@ -75,8 +76,8 @@ first one is the next item of the [roadmap](ROADMAP.md). It will have:
   OpenRouter, and Amazon Bedrock with AWS SigV4), and custom secrets for the
   hosts that you give,
 - OAuth logins for Claude Code (a Claude account), Codex (a ChatGPT
-  account) and Gemini CLI (a Google account), on the host or in the
-  sandbox,
+  account) and Gemini CLI (a Google account with a Gemini Code Assist
+  Standard or Enterprise licence), on the host or in the sandbox,
 - SSH agent forwarding, with a key filter and an approval for each
   signature,
 - direct-mount, mountless, clone and review workspaces, and the replay of
@@ -169,27 +170,25 @@ from source:
    $ sudo make install
    ```
 
-3. Install the `uidmap` package and gVisor `runsc`. See
+3. Install gVisor `runsc`. See
    [Install gVisor runsc](docs/install.md#install-gvisor-runsc).
-4. On Ubuntu 23.10 and later, install the AppArmor profile, and change its
-   path of `sandpitd` to `/usr/local/bin/sandpitd`. Without the profile,
-   Ubuntu does not let the daemon start a sandbox. See
-   [AppArmor on Ubuntu](docs/install.md#apparmor-on-ubuntu).
-5. Start the daemon:
+4. Prepare your computer. Setup starts the daemon, shows the command that
+   corrects each problem of the host, for example the AppArmor profile on
+   Ubuntu, and offers to run it. It also imports your API keys, and shows
+   the command that starts your agent:
 
    ```console
-   $ systemctl --user daemon-reload
-   $ systemctl --user enable --now sandpitd
+   $ sandpit setup
    ```
 
-6. Check the host. `sandpit doctor` gives a hint for each problem, for
+5. Check the host. `sandpit doctor` gives a hint for each problem, for
    example when your user has no subordinate IDs:
 
    ```console
    $ sandpit doctor
    ```
 
-7. Optional: build the desktop app. It needs Node.js and npm, and the
+6. Optional: build the desktop app. It needs Node.js and npm, and the
    development files of GTK 4 and WebKitGTK 6.0. The app is
    `bin/sandpit-desktop`:
 
@@ -202,9 +201,10 @@ A source build has no files of the libkrun backend, so it uses gVisor. To
 use microVMs, build the guest files too. See
 [Install from source](docs/install.md#install-from-source).
 
-The first release will have `.deb` and `.rpm` packages and tarballs, with
-gVisor `runsc` and the files of the libkrun backend in the packages. See
-[Install from a package](docs/install.md#install-from-a-package).
+The first release will have an installer script, `.deb` and `.rpm` packages
+and tarballs, with gVisor `runsc` and the files of the libkrun backend. One
+command will then install Sandpit and start `sandpit setup`. See
+[Install with one command](docs/install.md#install-with-one-command).
 
 ## A first session
 
@@ -218,20 +218,22 @@ $ sandpit stop claude-my-app
 ```
 
 1. `sandpit secret set anthropic` puts your Anthropic API key in the host
-   keychain.
+   keychain. You do not need this step when `sandpit setup` imported the key.
 2. `sandpit run claude` makes the sandbox `claude-my-app` for this folder,
    starts Claude Code in it, and attaches your terminal. The sandbox sees
-   `~/src/my-app` at the same path. The first run builds the Claude Code
-   template on your computer, which can take some minutes. The agent
-   templates are not published: Sandpit builds each one once for each
-   version, from the published base template `ghcr.io/itbm-labs/sandpit/base:1`. The
-   first run also downloads the base template: 1.47 GB for x86-64. See
-   [docs/templates.md](docs/templates.md#agent-templates-on-first-use).
+   `~/src/my-app` at the same path. The first run makes the Claude Code
+   template on your computer. The agent templates are not published: Sandpit
+   makes each one once for each version, from a published base template and
+   the packages of the vendor. For Claude Code on x86-64, the first run
+   downloads about 440 MB. The sandbox has its own private Docker Engine,
+   Git, GitHub CLI, Python and Node.js. For other base templates, see
+   [docs/templates.md](docs/templates.md#base-templates).
 3. `sandpit policy log --follow` shows each connection that the sandbox
    opens, and the decision.
 4. `sandpit policy allow network` lets the sandbox reach one more host.
 5. `sandpit stop` stops the sandbox. Its disk stays. The next
-   `sandpit run claude` in the same folder uses the same sandbox again.
+   `sandpit run claude` in the same folder uses the same sandbox again. Add
+   `--continue` to go on with the last conversation of the agent.
 
 To use your Claude account in place of an API key, log in on the host in
 place of step 1:
@@ -242,6 +244,13 @@ $ sandpit secret login anthropic       # opens the sign-in page in your browser
 
 The tokens stay on the host. See
 [OAuth logins](docs/credentials.md#oauth-logins).
+
+To give the agent one task with no terminal, for example in a script, use
+`--prompt`:
+
+```console
+$ sandpit run claude --prompt "fix the failing test"
+```
 
 To examine the changes of the agent before they reach your files, start
 the sandbox in review mode:
@@ -261,7 +270,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Install](docs/install.md) | Requirements, packages, build from source, the daemon service, macOS and Windows. |
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
 | [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, kits, the daemon, the gateway, remote daemons and the other parts of Sandpit. |
-| [Agents](docs/agents.md) | The built-in agents: their vendors, licences and logins, one prompt with no terminal, and old sessions. Add an agent of your own with one YAML file. |
+| [Agents](docs/agents.md) | The built-in agents: their vendors, licences and logins. Start an agent, give it a task, continue a conversation, and share your own instructions and skills. Add an agent of your own with one YAML file. |
 | [Local models](docs/local-models.md) | Use an agent with a model on your computer: Ollama, LM Studio, llama.cpp, vLLM, each other compatible server, and OpenRouter. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
@@ -272,7 +281,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Environment files](docs/environment-files.md) | `sandpit.yaml`: the sandboxes of a project, `sandpit env up` and `sandpit env down`. |
 | [Published ports](docs/ports.md) | Make a server in a sandbox available on the host. |
 | [Display](docs/display.md) | Give a sandbox a virtual screen and see it in a VNC viewer. |
-| [Templates](docs/templates.md) | The base template, the agent templates, custom templates, saved templates, the registry mirror and the labels. |
+| [Templates](docs/templates.md) | The base templates, the agent templates, custom templates, saved templates, the registry mirror and the labels. |
 | [Kits](docs/kits.md) | Make a sandbox from kits, build a kit, grants and approvals, capability types and the conformance suites. |
 | [MCP servers](docs/mcp.md) | The MCP gateway, remote and local MCP servers, OAuth logins and `sandpit mcp serve`. |
 | [Remote daemons](docs/remote.md) | Use a daemon on another computer over SSH or TLS, tokens and scopes, and move a sandbox. |

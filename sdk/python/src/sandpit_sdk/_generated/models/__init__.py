@@ -8,6 +8,7 @@ from .agent_info_source import AgentInfoSource
 from .agent_install import AgentInstall
 from .agent_install_user import AgentInstallUser
 from .agent_session import AgentSession
+from .agent_update import AgentUpdate
 from .approval import Approval
 from .approval_answer import ApprovalAnswer
 from .approval_answer_decision import ApprovalAnswerDecision
@@ -38,11 +39,14 @@ from .clone_branch import CloneBranch
 from .clone_diff import CloneDiff
 from .clone_info import CloneInfo
 from .copied_files import CopiedFiles
+from .credential_sandbox import CredentialSandbox
+from .credential_sandbox_restart import CredentialSandboxRestart
 from .custom_secret_spec import CustomSecretSpec
 from .daemon_settings import DaemonSettings
 from .daemon_settings_agents import DaemonSettingsAgents
 from .daemon_settings_ports_auto_publish import DaemonSettingsPortsAutoPublish
 from .daemon_settings_update import DaemonSettingsUpdate
+from .daemon_settings_update_agent_config import DaemonSettingsUpdateAgentConfig
 from .disk_usage import DiskUsage
 from .display_size import DisplaySize
 from .download import Download
@@ -102,6 +106,8 @@ from .kit_selection_selected_item import KitSelectionSelectedItem
 from .kit_selection_skipped_item import KitSelectionSkippedItem
 from .kit_widening import KitWidening
 from .listening_port import ListeningPort
+from .log_level import LogLevel
+from .log_level_settings import LogLevelSettings
 from .login_code import LoginCode
 from .mcp_auth import McpAuth
 from .mcp_auth_kind import McpAuthKind
@@ -233,6 +239,12 @@ from .secret_value import SecretValue
 from .secret_verification import SecretVerification
 from .secret_verification_result import SecretVerificationResult
 from .service import Service
+from .setting import Setting
+from .setting_source import SettingSource
+from .setting_value import SettingValue
+from .settings_change import SettingsChange
+from .settings_change_result import SettingsChangeResult
+from .settings_list import SettingsList
 from .shutdown_result import ShutdownResult
 from .shutdown_result_status import ShutdownResultStatus
 from .ssh_agent_config import SSHAgentConfig
@@ -252,6 +264,7 @@ from .template_pull import TemplatePull
 from .template_push import TemplatePush
 from .template_ref import TemplateRef
 from .template_save import TemplateSave
+from .template_share import TemplateShare
 from .tls_client_bundle import TLSClientBundle
 from .tls_client_bundle_format import TLSClientBundleFormat
 from .tls_client_create import TLSClientCreate
@@ -276,6 +289,7 @@ __all__ = (
     "AgentInstall",
     "AgentInstallUser",
     "AgentSession",
+    "AgentUpdate",
     "Approval",
     "ApprovalAnswer",
     "ApprovalAnswerDecision",
@@ -306,11 +320,14 @@ __all__ = (
     "CloneDiff",
     "CloneInfo",
     "CopiedFiles",
+    "CredentialSandbox",
+    "CredentialSandboxRestart",
     "CustomSecretSpec",
     "DaemonSettings",
     "DaemonSettingsAgents",
     "DaemonSettingsPortsAutoPublish",
     "DaemonSettingsUpdate",
+    "DaemonSettingsUpdateAgentConfig",
     "DiskUsage",
     "DisplaySize",
     "Download",
@@ -371,6 +388,8 @@ __all__ = (
     "KitWidening",
     "ListeningPort",
     "LoginCode",
+    "LogLevel",
+    "LogLevelSettings",
     "McpAuth",
     "McpAuthKind",
     "McpForward",
@@ -501,6 +520,12 @@ __all__ = (
     "SecretVerification",
     "SecretVerificationResult",
     "Service",
+    "Setting",
+    "SettingsChange",
+    "SettingsChangeResult",
+    "SettingsList",
+    "SettingSource",
+    "SettingValue",
     "ShutdownResult",
     "ShutdownResultStatus",
     "SSHAgentConfig",
@@ -520,6 +545,7 @@ __all__ = (
     "TemplatePush",
     "TemplateRef",
     "TemplateSave",
+    "TemplateShare",
     "TLSClientBundle",
     "TLSClientBundleFormat",
     "TLSClientCreate",

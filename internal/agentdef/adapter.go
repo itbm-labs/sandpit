@@ -67,6 +67,24 @@ func (d *Definition) Adapter(labels map[string]string) agents.Agent {
 	case d.PermissionFlags != nil && len(a.Prompt) > 0:
 		a.Prompt = agents.ReplaceFlags(a.Prompt, promptFlags, newPromptFlags)
 	}
+	if len(d.Resume) > 0 {
+		// The other fields of the adapter of Extends stay: it finds the
+		// conversations of the agent.
+		if a.Resume == nil {
+			a.Resume = &agents.Resume{}
+		}
+		a.Resume.Args = d.Resume
+	}
+	if a.Resume != nil {
+		switch {
+		case len(d.Prompt) > 0:
+			// The file does not tell how its own prompt command goes on
+			// with a conversation.
+			a.Resume.Prompt = nil
+		case d.PermissionFlags != nil && len(a.Resume.Prompt) > 0:
+			a.Resume.Prompt = agents.ReplaceFlags(a.Resume.Prompt, promptFlags, newPromptFlags)
+		}
+	}
 	a.PermissionFlags, a.PromptPermissionFlags = newFlags, nil
 	if !slices.Equal(newFlags, newPromptFlags) {
 		a.PromptPermissionFlags = newPromptFlags

@@ -7,18 +7,18 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # The Antigravity CLI has no npm package. The build downloads the release
 # archive from the download host of Google and checks its SHA-512. The
 # Antigravity CLI is not open-source software, so never publish this image.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -36,6 +36,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The command "agy". It trusts the workspace folder and selects the API key as
 # the login when the sandbox has one. The comments of the script explain the
 # details.
+RUN install -d -m 0755 /usr/local/bin
 COPY --chmod=0755 agy /usr/local/bin/agy
 
 # The program goes to /usr/local/lib, because the command "agy" is the
@@ -64,6 +65,7 @@ RUN set -eux; \
 # user opens the login page, so its host is not in the rules. The telemetry
 # host is not in the rules.
 LABEL io.sandpit.agent.name="antigravity" \
+      io.sandpit.agent.version="${ANTIGRAVITY_CLI_VERSION}" \
       io.sandpit.agent.command='["agy","--dangerously-skip-permissions"]' \
       io.sandpit.agent.services='["google","github"]' \
       io.sandpit.agent.rules='["generativelanguage.googleapis.com:443","oauth2.googleapis.com:443","cloudcode-pa.googleapis.com:443","daily-cloudcode-pa.googleapis.com:443"]' \

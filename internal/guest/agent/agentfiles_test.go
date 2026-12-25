@@ -92,9 +92,9 @@ func TestMergeAgentFile(t *testing.T) {
 		{name: "data after the object", exists: true, file: plain, old: `{} {}`, err: errAgentFileNotJSON},
 		{name: "null file", exists: true, file: plain, old: `null`, err: errAgentFileNotJSON},
 		{name: "old file too large", exists: true, file: plain,
-			old: `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileSize) + `"}`, err: errAgentFileTooLarge},
+			old: `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileData) + `"}`, err: errAgentFileTooLarge},
 		{name: "merged file too large", exists: true, file: plain,
-			old: `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileSize-20) + `"}`, err: errAgentFileMerged},
+			old: `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileData-20) + `"}`, err: errAgentFileMerged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, res, err := mergeAgentFile([]byte(tc.old), tc.exists, tc.file)
@@ -325,12 +325,12 @@ func TestWriteAgentFileLinks(t *testing.T) {
 	}
 }
 
-// A file of more than MaxAgentFileSize bytes, and a file that is not a JSON
+// A file of more than MaxAgentFileData bytes, and a file that is not a JSON
 // object, stay as they are.
 func TestWriteAgentFileOversize(t *testing.T) {
 	home, uid, gid := homeForTest(t)
 	p := filepath.Join(home, "big.json")
-	big := `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileSize) + `"}`
+	big := `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileData) + `"}`
 	writeTestFile(t, p, big, 0o600)
 	if err := os.Chown(p, uid, gid); err != nil {
 		t.Fatal(err)
@@ -342,7 +342,7 @@ func TestWriteAgentFileOversize(t *testing.T) {
 	if readTestFile(t, p) != big {
 		t.Error("the large file changed")
 	}
-	near := `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileSize-12) + `"}`
+	near := `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileData-12) + `"}`
 	writeTestFile(t, p, near, 0o600)
 	if _, err := writeAgentFile(home, uid, gid, f); !errors.Is(err, errAgentFileMerged) {
 		t.Fatalf("merged oversize: %v", err)
@@ -535,7 +535,7 @@ func FuzzMergeAgentFile(f *testing.F) {
 		default:
 			t.Fatalf("result %d", res)
 		}
-		if len(out) > guestproto.MaxAgentFileSize {
+		if len(out) > guestproto.MaxAgentFileData {
 			t.Fatalf("merged file of %d bytes", len(out))
 		}
 		members, err := decodeJSONObject(out)
@@ -671,7 +671,7 @@ func TestMergeAgentFileUnder(t *testing.T) {
 			old: `{"k":"user"}`},
 		{name: "not JSON", exists: true, file: mcp, old: `{`, err: errAgentFileNotJSON},
 		{name: "merged file too large", exists: true, file: mcp,
-			old: `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileSize-60) + `"}`, err: errAgentFileMerged},
+			old: `{"x":"` + strings.Repeat("x", guestproto.MaxAgentFileData-60) + `"}`, err: errAgentFileMerged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.file.Validate(); err != nil {
@@ -815,9 +815,9 @@ func TestMergeAgentFileTOML(t *testing.T) {
 			old: tomlBlockBegin + "\nx = 1\n" + tomlBlockEnd + "\n", err: errAgentFileBlock},
 		{name: "key line after the block", exists: true, file: add, old: oldBlock + "\n# c\nx = 1\n", err: errAgentFileTail},
 		{name: "old file too large", exists: true, file: add,
-			old: "# " + strings.Repeat("x", guestproto.MaxAgentFileSize) + "\n", err: errAgentFileTooLarge},
+			old: "# " + strings.Repeat("x", guestproto.MaxAgentFileData) + "\n", err: errAgentFileTooLarge},
 		{name: "merged file too large", exists: true, file: add,
-			old: "# " + strings.Repeat("x", guestproto.MaxAgentFileSize-100) + "\n", err: errAgentFileMerged},
+			old: "# " + strings.Repeat("x", guestproto.MaxAgentFileData-100) + "\n", err: errAgentFileMerged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.file.Validate(); err != nil {
@@ -1110,7 +1110,7 @@ func FuzzMergeAgentFileUnder(f *testing.F) {
 			}
 			return
 		}
-		if len(m.out) > guestproto.MaxAgentFileSize {
+		if len(m.out) > guestproto.MaxAgentFileData {
 			t.Fatalf("merged file of %d bytes", len(m.out))
 		}
 		members, err := decodeJSONObject(m.out)
@@ -1235,7 +1235,7 @@ func FuzzTOMLTableGuard(f *testing.F) {
 			}
 			return
 		}
-		if len(m.out) > guestproto.MaxAgentFileSize {
+		if len(m.out) > guestproto.MaxAgentFileData {
 			t.Fatalf("merged file of %d bytes", len(m.out))
 		}
 		oldLines, _, err := scanTOML(string(old))

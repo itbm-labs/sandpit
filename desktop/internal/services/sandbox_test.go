@@ -264,6 +264,45 @@ func TestSandboxRemoveWithWorktree(t *testing.T) {
 	}
 }
 
+// TestCreateSensitiveFolder checks that the user accepts a folder with
+// private data in a native dialog, and that the front end cannot.
+func TestCreateSensitiveFolder(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	home := t.TempDir()
+	e.srv.SensitiveFolders = map[string]string{home: "the workspace is your \x1bhome folder"}
+	req := api.SandboxCreate{Agent: "claude", Workspace: &home, AllowSensitiveFolders: ptr(true)}
+
+	_, err := e.set.Sandbox.Create(ctx, req)
+	if errCode(err) != CodeForbidden || AsError(err).Hint != sensitiveHint {
+		t.Errorf("Create after the answer no = %v", err)
+	}
+	if e.dialogs.confirms() != 1 || !strings.HasPrefix(e.dialogs.messages[0], "The workspace is your  home folder.\n\n") {
+		t.Errorf("dialogs %q", e.dialogs.messages)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 1 {
+		t.Errorf("%d create requests, want 1", n)
+	}
+
+	e.dialogs.answer = true
+	op, err := e.set.Sandbox.Create(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.set.Sandbox.Wait(ctx, op.Id); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(e.srv.RequestsTo("POST", "/v1/sandboxes")); n != 3 || e.dialogs.confirms() != 2 {
+		t.Errorf("%d create requests and %d dialogs, want 3 and 2", n, e.dialogs.confirms())
+	}
+
+	// A usual folder needs no answer.
+	ws := t.TempDir()
+	if _, err := e.set.Sandbox.Create(ctx, api.SandboxCreate{Agent: "claude", Workspace: &ws}); err != nil || e.dialogs.confirms() != 2 {
+		t.Errorf("Create = %v with %d dialogs", err, e.dialogs.confirms())
+	}
+}
+
 func TestSandboxPorts(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()

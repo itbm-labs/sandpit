@@ -42,9 +42,10 @@ You need these items:
 - A template with a VNC X server. The guest agent looks for TigerVNC
   `Xvnc` at `/usr/bin/Xvnc`, `/usr/bin/Xtigervnc` or `/usr/local/bin/Xvnc`.
   It also accepts `Xvfb` together with `x11vnc` in `/usr/bin` or
-  `/usr/local/bin`. The base template of Sandpit, and the agent templates
-  that are based on it, have TigerVNC, Openbox, `xauth`,
-  `x11-xserver-utils`, `x11-apps`, `xdotool` and the DejaVu fonts.
+  `/usr/local/bin`. The [base template](templates.md#base-templates) `full`
+  has TigerVNC, Openbox, `xauth`, `x11-xserver-utils`, `x11-apps`, `xdotool`
+  and the DejaVu fonts. With `--display` and no `--template`, the sandbox uses this
+  base template. It is a larger download than the default one.
 - A VNC viewer on this computer, for example TigerVNC Viewer or Remmina.
   On macOS, Screen Sharing is a VNC viewer.
 
@@ -224,8 +225,9 @@ Risks that stay:
 | --- | --- |
 | `sandbox NAME has no display` (`display_off`) | The display is fixed at create. Make a new sandbox with `--display`. |
 | `sandbox NAME is not running` | Start the sandbox with `sandpit start NAME`. |
-| Windows have no title bar | The template has no Openbox. Install `openbox` in the template, or use a template that is based on the base template of Sandpit. Then stop and start the sandbox. |
-| The state is `failed` | The template has no VNC X server, or the server does not start. Read its log in the sandbox: `sandpit exec NAME -- cat /var/log/sandpit-display.log`. Install TigerVNC in the template, or use a template that is based on the base template of Sandpit. |
+| Windows have no title bar | The template has no Openbox. Install `openbox` in the template, or use a template that is based on the base template `full`. Then stop and start the sandbox. |
+| The state is `failed` | The template has no VNC X server, or the server does not start. Read its log in the sandbox: `sandpit exec NAME -- cat /var/log/sandpit-display.log`. Install TigerVNC in the template, or use a template that is based on the base template `full` (`ghcr.io/itbm-labs/sandpit/base:1`). |
+| `the base template slim has no display` | `--template slim` and `--template docker` have no VNC X server. Use `--template full`, or no `--template`. |
 | `the guest agent of sandbox NAME has no display` | The guest agent of the sandbox is old. Stop and start the sandbox. |
 | `the organisation policy does not allow a display` (`org_locked`) | Make the sandbox without a display, or ask your administrator. |
 | `too_many_requests` | Close a viewer. A sandbox has at most 4 viewers. |

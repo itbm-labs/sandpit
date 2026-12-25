@@ -49,6 +49,12 @@ func ReviewTar(ctx context.Context, upper string, paths []string, userXattr bool
 	return errUnsupported
 }
 
+// isWhiteoutFile tells if fi is a whiteout. Only Linux makes them.
+func isWhiteoutFile(os.FileInfo) bool { return false }
+
+// isOpaqueFolder tells if the folder p of r is opaque.
+func isOpaqueFolder(*os.Root, string) (bool, error) { return false, errUnsupported }
+
 // Prune removes entries of an upper layer before the mount. It works only
 // on Linux.
 func Prune(upper string, lowerFD int, list []guestproto.ReviewPrune, userXattr bool) (int, error) {

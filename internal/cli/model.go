@@ -112,18 +112,20 @@ func modelRequest(cmd *cobra.Command, f *modelFlags, req *api.SandboxCreate) err
 	return nil
 }
 
-// checkModel asks the daemon for the model server of a create, before a build
-// that can take some minutes. An older daemon does not have the call: that is
-// an error only when the request has a model server.
-func (a *app) checkModel(ctx context.Context, c *client.Client, req api.SandboxCreate) error {
-	_, err := c.CheckModel(ctx, api.ModelCheck{Agent: req.Agent, Model: req.Model})
+// checkModel asks the daemon for the model server of a create, before the
+// daemon makes a template, which can take some minutes. used tells that the
+// agent uses a model server, of the request or of the settings. An older
+// daemon does not have the call: that is an error only when the request has a
+// model server.
+func (a *app) checkModel(ctx context.Context, c *client.Client, req api.SandboxCreate) (used bool, err error) {
+	got, err := c.CheckModel(ctx, api.ModelCheck{Agent: req.Agent, Model: req.Model})
 	if client.IsUnknownCall(err) {
 		if req.Model == nil {
-			return nil
+			return false, nil
 		}
-		return a.oldModelErr("model")
+		return false, a.oldModelErr("model")
 	}
-	return err
+	return err == nil && got.Model != nil, err
 }
 
 // oldModelErr is the error of an older daemon that does not know the field f
@@ -145,13 +147,11 @@ func (a *app) reuseModel(ctx context.Context, c *client.Client, sb *api.Sandbox,
 	if err != nil {
 		return nil, err
 	}
-	if op, err = a.waitOp(ctx, c, op.Id, "create"); err != nil {
+	if _, err = a.waitOp(ctx, c, op.Id, "create"); err != nil {
 		return nil, err
 	}
-	if op.Sandbox == nil {
-		return sb, nil
-	}
-	return op.Sandbox, nil
+	// The sandbox of the operation does not tell the agent arguments.
+	return c.GetSandbox(ctx, sb.Name)
 }
 
 // warnModel tells when the model server of a sandbox that exists does not

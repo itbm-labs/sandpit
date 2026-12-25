@@ -3,7 +3,9 @@
 # of the agents. Sandpit copies the client IDs, the endpoints, the
 # authorize parameters, the redirect forms and the names of the agent files
 # from the pinned agent versions (see internal/oauth/provider.go and
-# internal/agents/oauth.go). A new agent version can change them.
+# internal/agents/oauth.go). A new agent version can change them. The script
+# also checks the keys of the files for the first start of an agent
+# (internal/agents/setup.go).
 #
 # Usage:
 #   scripts/oauth-drift.sh [--latest] [AGENT[@VERSION]]...
@@ -26,9 +28,12 @@
 # the source. Then these checks look only for the strings of the code, and
 # the script shows a warning for each one.
 #
+# The script also reads the list of the login scopes of each agent, and
+# finds a scope that Sandpit does not know.
+#
 # The exit code is 0 when the packages have all values, 1 when a value is
-# missing or a download fails, and 2 for a usage error. A warning does not
-# change the exit code.
+# missing, a scope is new or a download fails, and 2 for a usage error. A
+# warning does not change the exit code.
 #
 # Environment:
 #   NPM      the npm command (default: npm)
@@ -56,7 +61,7 @@ usage() {
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 # The Go files that have the values.
-GO_SOURCES="$ROOT/internal/oauth/provider.go $ROOT/internal/oauth/wire.go $ROOT/internal/oauth/jwt.go $ROOT/internal/agents/oauth.go"
+GO_SOURCES="$ROOT/internal/oauth/provider.go $ROOT/internal/oauth/wire.go $ROOT/internal/oauth/jwt.go $ROOT/internal/agents/oauth.go $ROOT/internal/agents/setup.go"
 
 LATEST=0
 AGENTS=""
@@ -85,6 +90,7 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/oauth-drift.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT INT TERM
 
 MISSING=0
+EXTRA=0
 WARNED=0
 PKGDIR=""
 HAS_SOURCE=1
@@ -193,6 +199,30 @@ code() {
 	warn "no source, found only the strings of: $pattern"
 }
 
+# extra SCOPE reports a scope that Sandpit does not know.
+extra() {
+	echo "  new scope in the package: $1 (add it to the provider in internal/oauth/provider.go, or to this script when no login asks for it)"
+	EXTRA=$((EXTRA + 1))
+}
+
+# only_scopes KNOWN... reads the scopes of the package from the file
+# $WORK/scopes, one on each line, and reports each one that is not in
+# KNOWN. An empty file tells that the package has the list in a form that
+# the script cannot read: that is a missing value.
+only_scopes() {
+	if [ ! -s "$WORK/scopes" ]; then
+		echo "  missing in the package: the list of the scopes"
+		MISSING=$((MISSING + 1))
+		return 0
+	fi
+	while IFS= read -r scope; do
+		for known in "$@"; do
+			[ "$scope" != "$known" ] || continue 2
+		done
+		extra "$scope"
+	done <"$WORK/scopes"
+}
+
 # check_claude_code checks the values of Claude Code (provider anthropic).
 check_claude_code() {
 	# The source has the authorize URL as a quoted JavaScript string.
@@ -216,10 +246,22 @@ check_claude_code() {
 	need F go 'orgUUID'
 	need F go 'login_method'
 	code 'searchParams\.append\("code","true"\)'
-	for s in org:create_api_key user:profile user:inference user:sessions:claude_code \
-		user:mcp_servers user:file_upload user:plugins user:privacy_consents:write; do
+	set -- org:create_api_key user:profile user:inference user:sessions:claude_code \
+		user:mcp_servers user:file_upload user:plugins user:privacy_consents:write \
+		org:desktop_config user:projects:read user:projects:write
+	for s in "$@"; do
 		need F go "$s"
 	done
+	# Each quoted text of the source with the form of a scope. The other
+	# known scopes are not in the scope list of a login: they are scopes of
+	# other tokens.
+	if [ "$HAS_SOURCE" = 1 ]; then
+		{ grep -r -a -h -o -E -e '"(org|user):[a-z][a-z0-9_]*(:[a-z0-9_]+)*"' "$PKGDIR" || true; } |
+			tr -d '"' | sort -u >"$WORK/scopes"
+		only_scopes "$@" user:design:read user:design:write user:ccr_inference user:office
+	else
+		warn "no source, new scopes not checked"
+	fi
 	# The redirect: a loopback port on localhost, and a server on
 	# 127.0.0.1, which the redirect forward of the daemon reaches.
 	code 'http://localhost:\$\{[A-Za-z0-9_$]+\}/callback' http://localhost: /callback
@@ -231,6 +273,11 @@ check_claude_code() {
 	need F go '.credentials.json'
 	need F go 'claudeAiOauth'
 	need F go 'oauthAccount'
+	# The keys for the first start.
+	need F go 'hasCompletedOnboarding'
+	need F go 'hasTrustDialogAccepted'
+	need F go 'customApiKeyResponses'
+	need F go 'skipDangerousModePermissionPrompt'
 }
 
 # check_codex checks the values of Codex (provider openai).
@@ -246,8 +293,16 @@ check_codex() {
 	need F go 'originator'
 	need F go 'codex_cli_rs'
 	need F go 'allowed_workspace_id'
-	need F - 'openid profile email offline_access api.connectors.read api.connectors.invoke'
+	# Codex has the scope list as one string. The next string of the binary
+	# can follow with no space, so a space and a letter after the list are
+	# a new scope.
+	scopes='openid profile email offline_access api.connectors.read api.connectors.invoke'
+	need F - "$scopes"
 	need F go 'api.connectors.invoke'
+	{ grep -r -a -h -o -E -e "$scopes [a-z][a-z0-9_.:/-]*" "$PKGDIR" || true; } | sort -u >"$WORK/scopes"
+	while IFS= read -r line; do
+		extra "${line#"$scopes "}"
+	done <"$WORK/scopes"
 	# The redirect: a fixed loopback port on 127.0.0.1.
 	need F - 'http://127.0.0.1:'
 	need F go '/auth/callback'
@@ -270,6 +325,7 @@ check_codex() {
 	need F go 'auth_mode'
 	need F go 'last_refresh'
 	need F go 'OPENAI_API_KEY'
+	need F go 'trust_level'
 	need F - 'BROWSER'
 }
 
@@ -288,10 +344,15 @@ check_gemini() {
 	need F go 'access_type'
 	code 'access_type: "offline"'
 	code 'code_challenge_method: [A-Za-z0-9_$.]*CodeChallengeMethod\.S256'
-	for s in https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email \
-		https://www.googleapis.com/auth/userinfo.profile; do
+	set -- https://www.googleapis.com/auth/cloud-platform https://www.googleapis.com/auth/userinfo.email \
+		https://www.googleapis.com/auth/userinfo.profile
+	for s in "$@"; do
 		need F go "$s"
 	done
+	# The scope list of the login is a JavaScript array.
+	{ grep -r -a -h -A 20 -e '^var OAUTH_SCOPE = \[' "$PKGDIR" || true; } | sed -n '/OAUTH_SCOPE/,/\]/p' |
+		{ grep -o -E -e '"[^"]+"' || true; } | tr -d '"' | sort -u >"$WORK/scopes"
+	only_scopes "$@"
 	# The redirects: a loopback port on 127.0.0.1 for the browser login,
 	# and the page of Google that shows the code for the manual login.
 	# shellcheck disable=SC2016 # A JavaScript template string, not a shell expansion.
@@ -317,6 +378,8 @@ check_gemini() {
 	need F go 'oauth-personal'
 	need F go 'selectedType'
 	need F go 'expiry_date'
+	# The auth type of an API key, for the first start.
+	need F go 'gemini-api-key'
 	need F - 'GEMINI_FORCE_ENCRYPTED_FILE_STORAGE'
 }
 
@@ -345,13 +408,13 @@ for item in $AGENTS; do
 		echo "$agent: $spec"
 		fetch "$spec" "$PKGDIR/linux-x64"
 	fi
-	before=$MISSING
+	before=$((MISSING + EXTRA))
 	case "$agent" in
 	claude-code) check_claude_code ;;
 	codex) check_codex ;;
 	gemini) check_gemini ;;
 	esac
-	if [ "$MISSING" = "$before" ]; then
+	if [ "$((MISSING + EXTRA))" = "$before" ]; then
 		echo "$agent: all values found"
 	fi
 	rm -rf "$PKGDIR"
@@ -359,6 +422,11 @@ done
 
 if [ "$MISSING" -gt 0 ]; then
 	echo "oauth-drift: $MISSING values are missing. Check the OAuth values of the agent in internal/oauth and internal/agents." >&2
+fi
+if [ "$EXTRA" -gt 0 ]; then
+	echo "oauth-drift: $EXTRA scopes are new. A login in a sandbox still works, and the daemon logs the scope." >&2
+fi
+if [ "$((MISSING + EXTRA))" -gt 0 ]; then
 	exit 1
 fi
 if [ "$WARNED" -gt 0 ]; then

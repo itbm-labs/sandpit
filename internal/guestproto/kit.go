@@ -460,6 +460,18 @@ type PortReverse struct {
 	GuestPort uint16 `json:"guest_port"`
 }
 
+// WorkloadCommand returns the command that starts argv as the workload of
+// the kits. With sbx@1 (ImageUser), bash starts it, so that bash reads the
+// file of BASH_ENV first: bash -c with no terminal is not interactive. Then
+// exec gives the process to the workload. A nil KitConfig and an empty
+// command change nothing.
+func (k *KitConfig) WorkloadCommand(argv []string) []string {
+	if k == nil || !k.ImageUser || len(argv) == 0 {
+		return argv
+	}
+	return append([]string{"/bin/bash", "-c", `exec "$@"`, "bash"}, argv...)
+}
+
 // Validate checks a KitConfig:
 //
 //   - The user: valid text of at most 512 bytes.

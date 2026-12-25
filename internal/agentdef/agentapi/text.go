@@ -1,6 +1,9 @@
 package agentapi
 
-import "github.com/itbm-labs/sandpit/pkg/api"
+import (
+	"github.com/itbm-labs/sandpit/pkg/api"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
+)
 
 // The words for an agent in the CLI and in the dashboard.
 
@@ -26,8 +29,15 @@ func TemplateText(ag api.AgentInfo) string {
 		return "from kits"
 	case ag.TemplateReady:
 		return "ready"
-	case ag.OfficialTemplate != nil, ag.Build != nil:
+	case ag.Build != nil, ag.Template != nil && official(*ag.Template):
 		return "build at first use"
 	}
 	return "pull at first use"
+}
+
+// official tells if ref is an official agent template. The daemon makes such
+// a template at the first use of the agent.
+func official(ref string) bool {
+	_, _, ok := officialtemplates.ParseRef(ref)
+	return ok
 }

@@ -347,15 +347,19 @@ func TestSetApprovalsKeepsComments(t *testing.T) {
 	}
 }
 
-// templates.base_image: a registry reference, or empty for the default of
-// the build.
+// templates.base_image: a short name, a registry reference, or empty for
+// the default of the build.
 func TestTemplatesBaseImage(t *testing.T) {
 	for _, tc := range []struct {
 		in, want, err string
 	}{
-		{"", "ghcr.io/itbm-labs/sandpit/base:1", ""},
-		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
-		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
+		{"", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n  base_image: \"\"\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n  base_image: slim\n", "ghcr.io/itbm-labs/sandpit/base:1-slim", ""},
+		{"templates:\n  base_image: docker\n", "ghcr.io/itbm-labs/sandpit/base:1-docker", ""},
+		{"templates:\n  base_image: full\n", "ghcr.io/itbm-labs/sandpit/base:1", ""},
+		{"templates:\n  base_image: docker:latest\n", "docker:latest", ""},
 		{"templates:\n  base_image: registry.example.com/sandpit/base:1\n", "registry.example.com/sandpit/base:1", ""},
 		{"templates:\n  base_image: localhost:5000/base@sha256:" + strings.Repeat("a", 64) + "\n", "localhost:5000/base@sha256:" + strings.Repeat("a", 64), ""},
 		{"templates:\n  base_image: Bad/Name:1\n", "", "templates.base_image: the base image reference \"Bad/Name:1\" is not valid"},
@@ -377,7 +381,7 @@ func TestTemplatesBaseImage(t *testing.T) {
 			t.Errorf("%q: BaseImage = %q, want %q", tc.in, s.BaseImage(), tc.want)
 		}
 	}
-	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1" {
+	if (Settings{}).BaseImage() != "ghcr.io/itbm-labs/sandpit/base:1-docker" {
 		t.Errorf("zero settings: BaseImage = %q", (Settings{}).BaseImage())
 	}
 }
@@ -452,8 +456,8 @@ func TestOAuthMirrorDefaults(t *testing.T) {
 	if !zero.DockerContainerCAEnabled() || !Defaults().DockerContainerCAEnabled() {
 		t.Error("docker_container_ca is not on by default")
 	}
-	if !zero.BrowserShimEnabled() || !zero.MirrorEnabled() || !zero.MirrorHostCredentials() || zero.WindowsAppContainerEnabled() || zero.MirrorMaxBytes() != 0 {
-		t.Errorf("zero settings: %v %v %v %v %d", zero.BrowserShimEnabled(), zero.MirrorEnabled(), zero.MirrorHostCredentials(), zero.WindowsAppContainerEnabled(), zero.MirrorMaxBytes())
+	if !zero.HostTimeZoneEnabled() || !zero.AgentSetupEnabled("claude") || !zero.BrowserShimEnabled() || !zero.MirrorEnabled() || !zero.MirrorHostCredentials() || zero.WindowsAppContainerEnabled() || zero.AgentConfigShared() || zero.MirrorMaxBytes() != 0 {
+		t.Errorf("zero settings: %v %v %v %v %v %d", zero.HostTimeZoneEnabled(), zero.BrowserShimEnabled(), zero.MirrorEnabled(), zero.MirrorHostCredentials(), zero.WindowsAppContainerEnabled(), zero.MirrorMaxBytes())
 	}
 }
 
@@ -475,6 +479,20 @@ func TestOAuthMirrorKeys(t *testing.T) {
 		{"auto publish ask", "ports:\n  auto_publish: ask\n",
 			func(s Settings) bool { return s.AutoPublishPorts() == AutoPublishAsk }, ""},
 		{"bad auto publish", "ports:\n  auto_publish: yes please\n", nil, "ports.auto_publish must be off, ask or on"},
+		{"host time zone off", "host_time_zone: false\n",
+			func(s Settings) bool { return !s.HostTimeZoneEnabled() }, ""},
+		{"host time zone on", "host_time_zone: true\n",
+			func(s Settings) bool { return s.HostTimeZone != nil && s.HostTimeZoneEnabled() }, ""},
+		{"agent setup off for one agent", "agent_setup:\n  claude: false\n",
+			func(s Settings) bool { return !s.AgentSetupEnabled("claude") && s.AgentSetupEnabled("codex") }, ""},
+		{"agent setup on for one agent", "agent_setup: {\"*\": false, codex: true}\n",
+			func(s Settings) bool { return !s.AgentSetupEnabled("claude") && s.AgentSetupEnabled("codex") }, ""},
+		{"agent setup of no agent", "agent_setup: {claud: false}\n", nil, `agent_setup: "claud" is not an agent; use one of antigravity, claude, `},
+		{"agent config", "agent_config: share\n",
+			func(s Settings) bool { return s.AgentConfigShared() }, ""},
+		{"agent config off", "agent_config: off\n",
+			func(s Settings) bool { return !s.AgentConfigShared() && s.AgentConfig == AgentConfigOff }, ""},
+		{"agent config with a bad value", "agent_config: true\n", nil, `agent_config must be share or off, not "true"`},
 		{"browser shim off", "oauth:\n  browser_shim: false\n",
 			func(s Settings) bool { return !s.BrowserShimEnabled() }, ""},
 		{"browser shim on", "oauth:\n  browser_shim: true\n",

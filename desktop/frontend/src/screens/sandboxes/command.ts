@@ -149,6 +149,9 @@ export function commandsOf({ request: r, network, host, windows, taken = [] }: C
       words.push("--ssh-confirm=false");
     }
   }
+  if (typeof r.agent_config === "boolean") {
+    words.push(r.agent_config ? "--agent-config" : "--agent-config=false");
+  }
   if (r.mcp === false) {
     words.push("--no-mcp");
   }

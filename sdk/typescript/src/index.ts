@@ -17,6 +17,7 @@ export {
   type IdempotentCallOptions,
   type ImportSandboxOptions,
   type ImportTemplateOptions,
+  type ListAgentsParams,
   type ListGuardAlertsParams,
   type ListHostMountsParams,
   type ListMCPServersParams,
@@ -37,9 +38,11 @@ export {
   type SandboxLogsOptions,
   type SandboxMCPOptions,
   type SandpitOptions,
+  type StartSandboxOptions,
   type StopSandboxOptions,
   type TarBody,
   type UnpublishPortOptions,
+  type UpdateAgentOptions,
   type WaitOptions,
 } from "./client.js";
 export {

@@ -53,7 +53,7 @@ type agentSourceFile struct {
 	def    *agentdef.Definition
 }
 
-func (a *app) userAgentAddCmd() *cobra.Command {
+func (a *app) agentAddCmd() *cobra.Command {
 	var (
 		name, digest string
 		replace, yes bool
@@ -107,7 +107,7 @@ sandpit secret set.`,
 			defer cancel()
 			// First, so that an older daemon refuses the command before the
 			// user answers a question or a kit builds.
-			have, err := c.ListAgents(ctx)
+			have, err := c.ListAgents(ctx, false)
 			if err != nil {
 				return a.noAgentsErr(err)
 			}

@@ -6,20 +6,8 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
-// This file has the calls of the agents: the built-in agents of Sandpit and
-// the agent files of the user.
-
-// ListAgents lists the agents that a create can name, sorted by name.
-func (c *Client) ListAgents(ctx context.Context) ([]api.AgentInfo, error) {
-	resp, err := c.api.ListAgentsWithResponse(ctx)
-	if err != nil {
-		return nil, c.transportErr(err)
-	}
-	if resp.JSON200 == nil {
-		return nil, responseError(resp.HTTPResponse, resp.Body)
-	}
-	return *resp.JSON200, nil
-}
+// This file has the calls of one agent: a built-in agent of Sandpit, or an
+// agent file of the user. ListAgents and UpdateAgent are in calls.go.
 
 // Agent gets one agent. For an agent of the user, Definition is the text of
 // the agent file. An unknown agent gives an *Error with the code not_found.

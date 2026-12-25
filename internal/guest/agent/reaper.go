@@ -146,6 +146,17 @@ func (r *reaper) signalGroup(pid int, sig syscall.Signal) error {
 	return err
 }
 
+// niceGroup sets the nice value of the process group of pid, if the reaper
+// has not yet collected pid.
+func (r *reaper) niceGroup(pid, nice int) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, ok := r.waiters[pid]; !ok {
+		return errNotRunning
+	}
+	return syscall.Setpriority(syscall.PRIO_PGRP, pid, nice)
+}
+
 // signalSession sends sig to the process group of pid, as signalGroup does,
 // and then to the other processes of the session of pid. An interactive
 // shell puts each job in a process group of its own. When the shell ends,

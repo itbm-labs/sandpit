@@ -842,7 +842,7 @@ func newReviewEnv(t *testing.T, upper string) *realEnv {
 			Paths: o.Paths,
 			Settings: func() config.Settings {
 				s := live.Get()
-				s.Agents = map[string]string{"claude": "oci-layout:" + lay + ":claude"}
+				s.Agents = map[string]config.Agent{"claude": {Template: "oci-layout:" + lay + ":claude"}}
 				s.Resources = config.Resources{CPUs: 1, Memory: 512 << 20, Disk: 1 << 30}
 				return s
 			},

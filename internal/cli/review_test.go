@@ -610,7 +610,7 @@ func TestDiffTruncatedAndWarnings(t *testing.T) {
 	}
 	// Apply of all changes needs PATHs, and asks nothing.
 	h.term.isTerm = true
-	h.mustRun(1, "apply", "box")
+	h.mustRun(125, "apply", "box")
 	if !strings.Contains(h.errs(), "Error: sandbox box has more changes than the daemon can list, so apply needs PATHs") || numApplies(h) != 0 {
 		t.Errorf("stderr = %q, %d applies", h.errs(), numApplies(h))
 	}
@@ -687,7 +687,7 @@ func TestApplyAsks(t *testing.T) {
 	h, ws := newReviewHarness(t)
 	// No terminal, or --no-input: apply stops with the command to run.
 	for _, args := range [][]string{{"apply", "box"}, {"apply", "box", "--no-input"}} {
-		h.mustRun(1, args...)
+		h.mustRun(125, args...)
 		if !strings.Contains(h.errs(), "Error: this command needs a confirmation") || !strings.Contains(h.errs(), "Hint: Run: sandpit apply box -f") {
 			t.Errorf("%v: stderr = %q", args, h.errs())
 		}
@@ -844,7 +844,7 @@ func TestApplyMerge(t *testing.T) {
 		}
 	}
 	reset(nil)
-	h.mustRun(1, "apply", "box", "--no-input", "--conflict-markers", "--skip-conflicts", "--ignored")
+	h.mustRun(exitSandpit, "apply", "box", "--no-input", "--conflict-markers", "--skip-conflicts", "--ignored")
 	if want := "Hint: Run: sandpit apply box --ignored --conflict-markers --skip-conflicts -f"; !strings.Contains(h.errs(), want) {
 		t.Errorf("stderr = %q", h.errs())
 	}
@@ -950,7 +950,7 @@ func TestApplyDiscard(t *testing.T) {
 			t.Errorf("%v: stderr = %q", args, h.errs())
 		}
 	}
-	h.mustRun(1, "apply", "box", "--discard")
+	h.mustRun(125, "apply", "box", "--discard")
 	if !strings.Contains(h.errs(), "Hint: Run: sandpit apply box --discard -f") {
 		t.Errorf("stderr = %q", h.errs())
 	}
@@ -995,12 +995,12 @@ func TestApplyJSON(t *testing.T) {
 // rule for a folder with changes in it.
 func TestApplyInteractive(t *testing.T) {
 	h, _ := newReviewHarness(t)
-	h.mustRun(1, "apply", "box", "-i")
+	h.mustRun(125, "apply", "box", "-i")
 	if !strings.Contains(h.errs(), "Error: --interactive needs a terminal to ask questions") {
 		t.Errorf("stderr = %q", h.errs())
 	}
 	h.term.isTerm = true
-	h.mustRun(1, "apply", "box", "-i", "--no-input")
+	h.mustRun(125, "apply", "box", "-i", "--no-input")
 	if numApplies(h) != 0 {
 		t.Fatal("apply -i with no terminal sent a request")
 	}
@@ -1240,7 +1240,7 @@ func TestRmAsksForPendingChanges(t *testing.T) {
 	add("a", api.SandboxStateStopped, 3)
 	add("b", api.SandboxStateStopped, 0)
 	add("c", api.SandboxStateRunning, 2)
-	h.mustRun(1, "rm", "a")
+	h.mustRun(125, "rm", "a")
 	if !strings.Contains(h.errs(), "Error: this command needs a confirmation") || !strings.Contains(h.errs(), "Hint: Run: sandpit rm -f a") {
 		t.Errorf("stderr = %q", h.errs())
 	}

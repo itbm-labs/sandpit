@@ -156,7 +156,7 @@ func TestApplyTwice(t *testing.T) {
 	pr := &fakePrompter{value: secretValue}
 	out := &fakeOutput{}
 	var before []api.SandboxCreate
-	opts := ApplyOptions{Prompter: pr, Output: out, BeforeCreate: func(_ context.Context, req api.SandboxCreate) error {
+	opts := ApplyOptions{Prompter: pr, Output: out, beforeCreate: func(_ context.Context, req api.SandboxCreate) error {
 		before = append(before, req)
 		return nil
 	}}
@@ -173,7 +173,7 @@ func TestApplyTwice(t *testing.T) {
 		t.Fatalf("result item %+v", ri)
 	}
 	if len(before) != 1 || str(before[0].Name) != "web-dev" {
-		t.Fatalf("BeforeCreate calls %+v", before)
+		t.Fatalf("beforeCreate calls %+v", before)
 	}
 	if got := rec.list(); !slices.Equal(got, []string{"sh -c npm ci", "sh -c make build"}) {
 		t.Fatalf("commands %q", got)
@@ -451,6 +451,46 @@ func testApplyCreateInterrupted(t *testing.T, oldDaemon bool) {
 	}
 }
 
+// Apply shows each new progress text of the create and the start: a create
+// can download a template for minutes.
+func TestApplyProgress(t *testing.T) {
+	e := newTestEnv(t)
+	e.recorder(t)
+	e.srv.Lock()
+	e.srv.OpPolls = 3
+	e.srv.Unlock()
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n")
+	out := &fakeOutput{}
+	if _, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{Output: out}); err != nil {
+		t.Fatal(err)
+	}
+	text := out.text()
+	if want := "web: Creating the sandbox\nweb: step 1\nweb: step 2\nweb: step 3\nweb: Starting sandbox "; !strings.Contains(text, want) {
+		t.Errorf("output %q, want %q", text, want)
+	}
+	if n := strings.Count(text, "web: step 2\n"); n != 2 {
+		t.Errorf("%d lines of step 2, want one for the create and one for the start: %q", n, text)
+	}
+}
+
+// CreateError changes the error of a create.
+func TestApplyCreateError(t *testing.T) {
+	e := newTestEnv(t)
+	e.srv.Lock()
+	e.srv.RefuseCreate = &api.Error{Code: "not_found", Message: "no template"}
+	e.srv.Unlock()
+	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n")
+	res, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{CreateError: func(_ context.Context, err error) error {
+		if !client.IsNotFound(err) {
+			t.Errorf("error %v", err)
+		}
+		return errors.New("start the daemon again")
+	}})
+	if err == nil || err.Error() != "web: start the daemon again" || res.Items[0].Error != "start the daemon again" {
+		t.Errorf("Apply = %+v, %v", res, err)
+	}
+}
+
 func TestApplyRequiredSecret(t *testing.T) {
 	e := newTestEnv(t)
 	f := e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n    secrets: {require: [github]}\n  api:\n    agent: codex\n    mode: mountless\n")
@@ -580,7 +620,7 @@ func TestApplyBeforeCreateFails(t *testing.T) {
 	e := newTestEnv(t)
 	f := e.load(t, "version: 1\nsandboxes:\n  web: {agent: claude}\n")
 	boom := errors.New("no template")
-	_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{BeforeCreate: func(context.Context, api.SandboxCreate) error { return boom }})
+	_, err := Apply(context.Background(), e.c, e.plan(t, f), ApplyOptions{beforeCreate: func(context.Context, api.SandboxCreate) error { return boom }})
 	if !errors.Is(err, boom) {
 		t.Fatalf("Apply: %v", err)
 	}

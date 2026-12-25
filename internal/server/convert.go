@@ -25,24 +25,26 @@ import (
 // environment, agent arguments or credential placeholders.
 func apiSandbox(sb *sandbox.Sandbox) api.Sandbox {
 	out := api.Sandbox{
-		Id:        sb.ID,
-		Name:      sb.Name,
-		Agent:     sb.Agent,
-		Workspace: ptrIf(sb.Workspace),
-		Mode:      api.WorkspaceMode(sb.Mode),
-		Backend:   sb.Backend,
-		Template:  api.TemplateRef{Ref: sb.Template.Ref, Digest: ptrIf(sb.Template.Digest)},
-		State:     api.SandboxState(sb.State),
-		Error:     ptrIf(sb.Error),
-		Resources: apiResources(sb.Resources),
-		Mounts:    apiMounts(sb.Mounts),
-		Shadows:   slicePtr(sb.Shadows),
-		Workdir:   ptrIf(sb.WorkFolder()),
-		CreatedAt: sb.CreatedAt,
-		StartedAt: timePtr(sb.StartedAt),
-		Limited:   slicePtr(sb.Limited),
-		Warnings:  slicePtr(sb.Warnings),
-		Services:  slicePtr(sb.Services),
+		Id:          sb.ID,
+		Name:        sb.Name,
+		Agent:       sb.Agent,
+		Workspace:   ptrIf(sb.Workspace),
+		Mode:        api.WorkspaceMode(sb.Mode),
+		Backend:     sb.Backend,
+		Template:    api.TemplateRef{Ref: sb.Template.Ref, Digest: ptrIf(sb.Template.Digest), Base: ptrIf(sb.Template.Base)},
+		State:       api.SandboxState(sb.State),
+		Error:       ptrIf(sb.Error),
+		Resources:   apiResources(sb.Resources),
+		Mounts:      apiMounts(sb.Mounts),
+		Shadows:     slicePtr(sb.Shadows),
+		Workdir:     ptrIf(sb.WorkFolder()),
+		CreatedAt:   sb.CreatedAt,
+		StartedAt:   timePtr(sb.StartedAt),
+		Limited:     slicePtr(sb.Limited),
+		Warnings:    slicePtr(sb.Warnings),
+		Services:    slicePtr(sb.Services),
+		AgentArgs:   slicePtr(sb.AgentArgs),
+		AgentConfig: sb.AgentConfig,
 
 		AgentChanged: ptrIf(sb.AgentChanged),
 		Ask:          ptrIf(sb.Ask),
@@ -433,7 +435,7 @@ func copyInt(p *int) *int {
 }
 
 func apiExec(x *sandbox.Exec) api.Exec {
-	return api.Exec{
+	out := api.Exec{
 		Id:        x.ID,
 		SandboxId: x.SandboxID,
 		Cmd:       nonNil(append([]string(nil), x.Cmd...)),
@@ -442,6 +444,12 @@ func apiExec(x *sandbox.Exec) api.Exec {
 		ExitCode:  copyInt(x.ExitCode),
 		CreatedAt: x.CreatedAt,
 	}
+	if x.Agent {
+		started, resumed, conversation := x.Started, x.Resumed, x.Conversation
+		out.Started, out.Resumed, out.Conversation = &started, &resumed, &conversation
+		out.PromptConversation = ptrIf(x.PromptConversation)
+	}
+	return out
 }
 
 func apiSandboxError(e *sandbox.Error) api.Error {
@@ -463,6 +471,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		Revision:   ptrIf(op.Revision),
 		CreatedAt:  op.CreatedAt,
 		FinishedAt: timePtr(op.FinishedAt),
+		Warnings:   slicePtr(op.Warnings),
 		Reused:     op.Reused,
 	}
 	if op.Err != nil {
@@ -475,6 +484,9 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 	}
 	if op.Login != nil {
 		out.Login = apiSecretLogin(op.Login)
+		if op.Kind == sandbox.OpSecretLogin && op.State == sandbox.OpSucceeded {
+			out.Login.Sandboxes = apiCredentialSandboxes(op.Sandboxes)
+		}
 	}
 	if d := op.Download; d != nil {
 		out.Download = &api.Download{DoneBytes: d.DoneBytes, TotalBytes: d.TotalBytes}
@@ -484,7 +496,7 @@ func (s *server) apiOperation(op *sandbox.Operation) api.Operation {
 		if s.mgr != nil {
 			for _, ti := range s.mgr.Templates() {
 				if ti.Template != nil && ti.ID == t.ID {
-					info.InUse, info.Agent = ti.InUse, ti.Agent
+					info.InUse, info.Agent, info.Space = ti.InUse, ti.Agent, ti.Space
 					break
 				}
 			}
@@ -524,6 +536,17 @@ func apiSecretLogin(l *oauth.HostLogin) *api.SecretLogin {
 		ExpiresAt:       timePtr(l.ExpiresAt),
 		AccountEmail:    ptrIf(l.AccountEmail),
 	}
+}
+
+// apiCredentialSandboxes converts the sandboxes of a credential push to the
+// API model. The list is never nil, so that a client can see that the daemon
+// gives a credential to running sandboxes: an earlier version has no list.
+func apiCredentialSandboxes(list []sandbox.CredentialSandbox) *[]api.CredentialSandbox {
+	out := make([]api.CredentialSandbox, len(list))
+	for i, s := range list {
+		out[i] = api.CredentialSandbox{Name: s.Name, Restart: api.CredentialSandboxRestart(s.Restart)}
+	}
+	return &out
 }
 
 // apiSecretOAuth converts an OAuth record to the API model. The model has
@@ -568,21 +591,34 @@ func apiTemplate(ti sandbox.TemplateInfo) api.Template {
 		labels = &l
 	}
 	out := api.Template{
-		Id:        t.ID,
-		Ref:       t.Ref,
-		Refs:      slicePtr(t.Refs),
-		Digest:    t.Digest,
-		SizeBytes: t.SizeBytes,
-		PulledAt:  t.PulledAt,
-		Agent:     ptrIf(ti.Agent),
-		Workdir:   ptrIf(t.Config.Workdir),
-		Labels:    labels,
-		InUse:     ti.InUse,
+		Id:           t.ID,
+		Ref:          t.Ref,
+		Refs:         slicePtr(t.Refs),
+		Digest:       t.Digest,
+		SizeBytes:    t.SizeBytes,
+		PulledAt:     t.PulledAt,
+		Agent:        ptrIf(ti.Agent),
+		AgentVersion: ptrIf(templates.AgentVersion(t.Config.Labels)),
+		Workdir:      ptrIf(t.Config.Workdir),
+		Labels:       labels,
+		InUse:        ti.InUse,
 	}
 	// Only a template with a base disk has base_disk_bytes.
 	if t.BaseDisk != "" {
 		n := t.BaseDiskBytes
 		out.BaseDiskBytes = &n
+	}
+	// The space is zero for a template that a removal took since the list.
+	if n := ti.Space.Bytes; n > 0 {
+		shared := ti.Space.Shared()
+		out.DiskBytes, out.SharedBytes = &n, &shared
+		if len(ti.Space.Shares) > 0 {
+			shares := make([]api.TemplateShare, 0, len(ti.Space.Shares))
+			for _, sh := range ti.Space.Shares {
+				shares = append(shares, api.TemplateShare{Id: sh.ID, Bytes: sh.Bytes})
+			}
+			out.Shares = &shares
+		}
 	}
 	return out
 }

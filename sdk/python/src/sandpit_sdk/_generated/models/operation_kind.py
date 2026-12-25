@@ -2,6 +2,7 @@ from enum import StrEnum
 
 
 class OperationKind(StrEnum):
+    AGENT_UPDATE = "agent.update"
     BUILDER_RELEASE = "builder.release"
     KIT_PULL = "kit.pull"
     MCP_LOGIN = "mcp.login"

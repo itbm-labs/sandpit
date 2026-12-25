@@ -6,7 +6,9 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 func (m *manager) pullTemplate(ctx context.Context, ref string) (*Operation, error) {
@@ -16,17 +18,82 @@ func (m *manager) pullTemplate(ctx context.Context, ref string) (*Operation, err
 	if strings.TrimSpace(ref) == "" {
 		return nil, errInvalid("Give an image reference.", "no template reference")
 	}
+	if b, ok := officialtemplates.LookupBase(ref); ok {
+		ref = b.Ref
+	}
 	norm, err := templates.NormaliseRef(ref)
 	if err != nil {
 		return nil, errInvalid("Use an image reference, oci-layout:/path[:tag] or docker-archive:/path.tar.",
 			"bad template reference %q: %s", cleanText(ref, 256), cleanText(err.Error(), maxErrText))
 	}
 	return m.runOp(OpTemplatePull, norm, "", func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
-		t, err := m.pull(ctx, nil, norm, m.progress(opID, ""))
+		got, err := m.pull(ctx, nil, norm, true, m.progress(opID, ""))
 		if err != nil {
 			return nil, nil, err
 		}
-		return nil, t, nil
+		m.warnOp(opID, got.warning)
+		return nil, got.tpl, nil
+	})
+}
+
+// agentBaseImage returns the base image of the template of an agent. base is
+// the one of the request, or empty for the one of the settings.
+func agentBaseImage(s config.Settings, agent, base string) (string, *Error) {
+	if base = strings.TrimSpace(base); base == "" {
+		return s.AgentBase(agent), nil
+	}
+	if want, err := officialtemplates.NormaliseBase(base); err == nil {
+		for _, image := range baseImages(s) {
+			if have, err := officialtemplates.NormaliseBase(image); err == nil && have == want {
+				return image, nil
+			}
+		}
+	}
+	return "", errInvalid("Give "+strings.Join(officialtemplates.BaseNames(), ", ")+" or the base image of the settings ("+s.BaseImage()+").",
+		"the daemon makes no agent template on the base image %q", cleanText(base, 256))
+}
+
+// makeAgentTemplate is MakeAgentTemplate. A new sandbox of the agent finds
+// the same template (agentTemplate).
+func (m *manager) makeAgentTemplate(name, base string) (*Operation, error) {
+	if m.tpl == nil {
+		return nil, newError(CodeUnavailable, "", "the template store is not available")
+	}
+	ag, xerr := lookupAgent(name)
+	if xerr != nil {
+		return nil, xerr
+	}
+	if _, ok := officialtemplates.ForAgent(ag.Name); !ok {
+		return nil, errInvalid("Its template is the base template. To pull it, give the reference and no agent.",
+			"the agent %s has no template of its own", ag.Name)
+	}
+	s := m.settings()
+	image, xerr := agentBaseImage(s, ag.Name, base)
+	if xerr != nil {
+		return nil, xerr
+	}
+	ref, ask := m.agentTemplate(ag, s, image)
+	target := ref
+	if ask != nil {
+		target = ag.Name
+	}
+	return m.runOp(OpTemplatePull, target, "", func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		progress := m.progress(opID, "")
+		if ask != nil {
+			t, err := m.findVersion(ctx, ask.tp, ask.version, versionTimeout, progress)
+			if err != nil {
+				return nil, nil, err
+			}
+			if ref, err = t.Ref(image); err != nil {
+				return nil, nil, newError(CodeInternal, "", "cannot name the template of %s: %s", ag.Name, cleanText(err.Error(), maxErrText))
+			}
+		}
+		got, err := m.pull(ctx, nil, ref, true, progress)
+		if err != nil {
+			return nil, nil, err
+		}
+		m.warnOp(opID, got.warning)
+		return nil, got.tpl, nil
 	})
 }
 
@@ -34,7 +101,7 @@ func (m *manager) templates() []TemplateInfo {
 	if m.tpl == nil {
 		return []TemplateInfo{}
 	}
-	list := m.tpl.List()
+	list, space := m.tpl.List(), m.tpl.Space()
 	m.mu.Lock()
 	used := map[string]bool{}
 	for _, e := range m.byID {
@@ -49,6 +116,7 @@ func (m *manager) templates() []TemplateInfo {
 			Template: t,
 			InUse:    used[t.Digest],
 			Agent:    templateAgent(t),
+			Space:    space[t.Digest],
 		})
 	}
 	return out
@@ -60,6 +128,9 @@ func (m *manager) removeTemplate(key string) error {
 	}
 	if key == "" {
 		return errInvalid("Give a template ID, digest or reference.", "no template")
+	}
+	if b, ok := officialtemplates.LookupBase(key); ok {
+		key = b.Ref
 	}
 	if t, err := m.tpl.Get(key); err == nil && len(t.Refs) <= 1 {
 		// A build cache is no reason to keep a template.

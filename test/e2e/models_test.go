@@ -219,7 +219,7 @@ func TestModelServerSettings(t *testing.T) {
 // model, prints the answer of the model, and sends no request to another
 // model service.
 func TestModelServerAgents(t *testing.T) {
-	m, err := parseAgentTemplates(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
+	m, err := parseTemplateRefs(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
 	if err != nil {
 		t.Fatalf("SANDPIT_E2E_AGENT_TEMPLATES: %v", err)
 	}

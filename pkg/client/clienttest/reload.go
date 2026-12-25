@@ -12,11 +12,15 @@ import (
 func (s *Server) ReloadDaemon(w http.ResponseWriter, _ *http.Request, _ api.ReloadDaemonParams) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	writeJSON(w, http.StatusOK, s.reloadLocked())
+}
+
+// reloadLocked returns the result of a reload. The caller holds s.mu.
+func (s *Server) reloadLocked() api.ReloadResult {
 	if s.ReloadResult != nil {
-		writeJSON(w, http.StatusOK, s.ReloadResult)
-		return
+		return *s.ReloadResult
 	}
-	writeJSON(w, http.StatusOK, api.ReloadResult{
+	return api.ReloadResult{
 		Ok: true,
 		Parts: []api.ReloadPart{
 			{Name: "settings", Ok: true},
@@ -27,5 +31,5 @@ func (s *Server) ReloadDaemon(w http.ResponseWriter, _ *http.Request, _ api.Relo
 		},
 		RestartKeys: []string{},
 		Warnings:    []string{},
-	})
+	}
 }

@@ -85,6 +85,12 @@ mode, or with --name, create uses it. When that sandbox does not have the
 options of the command, create stops and tells which options are not the
 same. Change the sandbox with sandpit update.
 
+The sandbox keeps the arguments after --: the agent gets them at each start.
+For the arguments of one run, use sandpit run AGENT -- ARGS.
+
+When the host has no credential for the agent, create asks you to log in or
+to set a key. With no terminal, or with --no-input, it shows a warning.
+
 The mode of the workspace is fixed when create makes the sandbox. In review
 mode (--mode review), the writes of the sandbox go to an overlay, and the
 host folder does not change. See the changes with sandpit diff NAME. Copy
@@ -123,7 +129,9 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--account STRING` | Use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account). |
+| `--agent-config` | Give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config). |
 | `--allow-network STRING` | Let the sandbox connect to HOST[:PORT], for example api.example.com or 10.1.2.3:22 (repeatable, or separate with commas; see sandpit policy allow). |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
@@ -151,7 +159,7 @@ Options:
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--model STRING` | Name of the model on the model server (default the only model of the server). |
-| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox. |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
@@ -166,7 +174,7 @@ Options:
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
-| `--template STRING` | Template image (default from the agent). |
+| `--template STRING` | Base template slim, docker or full (see sandpit template), or a template image (default from the agent and the settings). |
 | `-w, --workdir STRING` | Folder where the agent and the commands start: a path in the workspace, or an absolute path in the sandbox (default: the workspace). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
 
@@ -490,6 +498,22 @@ for PATH (default: the current folder) and AGENT, run uses it and starts it
 if it is stopped. Else run creates it. With no AGENT, run uses the one
 sandbox of the folder. More PATHs are mounted at the same path.
 
+The arguments after -- are for this run of the agent. The sandbox does not
+keep them. When the agent runs already, it cannot get arguments: run says so
+and offers to attach.
+
+With --continue, the agent goes on with its last conversation, for example
+after a stop of the sandbox. When there is none, it starts a new one.
+
+With --prompt, the agent does one task and ends. It gets no terminal, so the
+output is clean. Run sends its input to the agent, and returns the exit code
+of the agent. The agent also gets no terminal when the input or the output
+of run is not a terminal.
+
+When the host has no credential for the agent of a new sandbox, run asks you
+to log in or to set a key. With no terminal, or with --no-input, it shows a
+warning.
+
 In review mode (--mode review), the writes of the sandbox go to an overlay,
 and the host folder does not change. See the changes with sandpit diff NAME.
 Copy them to the host with sandpit apply NAME. Extra mounts must be
@@ -539,11 +563,14 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--account STRING` | Use the secrets of an account, not the global secrets: ACCOUNT for each service that the account has, or SERVICE=ACCOUNT for one service (repeatable; see sandpit secret set --account). |
+| `--agent-config` | Give the sandbox a read-only copy of your own instructions, skills and commands for the agent, for example ~/.claude/CLAUDE.md; never your logins, settings or hooks (default from the setting agent_config). |
 | `--allow-network STRING` | Let the sandbox connect to HOST[:PORT], for example api.example.com or 10.1.2.3:22 (repeatable, or separate with commas; see sandpit policy allow). |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
 | `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
 | `--context-window N` | Context window of the model in tokens (default from the model server). |
+| `--continue` | Go on with the last conversation of the agent in the sandbox. |
 | `--cpus N` | Number of CPUs (default from the settings). |
 | `--deny-network STRING` | Do not let the sandbox connect to HOST[:PORT] (repeatable, or separate with commas; see sandpit policy deny). |
 | `-d, --detach` | Start the sandbox and the agent, but do not attach. |
@@ -568,10 +595,11 @@ Options:
 | `--memory STRING` | Memory limit, for example 4GiB. |
 | `--mode STRING` | Workspace mode: direct, mountless, clone or review. |
 | `--model STRING` | Name of the model on the model server (default the only model of the server). |
-| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable). |
+| `--mount STRING` | Extra mount SRC:DST[:ro] (repeatable); ~/ in DST is the home folder of the sandbox. |
 | `--name STRING` | Sandbox name (default <agent>-<folder name>). |
 | `--no-mcp` | Turn the MCP gateway off for the sandbox: the agent gets no MCP gateway entry and no MCP_GATEWAY_URL (see sandpit mcp). |
 | `--no-origin` | Do not give the clone of --mode clone the remote origin of the host repository. |
+| `--prompt STRING` | Give the agent this one task, with no terminal, and end; - reads the task from the input. |
 | `--provider STRING` | Model server of the agent: ollama, lmstudio, llamacpp, vllm, openai-compatible, anthropic-compatible, openrouter; none selects the model service of the agent (default from the setting agent_models; see docs/local-models.md). |
 | `-p, --publish STRING` | Publish a guest port on the host: [[HOST_IP:]HOST_PORT:]GUEST_PORT[/tcp], for example 3000 or 8080:3000 (repeatable; see sandpit port publish). |
 | `--pull STRING` | When to pull the template: always, missing or never (default missing). |
@@ -582,7 +610,7 @@ Options:
 | `--ssh-agent` | Forward the SSH agent of the host; the sandbox sees only the keys of --ssh-key. |
 | `--ssh-confirm` | Ask for an approval before each SSH signature; --ssh-confirm=false turns it off. The default is `true`. |
 | `--ssh-key STRING` | SSH key that the sandbox can use: a SHA256 fingerprint, the path of a public key file or the exact comment of a key (repeatable; needs --ssh-agent). |
-| `--template STRING` | Template image (default from the agent). |
+| `--template STRING` | Base template slim, docker or full (see sandpit template), or a template image (default from the agent and the settings). |
 | `-w, --workdir STRING` | Folder where the agent and the commands start: a path in the workspace, or an absolute path in the sandbox (default: the workspace). |
 | `--worktree STRING` | Make a Git worktree and a branch with this name on the host, and use it as the workspace. |
 
@@ -590,6 +618,9 @@ Examples:
 
 ```console
 $ sandpit run claude
+$ sandpit run claude --continue
+$ sandpit run claude --prompt "fix the failing test"
+$ git diff | sandpit run claude --prompt "review this change"
 $ sandpit run codex ~/src/api ~/src/shared
 $ sandpit run claude --mode mountless --name scratch
 $ sandpit run claude --mode clone
@@ -711,6 +742,9 @@ file and folder that matches now, not the files that you add later.
 stays on the disk of the sandbox, and it comes back when you add the shadow
 again.
 
+A mount of your home folder or of a folder with keys needs your answer, as in
+sandpit run. To accept it with no question, add --allow-sensitive-folders.
+
 Update cannot change the agent, the workspace, the mode, the template or the
 backend. Make a new sandbox to change them. To change the kits of a sandbox,
 use sandpit recreate.
@@ -721,6 +755,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a --mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--cpus N` | Number of CPUs. |
 | `--disk STRING` | Disk limit, for example 64GiB; the disk of a microVM can only grow. |
 | `-e, --env STRING` | Environment variable for the agent: K=V, or K to take the value of this computer (repeatable). |
@@ -2011,37 +2046,41 @@ is not safe. The daemon log tells why.
 
 ### sandpit secret import
 
-Find the keys on this computer and store them as secrets.
+Find the API keys on this computer and copy them into the secret store.
 
 ```text
-sandpit secret import [SERVICE]... [--env-file FILE]... [--sandbox NAME | --account NAME] [--force] [--dry-run] [--yes] [flags]
+sandpit secret import [SERVICE...] [--env-file FILE]... [--all] [--dry-run] [--force] [--sandbox NAME | --account NAME] [flags]
 ```
 
-Import looks for the keys of the built-in services on this computer and
-stores them as secrets. It looks in this order:
+Import looks for the keys of the built-in services on this computer, and
+copies the keys that you select into the secret store:
 
-  - in each .env file that you give with --env-file
-  - in the environment of this command
-  - for github, in the login of the GitHub CLI ("gh auth token")
+  - the variables of the services in each .env file that you give with
+    --env-file,
+  - the variables of the services in this shell, for example
+    ANTHROPIC_API_KEY (see: sandpit services),
+  - the API keys that Codex and OpenCode keep in their files,
+  - the token of the GitHub CLI (gh). Import uses it for the service
+    github, and for copilot when you give that name.
 
-Import never looks for .env files by itself. The first value that it finds for
-a service counts. With SERVICE names, import looks only for these services.
+The first key that import finds for a service counts. Import never looks for
+.env files by itself. Give only a file that you trust: an agent can change a
+.env file in its workspace, and a key of another person in it sends your
+requests to the account of that person.
 
-Import first shows a table: the services, where the values come from, and
-what it will do. It never shows a value. Then it asks before it stores the
-values. With --yes, it does not ask. With --dry-run, it only shows the table.
+In a terminal, import asks for each key. With the name of a service, import
+copies the key of that service and does not ask. With --all, import copies
+each key that it finds, also the GitHub token, and does not ask. A secret
+that is set already stays, unless you agree to replace it or give --force. Import
+never replaces a secret that gets its value from a credential helper.
 
-A secret that exists in the scope stays as it is. To replace it, give
---force. Import never replaces a secret that gets its value from a credential
-helper. It also skips a value that is a placeholder, and a value that uses
-another variable or a command.
+Import never shows a value or a part of it. --dry-run shows only the names
+and the places, and changes nothing.
 
-Import only a file that you trust. An agent can change a .env file in its
-workspace. A key of another person in this file sends your requests to the
-account of this person.
-
-The token of the GitHub CLI can do most of what you can do on GitHub. A
-fine-grained token with few permissions is safer.
+Import does not copy an account login of an agent, for example a Claude or
+ChatGPT subscription. The agent on this computer and the sandboxes would
+share one login, and one of them would lose it. Import shows the command of
+the login in its place: sandpit secret login SERVICE.
 
 The organisation policy can turn import off (secrets.import_env: off).
 
@@ -2050,20 +2089,20 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--account STRING` | Scope: an account, for the sandboxes that you make with --account NAME. |
-| `--dry-run` | Show what import finds, and store nothing. |
-| `--env-file STRING` | Look in the .env file FILE too (repeatable). |
-| `--force` | Replace the secrets that exist. |
-| `--no-env` | Do not look in the environment. |
-| `--no-gh` | Do not ask the GitHub CLI for its token. |
+| `--all` | Import each key that import finds, and ask nothing. |
+| `--dry-run` | Show what import finds, and change nothing. |
+| `--env-file STRING` | Look in the .env file FILE first (repeatable). |
+| `-f, --force` | Replace the secrets that are set already. |
 | `--sandbox STRING` | Scope: one sandbox (default: global). |
-| `-y, --yes` | Store the values with no question. |
 
 Examples:
 
 ```console
 $ sandpit secret import
-$ sandpit secret import github anthropic --dry-run
-$ sandpit secret import --env-file ~/work/.env --account work --yes
+$ sandpit secret import --dry-run
+$ sandpit secret import anthropic openai
+$ sandpit secret import --all
+$ sandpit secret import --env-file ~/work/.env --account work --all
 ```
 
 ### sandpit secret import-env
@@ -2077,7 +2116,8 @@ sandpit secret import-env VAR [--service SERVICE] [--sandbox NAME | --account NA
 Import-env reads the variable VAR from the environment of this command, one
 time, and stores it as the secret of a service. The daemon never reads the
 shell environment by itself. The default service is the service that uses
-VAR, for example anthropic for ANTHROPIC_API_KEY.
+VAR, for example anthropic for ANTHROPIC_API_KEY. To find all keys of this
+computer, use "sandpit secret import".
 
 For aws, give AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY or AWS_SESSION_TOKEN.
 Import-env then reads all three variables and stores them as one AWS key.
@@ -2142,9 +2182,9 @@ default is the manual or the device method. The tokens stay on the server.
 
 The scope is global, one sandbox with --sandbox, or an account with
 --account. A login replaces the secret of the service in that scope, also an
-API key. Running sandboxes
-that use the login get its agent files at once. Other sandboxes get them at
-their next start.
+API key. Running sandboxes that use the login get its agent files at once.
+Login names the sandboxes where you must start the agent again. Other
+sandboxes get the files at their next start.
 
 Login waits until the login is complete, at most for the time of
 --timeout. With --timeout 0, only the time limit of the daemon applies.
@@ -2280,6 +2320,9 @@ With --account NAME, the secret is for the account NAME. Only a sandbox that
 you make with "sandpit run --account NAME" uses it. This sandbox does not
 use the global secret of the service.
 
+A running sandbox gets a new secret at once. A process that runs keeps its
+variables, so set names the sandboxes where you must start the agent again.
+
 Set warns when the value does not look like a value of the service. With
 --verify, the daemon then asks the server of the service if it accepts the
 value. Set returns exit code 1 when the server refuses it. The secret stays
@@ -2381,11 +2424,13 @@ The value must have at least 8 bytes. The scope is global, or one sandbox with
 service, and when the network policy does not allow a host. With --allow,
 set-custom adds an allow rule for these hosts, in the same scope.
 
-A sandbox gets the placeholder at its next start. A new value or a new host
-has an effect at once. Run set-custom again to replace the definition. With
---keep-value, set-custom asks for no value: it changes only the parts of the
-definition that you give, and keeps the value and the other parts. To change
-only the value, run "sandpit secret set NAME".
+A running sandbox gets the placeholder at once. A process that runs keeps
+its variables, so start the agent again: set-custom names the sandboxes. A
+stopped sandbox gets the placeholder at its next start. A new value or a new
+host has an effect at once. Run set-custom again to replace the definition.
+With --keep-value, set-custom asks for no value: it changes only the parts of
+the definition that you give, and keeps the value and the other parts. To
+change only the value, run "sandpit secret set NAME".
 
 With --helper, set-custom takes no value. The new custom secret gets its
 value from the credential helper HELPER, with the key KEY, as with
@@ -2435,8 +2480,8 @@ the list of models. The value goes only to the host of the service. A secret
 of a credential helper runs the helper.
 
 Verify returns exit code 0 when the server accepts the value, and exit code 1
-in each other case. Some services have no such request. For these services,
-verify gives an error.
+when the server refuses it or gives no clear answer. Some services have no
+such request. For these services, verify gives an error, with exit code 125.
 
 "sandpit secret ls" shows the result in the STATE column until the daemon
 stops or the value changes.
@@ -2559,7 +2604,7 @@ use it now.
 
 ### sandpit agent
 
-Show the agents, and add agents of your own.
+Show and update the agents, and add agents of your own.
 
 ```text
 sandpit agent
@@ -2575,6 +2620,14 @@ agent file with the name of a built-in agent changes that agent.
 The daemon keeps the agent files. You can also edit them in the folder that
 sandpit agent show gives. A change applies to new sandboxes. An existing
 sandbox keeps the values that it was made with.
+
+Each official agent template has one version of its agent. The Sandpit
+project tests that version: it is the pinned version. You can also use the
+newest version of the agent, or a version number.
+
+The setting agents.NAME.version of the daemon selects the version for new
+sandboxes: pinned (the default), latest or a version number. An existing
+sandbox keeps the version that it has.
 
 ### sandpit agent add
 
@@ -2626,7 +2679,7 @@ $ sandpit agent add ghcr.io/acme/agent-kit:1 --name acme
 
 ### sandpit agent ls
 
-List the agents.
+List the agents and their versions.
 
 ```text
 sandpit agent ls
@@ -2634,11 +2687,23 @@ sandpit agent ls
 
 Aliases: `list`.
 
-Ls shows the built-in agents and your own agents.
+Ls shows the built-in agents and your own agents, with these values:
 
-SOURCE is "built-in", "agent file", or "changed" for a built-in agent that
-an agent file changes. TEMPLATE is "ready" when the template of the agent is
-on the host. If not, the first sandbox of the agent builds it or pulls it.
+  - SOURCE: "built-in", "agent file", or "changed" for a built-in agent
+    that an agent file changes
+  - VERSION: the version of the agent in a new sandbox
+  - SETTING: the setting agents.NAME.version, which is pinned, latest or a
+    version number. "custom template" tells that the settings have a
+    template for the agent.
+  - NEWEST: the newest version at the time of the last check
+  - CHECKED: the time of the last check
+  - TEMPLATE: "ready" when the template of a new sandbox is on the host. If
+    not, the next create of a sandbox builds it or pulls it. "ready on
+    full" tells that the host has the template only on the base template
+    full.
+
+Ls makes no request to the network. To look for newer versions, use
+sandpit agent update --check.
 
 ### sandpit agent rm
 
@@ -2678,6 +2743,59 @@ Examples:
 ```console
 $ sandpit agent show claude
 $ sandpit agent show my-agent --yaml > my-agent.yaml
+```
+
+### sandpit agent update
+
+Give new sandboxes another version of an agent.
+
+```text
+sandpit agent update [--version VERSION] [--check] [AGENT...] [flags]
+```
+
+Update gives new sandboxes the newest version of an agent. The daemon gets
+the version and its checksums from the vendor, and makes the template. Then
+it changes the setting agents.AGENT.version. When the update fails, the
+setting does not change.
+
+With no AGENT, update changes each agent that has a template on the host or
+a version in the settings.
+
+VERSION is one of these values:
+
+  - a number: use this version, for example 1.2.3. The setting keeps the
+    number until the next update.
+  - latest: use the newest version now, and look for a newer version each
+    day when you make a sandbox
+  - pinned: use the version that the Sandpit project tested with this
+    Sandpit version
+
+Without --version, an agent with the setting latest keeps this setting. For
+another agent, the setting changes to the number of the newest version.
+Some agents, for example cursor, have only the version of this Sandpit
+version. To get another one, upgrade Sandpit.
+
+An existing sandbox keeps the version that it has. To use the new version,
+save your work, and make the sandbox again: sandpit rm NAME, then sandpit
+run AGENT in the same folder. The remove deletes the disk of the sandbox.
+
+Press Ctrl-C to cancel the update.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--check` | Only show if there are newer versions, and change nothing. |
+| `--version STRING` | Version for new sandboxes: a number such as 1.2.3, latest or pinned (the default is the newest version). |
+
+Examples:
+
+```console
+$ sandpit agent update --check
+$ sandpit agent update claude
+$ sandpit agent update claude --version latest
+$ sandpit agent update codex --version 0.150.0
+$ sandpit agent update codex --version pinned
 ```
 
 ### sandpit kit
@@ -2754,7 +2872,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--arg STRING` | Build argument of the kit NAME=VALUE (repeatable). |
-| `--base STRING` | Template of the builder sandbox; it must have Docker. templates.base_image in the settings changes the default. The default is `ghcr.io/itbm-labs/sandpit/base:1`. |
+| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
 | `--layout STRING` | Also write the kit as an OCI layout to the folder OUT on this computer. |
 | `--no-cache` | Build again with no build cache, also when the kit store has the kit of an earlier build. |
@@ -3013,11 +3131,26 @@ sandpit template
 Aliases: `templates`.
 
 A template is an OCI image with an agent and tools. The daemon pulls
-templates on the host. Start a Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1.
+templates on the host.
 
-The official agent templates are not published. The CLI builds each one
-from the files in the Sandpit binary the first time that a sandbox needs it,
-or with template build --official NAME.
+Sandpit has three base templates. Each one has all that the ones before it
+have:
+
+  slim    Git, GitHub CLI, Python and Node.js
+  docker  slim, and Docker Engine (the default)
+  full    docker, and more languages, databases, a browser and a display
+
+To select one for a new sandbox, use --template, for example:
+sandpit run claude --template full. To change the default for all new
+sandboxes, set templates.base_image in the settings. For a template of your
+own, start the Dockerfile with FROM ghcr.io/itbm-labs/sandpit/base:1-docker.
+The other two images are base:1-slim and base:1 (full). A base template has
+no agent, so the Dockerfile must also install the agent.
+
+The official agent templates are not published. The daemon makes each one
+from the base template and the packages of the vendor, the first time that a
+sandbox needs it, or with template build --official NAME. To use another
+version of an agent, see sandpit agent update.
 
 ### sandpit template build
 
@@ -3028,12 +3161,12 @@ sandpit template build [-t TAG] [-f Dockerfile] CONTEXT | --official NAME [flags
 ```
 
 Build builds a template image from a Dockerfile, so that the host needs no
-Docker. It makes a builder sandbox (mountless, from the base template, with
-Docker), copies CONTEXT into it, runs docker build there, copies the image
-out to this computer and sends it to the daemon (a template import). The
-builder sandbox uses the network policy of the host, so the policy must
-allow the registries of the FROM images. When a build fails, build names the
-hosts that the policy blocked.
+Docker. It makes a builder sandbox (mountless, by default from the base
+template docker), copies CONTEXT into it, runs docker build there, copies
+the image out to this computer and sends it to the daemon (a template
+import). The builder sandbox uses the network policy of the host, so the
+policy must allow the registries of the FROM images. When a build fails,
+build names the hosts that the policy blocked.
 
 CONTEXT and the Dockerfile are on this computer, also when the daemon is
 on a remote host. The image then goes from the server to this computer
@@ -3051,23 +3184,35 @@ and it stays in the memory of the builder sandbox. Build hides the value in
 the output. It does not import an image that has the value. A build with
 --secret does not use the build cache, so each step runs again.
 
-With --official NAME, build builds the official agent template NAME from
-the files in the Sandpit binary, with no CONTEXT. The image gets the name
-of the official template, for example sandpit.invalid/claude-code:<hash>,
-and an older image with that name loses it. The first use of an agent does
-the same build. --base then sets the base image of the build, and -t and
---build-arg make a custom template from the official Dockerfile.
+With --official NAME, build makes the official agent template NAME, with
+no CONTEXT. The daemon makes this template itself, with no builder sandbox,
+as at the first use of the agent. It also looks for a new base image. The
+template has the version of the agent in the settings (see sandpit agent
+update), so a new sandbox uses it. The image gets the name of the official
+template, for example sandpit.invalid/claude-code:<hash>, and an older image
+with that name loses it.
+
+--base slim, --base docker and --base full make the template on that base
+template. A sandbox with --template slim uses the template of --base slim.
+
+With --official and -t, --build-arg, --keep or a --base image of your own,
+build builds the official Dockerfile in a builder sandbox. The image then has
+the pinned version of the agent, or the version of --build-arg. -t and
+--build-arg make a custom template, and --base sets the base image of the
+build.
+
+Press Ctrl-C to cancel the build.
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--base STRING` | Template of the builder sandbox; it must have Docker. With --official, also the base image of the build. templates.base_image in the settings changes the default. The default is `ghcr.io/itbm-labs/sandpit/base:1`. |
+| `--base STRING` | Template of the builder sandbox: docker, full or an image that has Docker (default templates.base_image of the settings, but docker in the place of slim). With --official, the base image of the new template: slim, docker, full or another image (default templates.base_image). |
 | `--build-arg STRING` | Build argument K=V (repeatable). |
 | `-f, --file STRING` | Path of the Dockerfile (default CONTEXT/Dockerfile). |
 | `--keep` | Keep the builder sandbox after the build, to look for errors. |
 | `--no-cache` | Run each step again, and do not use the build cache. |
-| `--official STRING` | Build the official agent template NAME (antigravity, claude-code, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi), or the template of the agent NAME. |
+| `--official STRING` | Make the official agent template NAME (antigravity, claude-code, codex, copilot, cursor, docker-agent, droid, gemini, goose, grok, kiro, opencode, pi), or the template of the agent NAME. |
 | `--pull` | Look for new FROM images in the registries, also when the host has the images. |
 | `--secret STRING` | Build secret for RUN --mount=type=secret: id=ID,src=FILE or id=ID,env=NAME (repeatable). |
 | `-t, --tag STRING` | Name and tag of the image, for example my-template:1. |
@@ -3081,6 +3226,7 @@ $ sandpit template build -t my-tools -f docker/Dockerfile.agent .
 $ sandpit template build -t my-tools --target dev --pull .
 $ sandpit template build -t my-tools --secret id=npm,src=$HOME/.npmrc .
 $ sandpit template build --official claude-code
+$ sandpit template build --official claude-code --base slim
 $ sandpit template build --official codex --build-arg CODEX_VERSION=0.172.0 -t my-codex:1
 ```
 
@@ -3194,6 +3340,14 @@ Ls lists the templates on the host. A template with more than one name has
 one row for each name, with the same ID. template rm NAME removes only that
 name when the template has another one.
 
+SIZE is all the disk space of a template: the downloaded layers and the
+unpacked files or disks. SHARED is the part of it that other templates or
+kits also use, for example the layers of the base image. A removal of the
+template frees SIZE minus SHARED.
+
+The last line is the disk space of all the templates together. It counts
+the shared layers one time, so it is less than the sum of the sizes.
+
 ### sandpit template prune
 
 Remove templates and files that no sandbox uses.
@@ -3209,8 +3363,7 @@ Prune frees the disk space of templates. It removes:
   - with --all, also each other template that no sandbox uses
 
 It asks first when it removes templates. The next sandbox that needs a removed
-template pulls it again. An official agent template that you remove is built
-again, and this can take some minutes.
+template downloads it again.
 
 A template of the build cache stays, because the builder sandboxes use it.
 Remove the build cache first with sandpit template cache prune.
@@ -3240,9 +3393,9 @@ Pull a template image.
 sandpit template pull [--tag NAME] REF [flags]
 ```
 
-Pull pulls a template image on the host. REF is an image reference, an OCI
-layout (oci-layout:/path[:tag]) or a docker save archive
-(docker-archive:/path.tar).
+Pull pulls a template image on the host. REF is an image reference, a base
+template (slim, docker or full), an OCI layout (oci-layout:/path[:tag]) or a
+docker save archive (docker-archive:/path.tar).
 
 The local daemon reads an OCI layout or an archive itself. For a remote
 host, the CLI reads the OCI layout or the archive on this computer and
@@ -3251,6 +3404,8 @@ sends it to the daemon (a template import). The CLI does the same with
 must have a name: a tag in the archive, or the annotation
 io.containerd.image.name or org.opencontainers.image.ref.name in the OCI
 layout.
+
+Press Ctrl-C to cancel the pull.
 
 Options:
 
@@ -3261,6 +3416,7 @@ Options:
 Examples:
 
 ```console
+$ sandpit template pull docker
 $ sandpit template pull registry.example.com/team/codex:1
 $ sandpit template pull docker-archive:/tmp/my-template.tar
 $ sandpit --host build template pull --tag my-template:1 oci-layout:./out:1
@@ -3654,6 +3810,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--dry-run` | Show the plan and change nothing. |
 | `-f, --file STRING` | Path of the environment file (default: sandpit.yaml in this folder or in a parent folder). |
 | `--recreate` | Remove each sandbox with drift and create it again, after a question. |
@@ -4225,6 +4382,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
+| `--allow-sensitive-folders` | Accept a workspace or a mount on the target that is the home folder of the user, that holds it, or that has keys or logins. |
 | `--backend STRING` | Backend of the sandbox on the target (default: the backend of the sandbox). |
 | `--drop-mounts` | Leave out the extra mounts of the sandbox. |
 | `--force` | Do not ask before move removes the secrets of the sandbox on the source. |
@@ -4268,6 +4426,8 @@ Keys in the Sandboxes tab:
   - Up and Down, or k and j: select a sandbox.
   - Enter: show the details of the selected sandbox.
   - a: attach to the agent session of the selected sandbox.
+  - c: attach too, but an agent that does not run goes on with its last
+    conversation, as sandpit run --continue does.
   - t: open a shell in the selected sandbox.
   - e: open the selected sandbox in VS Code or Cursor, as sandpit editor
     open does.
@@ -4277,8 +4437,9 @@ Keys in the Sandboxes tab:
 
 The details of a sandbox have three parts: Info, Network and Ports. Left
 and Right, or h and l, go to the previous or the next part. In the Info
-part, the keys a, t, s and S work as in the Sandboxes tab. The Network part
-shows the network log of the sandbox, and has the keys of the Network tab.
+part, the keys a, c, t, s and S work as in the Sandboxes tab. The Network
+part shows the network log of the sandbox, and has the keys of the Network
+tab.
 Esc closes the details. With --sandbox, the dashboard shows the details of
 that sandbox first.
 
@@ -4492,6 +4653,73 @@ Start, stop and check the daemon.
 sandpit daemon
 ```
 
+### sandpit daemon install
+
+Install the daemon as a service of your user, and start it.
+
+```text
+sandpit daemon install [--linger] [flags]
+```
+
+Install makes the daemon start at each login, and starts it now:
+
+  - Linux: the systemd user unit sandpitd.service. When a package gave the
+    unit, install enables it. Else install writes the unit to
+    ~/.config/systemd/user. It does not change a unit that you wrote.
+  - macOS: a launchd agent in ~/Library/LaunchAgents.
+  - Windows: the start-up entry "Sandpit Daemon" of your user.
+
+The service needs no administrator rights, and it is never a service of
+root. When the daemon runs in the background already, install stops it and
+the service starts a new one. The sandboxes keep running. A second install
+changes nothing, or writes the new path of the daemon after it moved.
+
+On Linux, systemd stops the daemon and the sandboxes when your last session
+ends. With --linger, they keep running after you log out. Use it on a
+server.
+
+The service does not get the variables of your shell. Install refuses to
+work when SANDPIT_CONFIG_DIR, SANDPIT_DATA_DIR, SANDPIT_STATE_DIR or
+SANDPIT_RUNTIME_DIR is set. On a system with no service manager, for
+example in a container, use "sandpit daemon start".
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--linger` | Keep the daemon and the sandboxes running after you log out (Linux with systemd). |
+
+Examples:
+
+```console
+$ sandpit daemon install
+$ sandpit daemon install --linger
+```
+
+### sandpit daemon log-level
+
+Show or change the level of the daemon log.
+
+```text
+sandpit daemon log-level [LEVEL]
+```
+
+Log-level changes the level of the daemon log: debug, info, warn or error. A
+level also has the messages of the higher levels. With no LEVEL, the command
+prints the present level.
+
+The level applies at once and until the daemon stops. The daemon starts again
+with the level of its flag -log-level, which is info by default. The log can
+have the names of hosts and of files at each level.
+
+Examples:
+
+```console
+$ sandpit daemon log-level debug
+$ sandpit daemon logs --follow
+$ sandpit daemon log-level info
+```
+
 ### sandpit daemon logs
 
 Show the daemon log.
@@ -4594,8 +4822,8 @@ log. On Windows, the start-up entry "Sandpit Daemon" starts the daemon only
 at login, so start also runs sandpitd in the background. Start waits until
 the daemon answers.
 
-The desktop app installs the service. A package or "make install" can also
-install the systemd user unit.
+"sandpit daemon install" and the desktop app install the service. A package
+or "make install" can also install the systemd user unit.
 
 Start and stop manage only the local daemon of this user, at the socket in
 the runtime folder (SANDPIT_RUNTIME_DIR). They refuse another --host or
@@ -4637,6 +4865,22 @@ process (TerminateProcess), but only when its program is sandpitd.exe.
 An update can change the default runtime folder. Stop then also finds the
 daemon of the earlier version, which runs with the earlier folder.
 
+### sandpit daemon uninstall
+
+Remove the service of the daemon.
+
+```text
+sandpit daemon uninstall
+```
+
+Uninstall removes the service that "sandpit daemon install" or the desktop
+app made. The daemon then does not start at login. With systemd and launchd,
+uninstall also stops the daemon. The sandboxes keep running, and your
+settings, secrets and templates stay.
+
+A systemd unit that a package installed, or that you wrote, stays on the
+disk. Uninstall only turns it off. Lingering also stays as it is.
+
 ### sandpit df
 
 Show the disk usage of templates, sandboxes, the registry mirror and the build cache.
@@ -4666,26 +4910,53 @@ Options:
 Check the host for Sandpit.
 
 ```text
-sandpit doctor
+sandpit doctor [flags]
 ```
 
 Doctor checks that the host can run sandboxes: gVisor (runsc), the
 newuidmap and newgidmap helpers, subordinate IDs, user namespaces, the
 Ubuntu AppArmor restriction, /dev/kvm, the Windows Hypervisor Platform,
 Git and the Git remote helper git-remote-sandpit, the free disk space, the
-settings file, the daemon, the backends, the resource limits, the secret
-store, the secrets, the registry mirror and the SSH agent of the host. Each
-check shows ok, warn, fail or info, and a hint. Doctor returns exit code 1
-when a check fails.
+settings, the daemon, the backends, the resource limits, the organisation
+policy, the secret store, the secrets, the registry mirror and the SSH
+agent of the host. Each check shows ok, warn, fail or info, and a hint.
+
+The last line tells what new sandboxes are, for example "Ready: new
+sandboxes are microVMs (libkrun)." Doctor returns exit code 1 when a check
+fails or when new sandboxes do not work.
+
+A check fails only when you use the part. You use the backend of new
+sandboxes and the backends of your sandboxes. A missing part of another
+backend gives an info line. For example, a computer with KVM needs no
+runsc. When no daemon runs, the settings and /dev/kvm tell doctor which
+backend a daemon selects.
+
+With --json, doctor prints a list of checks. The field "id" of a check
+does not change in a later version, so use it in scripts.
+See docs/troubleshooting.md for the IDs.
+
+For a bug report, --format markdown prints the text for the bug form, and
+--bundle writes an archive with the result of doctor, the versions, the
+settings with no secrets, the last lines of the logs and the states of the
+sandboxes. Both replace secrets, the name of the user, the names of the
+sandboxes and private paths. Doctor sends nothing: look at the result, and
+share it yourself. With these flags, the exit code does not tell the result
+of the checks.
+
+With --isolation, doctor starts two small sandboxes and tries to leave the
+first one as root: it looks for the files, the servers and the kernel of this
+computer, the metadata address of a cloud, the other sandbox, a blocked host
+and the value of a secret. It prints a table with pass or fail for each
+check, and removes the sandboxes. Exit code 1 tells that a check failed. The
+result "skip" tells that a check could not prove something. See "Check the
+isolation yourself" in docs/security.md.
 
 The libkrun backend needs /dev/kvm, libkrun, the guest kernel (libkrunfw)
 and the guest tools of the Sandpit release. The daemon checks them, and
-the "backend libkrun" line shows the result. A backend that is not the
-default backend and does not work gives an info line, not a failure.
-On Linux, the backend auto selects libkrun when it works, else gVisor.
-On macOS, the daemon has only the vz backend. Doctor fails when the
-daemon does not have the default backend, for example the backend
-setting vz on Linux.
+the "backend libkrun" line shows the result. On Linux, the backend auto
+selects libkrun when it works, else gVisor. On macOS, the daemon has only
+the vz backend. Doctor fails when the daemon does not have the default
+backend, for example the backend setting vz on Linux.
 
 On macOS, doctor does not do the checks of runsc, newuidmap, newgidmap,
 the subordinate IDs, the user namespaces, AppArmor and /dev/kvm. These
@@ -4740,6 +5011,15 @@ CLI and the daemon, the transport, the scope of the credentials and, for a
 tcp:// host, the end dates of the client certificate and of the server
 certificate. A certificate that ends in less than 14 days gives a warning.
 Run sandpit doctor on the server for the host checks.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--backend STRING` | Backend of the sandboxes of --isolation (the default is the backend of new sandboxes). |
+| `--bundle STRING` | Write the diagnostics for a bug report to this new `.tar.gz` file, with no secrets. |
+| `--format STRING` | Output format: table, json, or markdown for a bug report. The default is `table`. |
+| `--isolation` | Start two small sandboxes, and check that the first one cannot reach this computer, the other sandbox, blocked hosts and secrets. |
 
 ### sandpit host
 
@@ -4890,15 +5170,20 @@ Show and change the settings of the daemon.
 sandpit settings
 ```
 
-Settings shows and changes the settings file of the local daemon,
-settings.yaml. A key has the name of its group and its own name, for
-example approvals.timeout. "sandpit settings ls" shows all keys.
+Settings shows and changes the settings file of the daemon, settings.yaml. A
+key has the name of its group and its own name, for example
+approvals.timeout. "sandpit settings ls" shows all keys.
 
 A change keeps the comments and the other keys of the file. Sandpit checks
 the new value first, and it does not write a file that the daemon cannot
 read. Then the daemon reads the file again: you do not have to reload or
 restart it. Some keys apply only when the daemon starts, and the command
 tells you about them.
+
+The commands also work for the daemon of another host (--host), when your
+token has the scope admin. A key that names a program or a file of that
+host, or that opens the host to other computers, changes only on the host
+itself.
 
 Examples:
 
@@ -4927,6 +5212,9 @@ edit the copy again. The settings file does not change until the copy is
 good. An editor that runs in its own window must wait until you close the
 file, for example "code --wait".
 
+Edit works only on the computer of the daemon, because the API does not give
+the passwords and the tokens of the file.
+
 Examples:
 
 ```console
@@ -4942,10 +5230,12 @@ Print the value of a setting.
 sandpit settings get KEY
 ```
 
-Get prints the value of one key: the value in the settings file, or the
-default. A list has one item on each line. A map and a list of entries, for
-example event_sinks, are YAML. The output has the full value, also a
-password in the URL of the upstream proxy.
+Get prints the value of one key that the daemon uses. A list has one item on
+each line. A map and a list of entries, for example event_sinks, are YAML.
+
+For the local daemon, the output has the full value, also a password in the
+URL of the upstream proxy. For the daemon of another host, the output does
+not have the passwords and the tokens.
 
 Examples:
 
@@ -4962,20 +5252,29 @@ List the settings with their values.
 sandpit settings ls [KEY...] [flags]
 ```
 
-Ls lists the keys of the settings file with their values. SOURCE is file for
-a key that the file sets, else default. Give a KEY or the name of a group,
-for example resources, to see only these keys.
+Ls lists the keys of the settings file with the values that the daemon uses.
+SOURCE is the place of the value:
+
+  file          the settings file sets the key
+  default       no place sets the key
+  environment   a variable of the daemon, for example HTTPS_PROXY
+  organisation  the organisation policy does not permit another value
+
+Give a KEY or the name of a group, for example resources, to see only these
+keys. When the daemon does not run, the list has only the values of the file
+and the defaults.
 
 The table hides the password of the upstream proxy, and it shows only the
 names of the event sinks and of the driver plug-ins. The output of --format
-json has the full values.
+json has the full values. For the daemon of another host, no output has the
+passwords and the tokens.
 
 Options:
 
 | Option | Description |
 | --- | --- |
-| `--changed` | Show only the keys that the settings file sets. |
-| `--wide` | Also show when a change applies, and a description. |
+| `--changed` | Show only the keys with a value that is not the default. |
+| `--wide` | Also show the default, when a change applies, and a description. |
 
 Examples:
 
@@ -4993,15 +5292,15 @@ Print the path of the settings file.
 sandpit settings path
 ```
 
-Path prints the path of the settings file of the local daemon. The file does
-not exist until something changes a setting.
+Path prints the path of the settings file on the computer of the daemon. The
+file does not exist until something changes a setting.
 
 ### sandpit settings set
 
 Change a setting.
 
 ```text
-sandpit settings set KEY VALUE...
+sandpit settings set KEY {VALUE... | --value-stdin} [flags]
 ```
 
 Set writes the value of one key to the settings file, and makes the daemon
@@ -5011,8 +5310,21 @@ Give the items of a list as more than one VALUE. Put -- before a VALUE that
 starts with "-". A list of entries, for example event_sinks, is one VALUE in
 YAML or JSON. For a long value, use "sandpit settings edit".
 
-An entry of a map has its name after the key: agents.claude, or
-credentials.rate_limits.anthropic.
+A VALUE on the command line stays in the history of your shell, and the other
+users of this computer can see it in the list of the processes. So for a value
+with a password, for example the URL of a proxy, use --value-stdin: the
+command then reads the VALUE from stdin. In a terminal, it asks for the VALUE
+with no echo.
+
+An entry of a map has its name after the key, for example
+credentials.rate_limits.anthropic. An entry of agents has the keys template
+and version: agents.claude.version. The key agents.claude is the template.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--value-stdin` | Read the VALUE from stdin, or ask for it with no echo in a terminal. |
 
 Examples:
 
@@ -5022,6 +5334,7 @@ $ sandpit settings set resources.memory 8GiB
 $ sandpit settings set hooks.start /usr/local/bin/one /usr/local/bin/two
 $ sandpit settings set agents.claude registry.example.com/team/claude-code:1
 $ sandpit settings set event_sinks '[{"name": "local", "type": "jsonl", "path": "/home/me/events.jsonl"}]'
+$ sandpit settings set network.upstream_proxy --value-stdin
 ```
 
 ### sandpit settings unset
@@ -5041,6 +5354,81 @@ Examples:
 ```console
 $ sandpit settings unset resources.memory
 $ sandpit settings unset approvals agents.claude
+```
+
+### sandpit setup
+
+Prepare this computer for the first sandbox, step by step.
+
+```text
+sandpit setup [--yes | --no-input] [--agent NAME] [--preset PRESET] [flags]
+```
+
+Setup prepares this computer, step by step:
+
+  - host: look for problems that stop the sandboxes. Show the command that
+    corrects each problem, and offer to run it.
+  - service: install the daemon as a service of your user, and start it.
+  - proxy: when your shell uses a proxy, give it to the daemon. A service
+    does not get the variables of your shell.
+  - linger: on a Linux server, keep the sandboxes after you log out.
+  - preset: select the network access of the sandboxes.
+  - credentials: find your API keys, and offer to import each one.
+  - agent: select an agent, and log in or set its key.
+  - template: prepare the template of the agent.
+  - completion: turn on the completion of the commands in your shell.
+  - updates: turn on a hint when there is a new version of Sandpit. This is
+    off by default, because it asks GitHub one time each day.
+  - test: start a small sandbox, and remove it.
+
+At the end, setup shows the next command. You can run setup again at any
+time: it shows what is good already, and asks only about the rest. Ctrl-C
+stops setup, and the finished steps stay.
+
+Setup runs a command with sudo only after it shows the full command and you
+answer yes. Do not run setup itself with sudo.
+
+In a script, use one of these flags:
+
+  - --yes: take the default answer of each question. This selects the agent
+    that fits this computer, and can download its template (about 450 MB).
+    Setup does not run a command with sudo.
+  - --no-input: ask nothing, and change only what a flag selects. Setup
+    installs and starts the service, and keeps the preset. Setup also works
+    like this when it has no terminal.
+
+With --fix, setup also runs the commands that correct the host and does not
+ask. They use sudo, which must then need no password.
+
+The exit codes are:
+
+  - 0: each step is good, is skipped, or waits for you ("todo").
+  - 1: a step failed, or this computer cannot run a sandbox.
+  - 125: a flag is wrong, or setup cannot start.
+  - 130: you pressed Ctrl-C.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--agent STRING` | The agent to prepare, for example claude, or none. |
+| `--check-updates` | Ask GitHub for a new version one time each day, and show a hint (updates.check). |
+| `--completion` | Turn on the completion of the commands in your shell. |
+| `--fix` | Run the commands that correct this computer, also with sudo, and do not ask. |
+| `--import` | Import each API key that setup finds, also the GitHub token. |
+| `--linger` | Keep the daemon and the sandboxes running after you log out (Linux with systemd). |
+| `--preset STRING` | The network preset: allow-all, balanced or deny-all. |
+| `--skip STRING` | Steps to skip: host, service, proxy, linger, preset, credentials, agent, template, completion, updates, test. |
+| `-y, --yes` | Take the default answer of each question. |
+
+Examples:
+
+```console
+$ sandpit setup
+$ sandpit setup --yes
+$ sandpit setup --no-input --agent claude --preset balanced
+$ sandpit setup --no-input --fix --linger --import --agent codex
+$ sandpit setup --skip completion,test
 ```
 
 ### sandpit system
@@ -5411,6 +5799,59 @@ Examples:
 ```console
 $ sandpit uninstall --dry-run
 $ sandpit uninstall
+```
+
+### sandpit upgrade
+
+Install the latest version of Sandpit on this computer.
+
+```text
+sandpit upgrade [--check | --rollback] [--restart] [flags]
+```
+
+Upgrade asks GitHub for the latest release of Sandpit, and updates this
+computer when the release is newer. The request has no data about you or
+about this computer.
+
+The way of the update depends on the install:
+
+  - The installer script or the tarball: upgrade downloads the new version,
+    checks its signature and its SHA-256, and exchanges the folder of the
+    programs in one step. The old version stays next to it, and
+    "sandpit upgrade --rollback" goes back.
+  - The .deb or .rpm package: upgrade downloads the new package, checks it
+    and shows the command that installs it. In a terminal, upgrade also
+    offers to run the command.
+  - Another way, for example Homebrew or winget: upgrade shows the command
+    or the steps.
+
+The sandboxes keep running during an update. The daemon uses the old version
+until it starts again. Upgrade asks before it starts the daemon again. The
+terminals that are open in the sandboxes then connect again. When the new
+daemon does not start, upgrade puts the old version of a tarball back.
+
+Upgrade checks the signature with the public key of the project, which is in
+the release builds, or with the program cosign. It does not install a
+release with no good signature.
+
+To see a hint when there is a new version, set the key updates.check. The
+hint is off by default.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--check` | Only tell if there is a newer version. |
+| `--restart` | Start the daemon again after the update, and do not ask. |
+| `--rollback` | Go back to the version before the last update (only an install from the tarball). |
+
+Examples:
+
+```console
+$ sandpit upgrade --check
+$ sandpit upgrade
+$ sandpit upgrade --restart
+$ sandpit upgrade --rollback
 ```
 
 ### sandpit version

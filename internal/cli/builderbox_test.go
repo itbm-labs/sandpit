@@ -213,7 +213,7 @@ func TestTemplateBuildBlockedHosts(t *testing.T) {
 		return exec(x)
 	}
 	h.srv.Unlock()
-	h.mustRun(1, "template", "build", "app")
+	h.mustRun(exitSandpit, "template", "build", "app")
 	if want := "The policy blocked dhi.io. Allow it with: sandpit policy allow network dhi.io\n"; !strings.HasSuffix(h.errs(), want) ||
 		!strings.Contains(h.errs(), "docker build failed with exit code 1") {
 		t.Errorf("stderr %q, want the end %q", h.errs(), want)

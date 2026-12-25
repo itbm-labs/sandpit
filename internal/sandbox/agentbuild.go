@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/agentdef"
+	"github.com/itbm-labs/sandpit/internal/display"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/templates"
 )
@@ -71,10 +72,22 @@ var errAgentBuildTimeout = errors.New("the build took too long")
 // agentBuild is the build of the template of an agent file.
 type agentBuild struct {
 	agent string
-	// base is the normalised reference of the base image.
-	base    string
-	install []agentdef.Install
-	hosts   []string
+	build *agentdef.Build
+	// base is the normalised reference of the base image (setBase). It is
+	// empty while the version of the built-in agent is not known.
+	base string
+}
+
+// setBase sets the base image of the build, and returns the name of the
+// template that the build makes from it. An error is an *Error.
+func (b *agentBuild) setBase(ref string) (string, error) {
+	base, err := templates.NormaliseRef(ref)
+	if err != nil {
+		return "", errInvalid("Correct build.base in the agent file.", "bad base image %q of the agent %s: %s",
+			cleanText(ref, 256), b.agent, cleanText(err.Error(), maxErrText))
+	}
+	b.base = base
+	return b.build.Ref(b.agent, base), nil
 }
 
 // neededTemplate returns the template that must be on the host, or in a
@@ -184,7 +197,7 @@ func (m *manager) runAgentBuild(ctx context.Context, e *entry, b *agentBuild, re
 		NoMCP:     true,
 		helper: &helperPlan{
 			info:  HelperInfo{Kind: HelperKindBuild, Parent: parent.Name, ParentID: parent.ID},
-			allow: b.hosts,
+			allow: b.build.Hosts,
 		},
 	})
 	if err != nil {
@@ -208,8 +221,8 @@ func (m *manager) runAgentBuild(ctx context.Context, e *entry, b *agentBuild, re
 		xerr.Hint = "Use an image that has the agent (the key image of the agent file). " + xerr.Hint
 		return xerr
 	}
-	for i, in := range b.install {
-		step := fmt.Sprintf("installing the agent %s (%d of %d)", b.agent, i+1, len(b.install))
+	for i, in := range b.build.Install {
+		step := fmt.Sprintf("installing the agent %s (%d of %d)", b.agent, i+1, len(b.build.Install))
 		progress(step)
 		out.start(in.Run, func(line string) { progress(step + ": " + line) })
 		code, err := m.runInstall(ctx, sb, in, out)
@@ -297,7 +310,7 @@ func installError(b *agentBuild, i, code int, out *buildOutput) *Error {
 	if code < 0 {
 		return newError(CodeUnavailable, "Try again.", "the connection to the builder closed during %s", what)
 	}
-	msg := fmt.Sprintf("%s failed with exit code %d (%s)", what, code, cleanText(strings.TrimSpace(b.install[i].Run), 80))
+	msg := fmt.Sprintf("%s failed with exit code %d (%s)", what, code, cleanText(strings.TrimSpace(b.build.Install[i].Run), 80))
 	if tail := cleanText(strings.Join(out.tail, " "), maxErrText); tail != "" {
 		msg += ": " + tail
 	}
@@ -379,11 +392,11 @@ func (m *manager) pruneAgentTemplates(agent string) {
 	keep := ""
 	switch f, err := m.agents.Get(agent); {
 	case err == nil && f.Def.Build != nil:
-		ref, _, xerr := defaultTemplate(f.Def.Adapter(nil), f.Def, m.settings())
-		if xerr != nil {
+		c, xerr := m.defaultTemplate(f.Def.Adapter(nil), f.Def, m.settings(), "", display.Size{})
+		if xerr != nil || c.version != nil {
 			return
 		}
-		keep = ref
+		keep = c.ref
 	case err != nil && !errors.Is(err, agentdef.ErrNotFound):
 		// The user edits the file.
 		return

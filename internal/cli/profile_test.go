@@ -47,12 +47,12 @@ func TestSystemProfile(t *testing.T) {
 	}
 
 	// The command never writes over a file.
-	if code := h.run("system", "profile", "heap", "-o", "c.pprof"); code != 1 || !strings.Contains(h.errs(), "exists") {
+	if code := h.run("system", "profile", "heap", "-o", "c.pprof"); code != exitSandpit || !strings.Contains(h.errs(), "exists") {
 		t.Errorf("a file that exists: %d %q", code, h.errs())
 	}
 	read("c.pprof", "profile cpu 5")
 	h.term.isTerm = true
-	if code := h.run("system", "profile", "heap", "-o", "-"); code != 1 || !strings.Contains(h.errs(), "does not write it to a terminal") {
+	if code := h.run("system", "profile", "heap", "-o", "-"); code != exitSandpit || !strings.Contains(h.errs(), "does not write it to a terminal") {
 		t.Errorf("a terminal: %d %q", code, h.errs())
 	}
 	for _, tc := range []struct {

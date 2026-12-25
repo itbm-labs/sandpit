@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 
+	"go.yaml.in/yaml/v3"
+
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 )
 
@@ -149,6 +151,31 @@ func (e *engine) setPreset(p Preset) error {
 		st.preset = p
 		return true, nil
 	})
+}
+
+// presetSaved tells if the policy file has a preset. A file that it cannot
+// read counts as saved: a change of the preset then gives the error.
+func (e *engine) presetSaved() bool {
+	if e.opts.Path == "" {
+		return true
+	}
+	data, err := readPolicyFile(e.opts.Path)
+	if err != nil {
+		return true
+	}
+	root, err := decodeOneDocument(data)
+	if err != nil {
+		return true
+	}
+	if root == nil || root.Kind != yaml.MappingNode {
+		return root != nil
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "default" && !isNull(resolve(root.Content[i+1])) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *engine) reload() error {

@@ -16,6 +16,7 @@ from sandpit_sdk import (
     Client,
     Code,
     HostError,
+    Reason,
     SandpitError,
     TLSBundleError,
     TLSOptions,
@@ -165,6 +166,20 @@ def test_command_session(sp: Client) -> None:
     assert sp.get_exec(ex.id).id == ex.id
 
 
+def test_agent_runs(sp: Client) -> None:
+    assert "agent-run" in (sp.system_info().features or [])
+    sp.wait(sp.start_sandbox("sdk-codex", start_agent=False).id)
+    session = sp.create_exec("sdk-codex", {"agent": True, "resume": True, "tty": True})
+    assert session.started
+    with pytest.raises(SandpitError) as info:
+        sp.create_exec("sdk-codex", {"agent": True, "agent_args": ["--model", "x"]})
+    assert info.value.reason == Reason.AGENT_RUNNING
+    task = sp.create_exec("sdk-codex", {"agent": True, "prompt": "fix the failing test"})
+    assert task.id != session.id
+    assert not task.tty
+    sp.wait(sp.stop_sandbox("sdk-codex", timeout=5).id)
+
+
 def test_templates_rules_log_and_secrets(sp: Client) -> None:
     refs = {t.ref for t in sp.list_templates()}
     assert {
@@ -247,6 +262,21 @@ def test_prune_templates(sp: Client) -> None:
     result = sp.prune_templates(dry_run=True)
     assert result.templates == []
     assert result.freed_bytes >= 0
+
+
+def test_agent_versions(sp: Client) -> None:
+    agent = {a.name: a for a in sp.list_agents()}["claude"]
+    assert agent.version_setting == "pinned"
+    assert agent.version == agent.pinned_version
+    op = sp.wait(sp.update_agent("claude", "9.8.7").id)
+    assert op.kind == "agent.update"
+    agent = {a.name: a for a in sp.list_agents(check=True)}["claude"]
+    assert (agent.version, agent.version_setting, agent.template_ready) == ("9.8.7", "9.8.7", True)
+    # With no version, the request asks for the newest version.
+    sp.wait(sp.update_agent("codex").id)
+    with pytest.raises(SandpitError) as info:
+        sp.update_agent("shell")
+    assert info.value.code == "invalid_argument"
 
 
 def test_policy_log_ocsf(sp: Client) -> None:

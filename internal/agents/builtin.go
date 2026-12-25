@@ -27,17 +27,22 @@ const (
 )
 
 // ShellCommand returns the command of the shell agent. A template with no
-// Bash, for example Alpine, gets sh. The shell gets the agent arguments,
-// for example -c and a command line. The last item is $0 of the script.
+// Bash, for example Alpine, gets sh. The arguments after the command go to
+// that shell, for example -c and a command line. The last item is the name
+// ($0) of the script.
 func ShellCommand() []string {
 	return []string{"/bin/sh", "-c", `command -v bash >/dev/null 2>&1 && exec bash -l "$@"; exec sh -l "$@"`, "sh"}
 }
+
+// defaultBase is the base image of the templates in the table of the
+// built-in agents: the default of the build.
+var defaultBase = officialtemplates.DefaultBaseImage()
 
 // officialRef returns the derived name of an official agent template for
 // the default base image of the build. The daemon uses the name for the
 // base image of its settings instead (see TemplateFor).
 func officialRef(name string) string {
-	ref, err := officialtemplates.RefFor(name, officialtemplates.DefaultBaseImage())
+	ref, err := officialtemplates.RefFor(name, defaultBase)
 	if err != nil {
 		// The inputs are embedded and the default base is checked at
 		// init, so this is a defect of the build.
@@ -107,6 +112,7 @@ var builtins = []Agent{
 		MCP:         claudeMCP,
 		Model:       claudeModel,
 		ContextFile: ".claude/CLAUDE.md",
+		Setup:       claudeSetup,
 		// The session history, the task lists, the shell snapshots, the
 		// feature flag cache and the credential file of Claude Code.
 		StatePaths: []string{
@@ -114,6 +120,8 @@ var builtins = []Agent{
 			"~/.claude/statsig", "~/.claude/.credentials.json",
 		},
 		PermissionFlags: []string{"--dangerously-skip-permissions"},
+		Resume:          claudeResume,
+		UserConfig:      claudeConfig,
 		available:       true,
 	},
 	{
@@ -134,10 +142,13 @@ var builtins = []Agent{
 		MCP:         codexMCP,
 		Model:       codexModel,
 		ContextFile: ".codex/AGENTS.md",
+		Setup:       codexSetup,
 		// The sessions, the logs, the prompt history and the credential
 		// file of Codex.
 		StatePaths:      []string{"~/.codex/sessions", "~/.codex/log", "~/.codex/history.jsonl", "~/.codex/auth.json"},
 		PermissionFlags: []string{"--dangerously-bypass-approvals-and-sandbox"},
+		Resume:          codexResume,
+		UserConfig:      codexConfig,
 		available:       true,
 	},
 	{
@@ -157,16 +168,22 @@ var builtins = []Agent{
 		OAuth:       &OAuth{Service: "google", Files: geminiFiles},
 		MCP:         geminiMCP,
 		ContextFile: ".gemini/GEMINI.md",
+		Setup:       geminiSetup,
+		// With both variables of the google service, Gemini CLI prints a
+		// warning at each start and uses GOOGLE_API_KEY.
+		OmitEnv: []string{"GOOGLE_API_KEY"},
 		// The chat history, the OAuth credential file and the Google
 		// account of the login of Gemini CLI.
 		StatePaths:      []string{"~/.gemini/tmp", "~/.gemini/oauth_creds.json", "~/.gemini/google_accounts.json"},
 		PermissionFlags: []string{"--yolo"},
+		Resume:          geminiResume,
+		UserConfig:      geminiConfig,
 		available:       true,
 	},
 	{
 		Name:        "shell",
 		Description: "A login shell with no agent: Bash, or sh when the template has no Bash",
-		Template:    officialtemplates.DefaultBaseImage(),
+		Template:    defaultBase,
 		Command:     ShellCommand(),
 		Services:    []string{"github"},
 		Rules:       []string{},
@@ -201,6 +218,8 @@ var builtins = []Agent{
 		// COPILOT_ALLOW_ALL has the same effect as --yolo.
 		Ask:             &AskAdapter{Unset: []string{"COPILOT_ALLOW_ALL"}},
 		PermissionFlags: []string{"--yolo"},
+		Resume:          copilotResume,
+		UserConfig:      copilotConfig,
 		available:       true,
 	},
 	{
@@ -229,6 +248,8 @@ var builtins = []Agent{
 		// OpenCode reads ~/.claude/CLAUDE.md only when this file does not
 		// exist.
 		ContextFile: ".config/opencode/AGENTS.md",
+		Resume:      opencodeResume,
+		UserConfig:  opencodeConfig,
 		available:   true,
 	},
 	{
@@ -252,6 +273,9 @@ var builtins = []Agent{
 		// Kiro reads each file of the steering folder.
 		ContextFile:     ".kiro/steering/sandpit.md",
 		PermissionFlags: []string{"--trust-all-tools"},
+		Setup:           kiroSetup,
+		Resume:          kiroResume,
+		UserConfig:      kiroConfig,
 		available:       true,
 	},
 	{
@@ -295,6 +319,8 @@ var builtins = []Agent{
 		// the remote MCP servers with the key that seals them.
 		StatePaths:      []string{"~/.cagent", "~/.config/cagent/mcp-oauth-tokens.enc", "~/.config/cagent/mcp-oauth-keyring"},
 		PermissionFlags: []string{"--yolo"},
+		Resume:          dockerAgentResume,
+		UserConfig:      dockerAgentConfig,
 		available:       true,
 	},
 	{
@@ -338,6 +364,8 @@ var builtins = []Agent{
 			"~/.gemini/antigravity-cli/log", "~/.gemini/antigravity-cli/crashes",
 		},
 		PermissionFlags: []string{"--dangerously-skip-permissions"},
+		Resume:          antigravityResume,
+		UserConfig:      antigravityConfig,
 		available:       true,
 	},
 	{
@@ -362,6 +390,8 @@ var builtins = []Agent{
 		// API key. The command makes a new configuration file.
 		StatePaths:      []string{"~/.cursor/chats", "~/.cursor/projects", "~/.cursor/cli-config.json", "~/.config/cursor/auth.json"},
 		PermissionFlags: []string{"--force", "--trust", "--approve-mcps"},
+		Resume:          cursorResume,
+		UserConfig:      cursorConfig,
 		available:       true,
 	},
 	{
@@ -390,6 +420,8 @@ var builtins = []Agent{
 		},
 		PermissionFlags:       []string{"--auto", "high"},
 		PromptPermissionFlags: []string{"--skip-permissions-unsafe"},
+		Resume:                droidResume,
+		UserConfig:            droidConfig,
 		available:             true,
 	},
 	{
@@ -423,6 +455,8 @@ var builtins = []Agent{
 		Ask:         &AskAdapter{Env: []string{"GOOSE_MODE=approve"}},
 		// The sessions, the logs and the secrets of Goose.
 		StatePaths: []string{"~/.local/share/goose/sessions", "~/.local/state/goose", "~/.config/goose/secrets.yaml"},
+		Resume:     gooseResume,
+		UserConfig: gooseConfig,
 		available:  true,
 	},
 	{
@@ -449,6 +483,8 @@ var builtins = []Agent{
 			"~/.grok/memtrace", "~/.grok/agent_id", "~/.grok/auth.json",
 		},
 		PermissionFlags: []string{"--always-approve"},
+		Resume:          grokResume,
+		UserConfig:      grokConfig,
 		available:       true,
 	},
 	{
@@ -480,6 +516,8 @@ var builtins = []Agent{
 		// the MCP servers.
 		StatePaths:      []string{"~/.pi/agent/sessions", "~/.pi/agent/auth.json", "~/.pi/agent/mcp-auth.json", "~/.pi/agent/mcp.log"},
 		PermissionFlags: []string{"--approve"},
+		Resume:          piResume,
+		UserConfig:      piConfig,
 		available:       true,
 	},
 }
@@ -530,6 +568,13 @@ func (a Agent) clone() Agent {
 	}
 	a.Ask = a.Ask.clone()
 	a.Model = a.Model.clone()
+	if a.Setup != nil {
+		st := *a.Setup
+		a.Setup = &st
+	}
+	a.Resume = a.Resume.clone()
+	a.UserConfig = a.UserConfig.clone()
+	a.OmitEnv = slices.Clone(a.OmitEnv)
 	return a
 }
 
@@ -641,15 +686,15 @@ func validEnvName(s string) bool {
 }
 
 // TemplateFor returns the default template of the agent for the base image
-// base, which the daemon gets from templates.base_image: the derived name
-// of the official agent template of the agent for base, or base for an
-// agent that uses the base image. For any other agent it returns Template.
+// base, a short name or a reference, which the daemon gets from the request
+// or the settings: the derived name of the official agent template of the
+// agent for base, or base for an agent that uses the base image. For any
+// other agent it returns Template.
 func (a Agent) TemplateFor(base string) string {
-	def := officialtemplates.DefaultBaseImage()
-	if a.Template == def {
+	if a.Template == defaultBase {
 		return officialtemplates.BaseImage(base)
 	}
-	if tmpl, _, ok := officialtemplates.ParseRef(a.Template); ok && officialtemplates.IsCurrent(a.Template, def) {
+	if tmpl, _, ok := officialtemplates.ParseRef(a.Template); ok && officialtemplates.IsCurrent(a.Template, defaultBase) {
 		if ref, err := officialtemplates.RefFor(tmpl, officialtemplates.BaseImage(base)); err == nil {
 			return ref
 		}

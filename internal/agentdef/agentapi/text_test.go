@@ -4,16 +4,24 @@ import (
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 func TestTexts(t *testing.T) {
-	yes, ref, msg := true, "shell", "bad"
+	yes, msg := true, "bad"
+	tp, _ := officialtemplates.ForAgent("claude")
+	ref, err := tp.Ref(officialtemplates.DefaultBaseImage())
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := officialtemplates.DefaultBaseImage()
 	tests := []struct {
 		name             string
 		ag               api.AgentInfo
 		source, template string
 	}{
-		{"built-in", api.AgentInfo{Source: api.AgentSourceBuiltin, OfficialTemplate: &ref}, "built-in", "build at first use"},
+		{"built-in", api.AgentInfo{Source: api.AgentSourceBuiltin, Template: &ref}, "built-in", "build at first use"},
+		{"base image", api.AgentInfo{Source: api.AgentSourceBuiltin, Template: &base}, "built-in", "pull at first use"},
 		{"ready", api.AgentInfo{Source: api.AgentSourceBuiltin, TemplateReady: true}, "built-in", "ready"},
 		{"changed", api.AgentInfo{Source: api.AgentSourceUser, Overrides: &yes, TemplateReady: true}, "changed", "ready"},
 		{"image", api.AgentInfo{Source: api.AgentSourceUser}, "agent file", "pull at first use"},

@@ -3,8 +3,8 @@
 # of the pinned version.
 #
 # The workflow runs each week and on a manual run. It covers the agents
-# that have an OAuth login in Sandpit (claude-code, codex and gemini), and
-# Docker Agent (docker-agent).
+# that have an OAuth login in Sandpit (claude-code, codex and gemini),
+# OpenCode (opencode) and Docker Agent (docker-agent).
 #   - The drift job runs scripts/oauth-drift.sh --latest. The script
 #     downloads the latest npm packages, and checks that they still have
 #     the OAuth values of Sandpit: the client IDs, the endpoints, the
@@ -17,9 +17,12 @@
 #     summary shows the pinned and the latest version of each agent. The
 #     job runs the agent smoke test, the agent OAuth test and the test with a
 #     model server (TestAgentSmoke, TestAgentOAuth and TestModelServerAgents
-#     in test/e2e) on the agent image. The tests use fake secrets, a fake API
-#     host, a fake OAuth provider and a fake model server. They do not
-#     connect to the real API hosts or OAuth providers.
+#     in test/e2e) on the agent image. It also runs the terminal test
+#     (TestAgentSmokeTerminal), except for docker-agent: a new version of an
+#     agent can have a new question at its first start, or another way to
+#     continue a conversation. The tests use fake secrets, a fake API host, a
+#     fake OAuth provider and a fake model server. They do not connect to the
+#     real API hosts or OAuth providers.
 #   - The mcp job runs scripts/mcp-config-check.sh --latest (step
 #     mcp-config-check). It covers claude, codex, gemini, copilot, droid,
 #     opencode and pi. The script installs the latest npm package of each
@@ -29,7 +32,8 @@
 #     no MCP adapter: the build of its template in the smoke job checks the
 #     MCP gateway entry of its agent file.
 # The workflow does not push or sign an image, and it does not change the
-# pinned versions.
+# pinned versions. To upgrade an agent, change its version in
+# templates/<name>/Dockerfile, and run "make agent-pins" for the checksums.
 #
 # Set-up:
 #   - The jobs run only when the repository variable SANDPIT_AGENTS_LATEST
@@ -120,6 +124,10 @@ jobs:
             agent: gemini
             package: "@google/gemini-cli"
             version-arg: GEMINI_CLI_VERSION
+          - template: opencode
+            agent: opencode
+            package: opencode-ai
+            version-arg: OPENCODE_VERSION
           - template: docker-agent
             agent: docker-agent
             repo: docker/docker-agent
@@ -130,7 +138,7 @@ jobs:
       # The runner is linux/amd64. Bake reads PLATFORMS from the environment.
       PLATFORMS: linux/amd64
     steps:
-      # The base image is large. Remove tools that the job does not use, to
+      # The images are large. Remove tools that the job does not use, to
       # get disk space for the build cache, the archive and the test daemon.
       - name: Free disk space
         run: |
@@ -189,7 +197,7 @@ jobs:
           echo "${ASSET}: SHA-256 ${sha}" >> "$GITHUB_STEP_SUMMARY"
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      # Bake builds the base target and then the agent target on it, with
+      # Bake builds the base-docker target and then the agent target on it, with
       # the latest version of the agent. The Dockerfile stops the build if
       # it installs another version. The docker output writes the agent
       # image to a Docker archive, and does not load it into Docker. Bake
@@ -238,7 +246,8 @@ jobs:
       # The tests give the agent fake secrets and fake OAuth tokens. A test
       # proxy answers the requests to the API hosts and the OAuth
       # providers, so the agent makes no real API call.
-      - name: Smoke test and OAuth test
+      # "TestAgentSmoke" also selects TestAgentSmokeTerminal.
+      - name: Smoke tests and OAuth test
         env:
           TEMPLATE: ${{ matrix.template }}
           AGENT: ${{ matrix.agent }}

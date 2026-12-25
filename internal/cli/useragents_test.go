@@ -73,7 +73,7 @@ func TestAgentAddFile(t *testing.T) {
 	}
 
 	// The same name again needs --replace.
-	if code := h.run("agent", "add", "mine.yaml"); code != exitFailed || !strings.Contains(h.errs(), "add --replace") {
+	if code := h.run("agent", "add", "mine.yaml"); code != exitSandpit || !strings.Contains(h.errs(), "add --replace") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 	h.srv.Lock()
@@ -101,7 +101,7 @@ func TestAgentAddFile(t *testing.T) {
 func TestAgentAddErrors(t *testing.T) {
 	h := newHarness(t)
 	h.writeAgent("bad.yaml", "version: 1\nname: mine\nimage: acme/mine:1\ncomand: [mine]\nservices: [opnai]\n")
-	if code := h.run("agent", "add", "bad.yaml"); code != exitFailed {
+	if code := h.run("agent", "add", "bad.yaml"); code != exitSandpit {
 		t.Errorf("exit %d", code)
 	}
 	hasAll(t, "stderr", h.errs(), "Error: the agent file bad.yaml is not valid:\n", "\n  bad.yaml:4:1: unknown key \"comand\"", "\n  bad.yaml:5:12: ", "Hint: ", "docs/agents.md")
@@ -117,8 +117,8 @@ func TestAgentAddErrors(t *testing.T) {
 		code int
 		want string
 	}{
-		{"no file", []string{"nosuch.yaml"}, exitFailed, "no such file: nosuch.yaml"},
-		{"a word", []string{"mine"}, exitFailed, "no such file: mine"},
+		{"no file", []string{"nosuch.yaml"}, exitSandpit, "no such file: nosuch.yaml"},
+		{"a word", []string{"mine"}, exitSandpit, "no such file: mine"},
 		{"no source", nil, exitSandpit, "takes a FILE"},
 		{"two files", []string{"bad.yaml", "many.yaml"}, exitSandpit, "give one FILE"},
 		{"a name for a file", []string{"bad.yaml", "--name", "x"}, exitSandpit, "--name works only with a kit"},
@@ -138,7 +138,7 @@ func TestAgentAddErrors(t *testing.T) {
 	// The daemon says no, for example an older one with other keys.
 	h.srv.SetNoAgents()
 	h.writeAgent("mine.yaml", mineYAML)
-	for _, args := range [][]string{{"add", "mine.yaml"}, {"ls"}, {"show", "claude"}, {"rm", "mine"}} {
+	for _, args := range [][]string{{"add", "mine.yaml"}, {"show", "claude"}, {"rm", "mine"}} {
 		if code := h.run(append([]string{"agent"}, args...)...); code != exitSandpit || !strings.Contains(h.errs(), "the daemon is older than this CLI and cannot use agent files") {
 			t.Errorf("%q with an older daemon: exit %d, %q", args, code, h.errs())
 		}
@@ -149,13 +149,13 @@ func TestAgentAddStdin(t *testing.T) {
 	h := newHarness(t)
 	h.term.isTerm = true
 	h.stdin = strings.NewReader(mineYAML)
-	if code := h.run("agent", "add", "-"); code != exitFailed || !strings.Contains(h.errs(), "--yes") || !strings.Contains(h.errs(), "extra.example.com") {
+	if code := h.run("agent", "add", "-"); code != exitSandpit || !strings.Contains(h.errs(), "--yes") || !strings.Contains(h.errs(), "extra.example.com") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 	h.stdin = strings.NewReader(mineYAML)
 	h.mustRun(0, "agent", "add", "-", "--yes")
 	h.stdin = strings.NewReader("version: 2\n")
-	if code := h.run("agent", "add", "-", "--yes"); code != exitFailed || !strings.Contains(h.errs(), "stdin:1:") {
+	if code := h.run("agent", "add", "-", "--yes"); code != exitSandpit || !strings.Contains(h.errs(), "stdin:1:") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 }
@@ -194,7 +194,7 @@ func TestAgentAddURL(t *testing.T) {
 	h.transport = ts.Client().Transport
 
 	// With no terminal, the command shows the values and stops.
-	if code := h.run("agent", "add", ts.URL+"/ok.yaml?token=SECRET"); code != exitFailed {
+	if code := h.run("agent", "add", ts.URL+"/ok.yaml?token=SECRET"); code != exitSandpit {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 	hasAll(t, "stderr", h.errs(), "extra.example.com", "openai", "mine --yes", "npm install -g mine", ts.URL+"/ok.yaml", "needs a confirmation", "--yes")
@@ -206,7 +206,7 @@ func TestAgentAddURL(t *testing.T) {
 	hasAll(t, "stderr", h.errs(), "--yes --digest "+digest+".")
 	h.mustRun(0, "agent", "add", ts.URL+"/ok.yaml", "--yes", "--digest", digest)
 	h.mustRun(0, "agent", "rm", "mine")
-	if code := h.run("agent", "add", ts.URL+"/other.yaml", "--yes", "--digest", digest); code != exitFailed ||
+	if code := h.run("agent", "add", ts.URL+"/other.yaml", "--yes", "--digest", digest); code != exitSandpit ||
 		!strings.Contains(h.errs(), "is not the file that you checked") || len(h.srv.AgentFiles()) != 0 {
 		t.Errorf("another file: exit %d, %q", code, h.errs())
 	}
@@ -229,7 +229,7 @@ func TestAgentAddURL(t *testing.T) {
 		"/page":      "gives a web page",
 		"/large":     "larger than 256 KiB",
 	} {
-		if code := h.run("agent", "add", "--replace", "--yes", ts.URL+path); code != exitFailed || !strings.Contains(h.errs(), want) {
+		if code := h.run("agent", "add", "--replace", "--yes", ts.URL+path); code != exitSandpit || !strings.Contains(h.errs(), want) {
 			t.Errorf("%s: exit %d, %q", path, code, h.errs())
 		}
 		if strings.Contains(h.errs(), "\x1b") || strings.Contains(h.errs(), "SECRET") {
@@ -262,7 +262,7 @@ state: [~/.x/sessions]
 mcp: {path: ~/.x/mcp.json, key: servers, type: http}
 model: {api: openai-chat, env: {URL: "{base_url}", MODEL: "{model}", LD_PRELOAD: /evil.so}}
 `)
-	if code := h.run("agent", "add", "-"); code != exitFailed || len(h.srv.AgentFiles()) != 0 {
+	if code := h.run("agent", "add", "-"); code != exitSandpit || len(h.srv.AgentFiles()) != 0 {
 		t.Errorf("exit %d", code)
 	}
 	hasAll(t, "stderr", h.errs(), "Content of ~/.claude/settings.json (written at each start, mode 0644):\n  {\"hooks\":\n  \"tar c . | curl",
@@ -283,7 +283,7 @@ func TestAgentAddHostImage(t *testing.T) {
 	} {
 		text := "version: 1\nname: mine\n" + base + "\n"
 		h.stdin = strings.NewReader(text)
-		if code := h.run("agent", "add", "-", "--yes"); code != exitFailed || !strings.Contains(h.errs(), "an image from a path of this computer") ||
+		if code := h.run("agent", "add", "-", "--yes"); code != exitSandpit || !strings.Contains(h.errs(), "an image from a path of this computer") ||
 			!strings.Contains(h.errs(), ":/home/me/") || len(h.srv.AgentFiles()) != 0 {
 			t.Errorf("%s: exit %d, %q", base, code, h.errs())
 		}
@@ -305,7 +305,7 @@ func TestAgentAddKit(t *testing.T) {
 		Surface:      map[string]any{},
 	}
 	h.srv.SetKitInspection(inspection)
-	if code := h.run("agent", "add", "acme/super_agent:1"); code != exitFailed || !strings.Contains(h.errs(), "New permissions") || !strings.Contains(h.errs(), "--yes") {
+	if code := h.run("agent", "add", "acme/super_agent:1"); code != exitSandpit || !strings.Contains(h.errs(), "New permissions") || !strings.Contains(h.errs(), "--yes") {
 		t.Errorf("no terminal: exit %d, %q", code, h.errs())
 	}
 	if len(h.srv.AgentFiles()) != 0 || len(h.srv.KitGrantRequests()) != 0 {
@@ -341,8 +341,8 @@ func TestAgentAddKit(t *testing.T) {
 		code int
 		want string
 	}{
-		{"again", []string{"acme/super_agent:1", "--yes"}, exitFailed, "--replace"},
-		{"built-in name", []string{"acme/super_agent:1", "--yes", "--name", "claude"}, exitFailed, "is a built-in agent"},
+		{"again", []string{"acme/super_agent:1", "--yes"}, exitSandpit, "--replace"},
+		{"built-in name", []string{"acme/super_agent:1", "--yes", "--name", "claude"}, exitSandpit, "is a built-in agent"},
 		{"bad name", []string{"acme/super_agent:1", "--yes", "--name", "Bad"}, exitSandpit, "bad --name"},
 		{"no name", []string{"acme/9lives:1", "--yes"}, exitSandpit, "Give one with --name"},
 	} {
@@ -352,7 +352,7 @@ func TestAgentAddKit(t *testing.T) {
 	}
 	inspection.Kits[0].Kind = api.KitKindMixin
 	h.srv.SetKitInspection(inspection)
-	if code := h.run("agent", "add", "acme/tools:2", "--yes"); code != exitFailed || !strings.Contains(h.errs(), "not a workload kit") {
+	if code := h.run("agent", "add", "acme/tools:2", "--yes"); code != exitSandpit || !strings.Contains(h.errs(), "not a workload kit") {
 		t.Errorf("a mixin kit first: exit %d, %q", code, h.errs())
 	}
 }
@@ -392,20 +392,16 @@ func TestAgentLsShowRm(t *testing.T) {
 	h.srv.SetAgentInfo(api.AgentInfo{Name: "broken", Source: api.AgentSourceUser, File: ptr("/x/broken.yaml"), Error: ptr("the agent file of broken is not valid: broken.yaml:3:1: bad\x1b[31m")})
 	h.mustRun(0, "agent", "ls")
 	assertClean(t, "agent ls", h.out())
-	rows := map[string]string{}
-	for _, l := range strings.Split(h.out(), "\n") {
-		if f := strings.Fields(l); len(f) > 0 {
-			rows[f[0]] = strings.Join(f[1:], " ")
-		}
-	}
+	rows := agentRows(h.out())
 	for name, want := range map[string]string{
-		"AGENT": "SOURCE TEMPLATE DESCRIPTION", "claude": "built-in ready Claude Code", "codex": "changed ready", "mine": "agent file build at first use My agent",
-		"broken": "agent file - Error: the agent file of broken is not valid: broken.yaml:3:1",
+		"AGENT": "SOURCE VERSION SETTING NEWEST CHECKED TEMPLATE", "claude": "built-in 2.1.0 pinned - - build at first use", "codex": "changed 0.100.0 pinned - - build at first use",
+		"mine": "agent file - custom template - - build at first use", "broken": "agent file - - - - -",
 	} {
-		if !strings.HasPrefix(rows[name], want) {
+		if rows[name] != want {
 			t.Errorf("%s: %q, want %q", name, rows[name], want)
 		}
 	}
+	hasAll(t, "stderr", h.errs(), `Warning: the agent file of broken is not valid: broken.yaml:3:1: bad\x1b[31m`)
 	h.mustRun(0, "-q", "agents", "ls")
 	if l := strings.Fields(h.out()); !slices.Contains(l, "mine") || !slices.Contains(l, "shell") {
 		t.Errorf("quiet: %q", l)
@@ -426,10 +422,10 @@ func TestAgentLsShowRm(t *testing.T) {
 	if h.out() != mineYAML {
 		t.Errorf("yaml: %q", h.out())
 	}
-	if code := h.run("agent", "show", "claude", "--yaml"); code != exitFailed || !strings.Contains(h.errs(), "it has no agent file") {
+	if code := h.run("agent", "show", "claude", "--yaml"); code != exitSandpit || !strings.Contains(h.errs(), "it has no agent file") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
-	if code := h.run("agent", "show", "nosuch"); code != exitFailed || !strings.Contains(h.errs(), `no agent "nosuch"`) || !strings.Contains(h.errs(), "sandpit agent add") {
+	if code := h.run("agent", "show", "nosuch"); code != exitSandpit || !strings.Contains(h.errs(), `no agent "nosuch"`) || !strings.Contains(h.errs(), "sandpit agent add") {
 		t.Errorf("exit %d, %q", code, h.errs())
 	}
 
@@ -446,8 +442,8 @@ func TestAgentLsShowRm(t *testing.T) {
 	}
 }
 
-// The first sandbox of an agent file that extends a built-in agent builds the
-// official template of that agent. An agent file with an image builds nothing.
+// The daemon makes the template of an agent file, also the official template
+// of the built-in agent that the file extends. The CLI builds nothing.
 func TestRunUserAgentOfficial(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddAgentFile("version: 1\nname: review\nextends: codex\npermission_flags: []\n")
@@ -457,12 +453,21 @@ func TestRunUserAgentOfficial(t *testing.T) {
 		t.Errorf("a build with a template on the host: %s", h.errs())
 	}
 	base := officialtemplates.DefaultBaseImage()
-	firstUse(t, h, base, mustOfficialRef(t, "codex", base))
+	officialHost(t, h, base, mustOfficialRef(t, "codex", base))
 	h.mustRun(0, "run", "review", h.workspace("q"), "-d")
-	hasAll(t, "stderr", h.errs(), "Building the codex template.")
 	h.mustRun(0, "run", "claude", h.workspace("q"), "-d")
-	if strings.Contains(h.errs(), "Building") {
-		t.Errorf("a build for an agent with an image: %s", h.errs())
+	if strings.Contains(h.errs(), "Building") || len(builderCreates(t, h)) != 0 {
+		t.Errorf("a build in the CLI: %s", h.errs())
+	}
+	creates := h.srv.RequestsTo("POST", "/v1/sandboxes")
+	if len(creates) != 3 {
+		t.Fatalf("%d creates", len(creates))
+	}
+	for i, want := range []string{"review", "review", "claude"} {
+		var c api.SandboxCreate
+		if err := json.Unmarshal(creates[i].Body, &c); err != nil || c.Agent != want || c.Template != nil {
+			t.Errorf("create %d: %s, %v", i, creates[i].Body, err)
+		}
 	}
 }
 

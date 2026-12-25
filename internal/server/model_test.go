@@ -52,7 +52,7 @@ func TestAgentModelProviders(t *testing.T) {
 	m := h.withAgentManager()
 	for _, name := range []string{"claude", "codex", "gemini", "shell"} {
 		ag, _ := agents.Lookup(name)
-		m.list = append(m.list, sandbox.AgentInfo{Name: name, Builtin: true, Agent: ag})
+		m.agents = append(m.agents, sandbox.AgentInfo{Name: name, Builtin: true, Agent: ag})
 	}
 	var list []api.AgentInfo
 	h.expect(http.StatusOK, "GET", "/v1/agents", nil, &list)

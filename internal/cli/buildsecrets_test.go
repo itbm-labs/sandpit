@@ -113,7 +113,7 @@ func TestTemplateBuildSecretInImage(t *testing.T) {
 				}
 				return
 			}
-			if code != 1 || imports != 0 || !strings.Contains(h.errs(), tc.want) || strings.Contains(h.errs(), testBuildSecret) {
+			if code != exitSandpit || imports != 0 || !strings.Contains(h.errs(), tc.want) || strings.Contains(h.errs(), testBuildSecret) {
 				t.Errorf("exit %d, %d imports, stderr %q, want %q", code, imports, h.errs(), tc.want)
 			}
 			// The disk of the builder has the value too, so the builder goes.
@@ -123,7 +123,7 @@ func TestTemplateBuildSecretInImage(t *testing.T) {
 			if left != 0 || len(h.srv.BuilderReleases()) != 1 {
 				t.Errorf("%d sandboxes stay, releases %+v", left, h.srv.BuilderReleases())
 			}
-			wantEmpty(t, tmp)
+			wantEmpty(t, h, tmp)
 		})
 	}
 }
@@ -145,7 +145,7 @@ func TestTemplateBuildSecretNoCache(t *testing.T) {
 		return exec(x)
 	}
 	h.srv.Unlock()
-	h.mustRun(1, "template", "build", "--secret", "id=token,env=TOKEN", "app")
+	h.mustRun(exitSandpit, "template", "build", "--secret", "id=token,env=TOKEN", "app")
 	h.srv.Lock()
 	h.srv.ExecFunc = exec
 	h.srv.Unlock()

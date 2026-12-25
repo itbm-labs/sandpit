@@ -1,5 +1,5 @@
-// The page of a job: the phases, the progress, Cancel, the output of the
-// build, the error with "Try again", and what the page opens at the end.
+// The page of a job: the phases, the progress, Cancel, the error with "Try
+// again", and what the page opens at the end.
 
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
@@ -43,12 +43,10 @@ describe("Job page", () => {
     expect(phases()).toEqual(["download running", "build waiting", "create waiting"]);
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("New sandbox claude-api");
     expect(screen.getByTestId("nav-sandboxes").getAttribute("aria-current")).toBe("true");
-    expect(screen.queryByTestId("job-output")).toBeNull();
     st.jobHold = "build";
-    await waitFor(() => expect(screen.getByTestId("job-progress").textContent).toBe("Step 2 of 4"));
+    await waitFor(() => expect(screen.getByTestId("job-detail").textContent).toBe("downloading the files of the agent (62 MiB)"));
+    expect(screen.getByTestId("job-progress").textContent).toBe("This can take some minutes.");
     expect(phases()).toEqual(["download done", "build running", "create waiting"]);
-    fireEvent.click(screen.getByTestId("job-output"));
-    await waitFor(() => expect(screen.getByTestId("build-log-text").textContent).toContain("#6 [2/4] RUN curl"));
     st.jobHold = "";
     await waitFor(() => expect(window.location.hash).toMatch(/^#\/sandboxes\/sb-[0-9]+\/terminal$/));
     expect(await screen.findByTestId("terminal-tab", undefined, { timeout: 10_000 })).toBeTruthy();
@@ -95,28 +93,6 @@ describe("Job page", () => {
     expect(mockCalls("JobService.Retry")).toHaveLength(1);
   });
 
-  it("shows the build output after a failed build, and only then", async () => {
-    const st = mockState();
-    st.jobError = { phase: "build", code: "internal", message: "the build failed", hint: "" };
-    await open(() => JobService.CreateSandbox({ agent: "gemini", workspace: "/home/dev/src/api", mode: direct }, "" as never));
-    await screen.findByTestId("error-note");
-    expect(await screen.findByTestId("build-log-text")).toBeTruthy();
-    const button = screen.getByTestId("job-output");
-    expect(button.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(button);
-    expect(screen.queryByTestId("build-log")).toBeNull();
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-  });
-
-  it("keeps the build output closed when the create fails", async () => {
-    const st = mockState();
-    st.jobError = { phase: "create", code: "internal", message: "no space", hint: "" };
-    await open(() => JobService.CreateSandbox({ agent: "gemini", workspace: "/home/dev/src/api", mode: direct }, "" as never));
-    await screen.findByTestId("error-note");
-    expect(screen.getByTestId("job-output").getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByTestId("build-log")).toBeNull();
-  });
-
   it("opens the sandbox that the daemon had already, and says so", async () => {
     const old = mockState().sandboxes[0];
     await open(() => JobService.CreateSandbox({ agent: old.agent, workspace: old.workspace, mode: old.mode as api.WorkspaceMode }, "" as never));
@@ -132,6 +108,16 @@ describe("Job page", () => {
     expect(phases()).toEqual(["build done"]);
   });
 
+  it("shows the note of the daemon at the end of a template", async () => {
+    startJobs();
+    startDaemonWatch();
+    act(() => navigate("/templates/jobs/job-9"));
+    const { container } = render(<App />);
+    act(() => emit("sandpit:job", { id: "job-9", rev: 1, kind: "pull", state: "succeeded", phases: ["download"], phase: "download", template: "docker", note: `The registry has no image for docker ${probes.img}.` }));
+    expect((await screen.findByTestId("job-done")).textContent).toContain("The registry has no image for docker");
+    expect(container.querySelector("img")).toBeNull();
+  });
+
   it("tells when the job is not there any more", async () => {
     startJobs();
     startDaemonWatch();
@@ -145,14 +131,11 @@ describe("Job page", () => {
     startDaemonWatch();
     act(() => navigate("/jobs/job-9"));
     const { container } = render(<App />);
-    const j = { id: "job-9", kind: "sandbox", state: "running", phases: ["build", "create"], phase: "build", step: 1, steps: 2, agent: probes.img, folder: probes.bidi, name: probes.svg, detail: probes.iframe, build: "b" };
+    const j = { id: "job-9", kind: "sandbox", state: "running", phases: ["build", "create"], phase: "build", agent: probes.img, folder: probes.bidi, name: probes.svg, detail: probes.iframe };
     act(() => emit("sandpit:job", { ...j, rev: 1 }));
     expect((await screen.findByTestId("job-detail")).textContent).toContain(probes.iframe.slice(0, 20));
     act(() => emit("sandpit:job", { ...j, rev: 2, state: "failed", error: { code: "x", message: probes.script, hint: probes.control } }));
     expect(within(await screen.findByTestId("job-panel")).getByTestId("error-note").textContent).toContain(probes.script.slice(0, 10));
-    // The app has no output of this build: it does not open by itself, and
-    // gives no second error.
-    await waitFor(() => expect(screen.getByTestId("job-output").getAttribute("aria-expanded")).toBe("false"));
     expect(screen.getAllByTestId("error-note")).toHaveLength(1);
     expect(container.querySelector("img, iframe, script, svg")).toBeNull();
     expect(container.textContent).not.toMatch(/[\u202A-\u202E\u2066-\u2069]/);

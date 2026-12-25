@@ -772,7 +772,7 @@ func TestFindRunsc(t *testing.T) {
 		t.Fatalf("findRunsc with fallbacks = %q, %v", p, err)
 	}
 	runscFallbacks = []string{filepath.Join(dir, "none")}
-	if _, err := d.findRunsc(); err == nil || !strings.Contains(err.Error(), "gvisor.dev") {
+	if _, err := d.findRunsc(); !errors.Is(err, runscpath.ErrNotInstalled) || !strings.Contains(err.Error(), "sandpit doctor") {
 		t.Fatalf("findRunsc with no runsc: %v", err)
 	}
 	// A runsc in PATH with no sidecar folder, for example an older gVisor

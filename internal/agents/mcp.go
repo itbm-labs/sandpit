@@ -61,6 +61,11 @@ type MCPAdapter struct {
 	// MCPOwnedPrefix). Only a guest agent with
 	// guestproto.FeatureAgentFiles2 can write them.
 	Files func(url, token string) []GuestFile
+	// NeedsServers tells that the agent shows an error for a server with
+	// no tools, no prompts and no resources. The sandbox then gets the
+	// entry only when the gateway has a server for it. The other agents
+	// accept such a server, and then see a new server with no restart.
+	NeedsServers bool
 }
 
 // MCPFiles returns the agent files with the MCP gateway entry of the
@@ -155,8 +160,9 @@ var (
 		}}
 	}}
 	// geminiMCP: Gemini CLI reads ~/.gemini/settings.json, the key
-	// mcpServers, with httpUrl for a streamable HTTP server.
-	geminiMCP = &MCPAdapter{Files: mcpJSONFile(".gemini/settings.json", "mcpServers", func(u, t string) map[string]any {
+	// mcpServers, with httpUrl for a streamable HTTP server. It shows "MCP
+	// issues detected" for a gateway with no servers.
+	geminiMCP = &MCPAdapter{NeedsServers: true, Files: mcpJSONFile(".gemini/settings.json", "mcpServers", func(u, t string) map[string]any {
 		return map[string]any{"httpUrl": u, "headers": mcpAuthHeaders(t)}
 	})}
 	// copilotMCP: GitHub Copilot CLI reads ~/.copilot/mcp-config.json,

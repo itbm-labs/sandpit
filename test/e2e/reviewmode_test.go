@@ -463,7 +463,7 @@ mkfifo pipe
 
 	// Apply of all changes asks first, so it needs a terminal or -f.
 	r = d.Run(t, "apply", name)
-	wantFail(t, r, 1, "this command needs a confirmation", "Run: sandpit apply "+name+" -f")
+	wantFail(t, r, 125, "this command needs a confirmation", "Run: sandpit apply "+name+" -f")
 	unchangedTree(t, ws, before, "after an apply with no confirmation")
 
 	// Apply of some paths. The current folder is not in the workspace, so a
@@ -736,7 +736,7 @@ func TestReviewDiscard(t *testing.T) {
 
 	wantFail(t, d.Run(t, "apply", name, "--discard", "--overwrite", "a.txt"), 125, "--overwrite does not work with --discard")
 	r := d.Run(t, "apply", name, "--discard")
-	wantFail(t, r, 1, "this command needs a confirmation", "Run: sandpit apply "+name+" --discard -f")
+	wantFail(t, r, 125, "this command needs a confirmation", "Run: sandpit apply "+name+" --discard -f")
 
 	// A dry run discards nothing.
 	r = d.MustRun(t, "apply", name, "--discard", "--dry-run", "a.txt")
@@ -882,8 +882,8 @@ func TestReviewRemove(t *testing.T) {
 
 	// With no terminal, and with --no-input, rm stops with the command
 	// that removes the sandbox with no question.
-	wantFail(t, d.Run(t, "rm", name), 1, "this command needs a confirmation", "Run: sandpit rm -f "+name)
-	wantFail(t, d.Run(t, "--no-input", "rm", name), 1, "Run: sandpit rm -f "+name)
+	wantFail(t, d.Run(t, "rm", name), 125, "this command needs a confirmation", "Run: sandpit rm -f "+name)
+	wantFail(t, d.Run(t, "--no-input", "rm", name), 125, "Run: sandpit rm -f "+name)
 
 	// In a terminal, rm asks. No keeps the sandbox.
 	tm := d.StartTerm(t, "rm", name)

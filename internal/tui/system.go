@@ -89,7 +89,7 @@ func (t *systemTab) load() tea.Cmd {
 		wg.Add(5)
 		go func() { defer wg.Done(); msg.info, msg.infoErr = c.SystemInfo(ctx) }()
 		go func() { defer wg.Done(); msg.health, msg.healthErr = c.Health(ctx) }()
-		go func() { defer wg.Done(); msg.agents, msg.agentsErr = c.ListAgents(ctx) }()
+		go func() { defer wg.Done(); msg.agents, msg.agentsErr = c.ListAgents(ctx, false) }()
 		go func() { defer wg.Done(); msg.df, msg.dfErr = c.DiskUsage(ctx) }()
 		go func() { defer wg.Done(); msg.settings, msg.settingsErr = c.DaemonSettings(ctx) }()
 		wg.Wait()

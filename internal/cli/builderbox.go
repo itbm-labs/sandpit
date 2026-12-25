@@ -265,24 +265,29 @@ func (b *builderBox) end(err error) error {
 		b.stop()
 		return err
 	}
+	gone := false
 	if b.lease == "" {
-		b.endOld()
-		return err
+		gone = b.endOld()
+	} else {
+		lost := errors.Is(context.Cause(b.ctx), errLeaseLost)
+		if !lost {
+			gone = b.release()
+		}
+		b.stop()
+		if lost && err != nil {
+			return errLeaseLost
+		}
 	}
-	lost := errors.Is(context.Cause(b.ctx), errLeaseLost)
-	if !lost {
-		b.release()
-	}
-	b.stop()
-	if lost && err != nil {
-		return errLeaseLost
+	if gone && err != nil {
+		return b.j.goneBuilderError(err, b.name)
 	}
 	return err
 }
 
 // release gives the builder sandbox back to the daemon. The CLI does not
-// wait until it stops. The context of the build can have ended.
-func (b *builderBox) release() {
+// wait until it stops. The context of the build can have ended. release
+// returns true when the user cannot use the sandbox any more.
+func (b *builderBox) release() (gone bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), builderEndTimeout)
 	defer cancel()
 	if b.built && b.cached() && !b.j.keep && b.ctx.Err() == nil {
@@ -304,33 +309,43 @@ func (b *builderBox) release() {
 	case client.IsConflict(err) || client.IsNotFound(err):
 		// The lease ended, or the create failed: the daemon has removed the
 		// builder sandbox.
+		return true
 	case err != nil:
 		b.a.warnf("cannot end the builder sandbox %s: %s. The daemon ends it after %d seconds.", clean(b.name), oneLine(apiMessage(err)), int(builderLease/time.Second))
 	case b.j.keep:
 		b.a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", clean(b.name), clean(b.name))
+	default:
+		return true
 	}
+	return false
 }
 
-// endOld removes the builder sandbox on a daemon of an earlier version.
-func (b *builderBox) endOld() {
+// endOld removes the builder sandbox on a daemon of an earlier version. It
+// returns true when the sandbox is gone.
+func (b *builderBox) endOld() (gone bool) {
 	if b.j.keep {
 		b.a.infof("The builder sandbox %s stays. Remove it with: sandpit rm -f %s", clean(b.name), clean(b.name))
-		return
+		return false
 	}
+	// The removal takes some seconds, also after a signal.
+	b.a.infof("Removing the builder sandbox %s...", clean(b.name))
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(b.ctx), builderEndTimeout)
 	defer cancel()
-	b.remove(ctx)
+	return b.remove(ctx)
 }
 
-// remove removes the builder sandbox and waits for the end.
-func (b *builderBox) remove(ctx context.Context) {
+// remove removes the builder sandbox and waits for the end. It returns true
+// when the sandbox is gone.
+func (b *builderBox) remove(ctx context.Context) (gone bool) {
 	op, err := b.c.RemoveSandbox(ctx, b.name, true)
 	if err == nil {
 		_, err = b.c.Wait(ctx, op.Id)
 	}
 	if err != nil && !client.IsNotFound(err) {
 		b.a.warnf("cannot remove the builder sandbox %s: %s. Remove it with: sandpit rm -f %s", clean(b.name), oneLine(apiMessage(err)), clean(b.name))
+		return false
 	}
+	return true
 }
 
 const (

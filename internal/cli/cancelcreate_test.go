@@ -40,8 +40,8 @@ func TestCreateInterrupted(t *testing.T) {
 		t.Run(cmd, func(t *testing.T) {
 			h := newHarness(t)
 			ws := h.workspace("app")
-			if code := h.interruptCreate(cmd, "claude", ws); code != 1 {
-				t.Errorf("exit %d, want 1", code)
+			if code := h.interruptCreate(cmd, "claude", ws); code != exitInterrupted {
+				t.Errorf("exit %d, want %d", code, exitInterrupted)
 			}
 			if !strings.Contains(h.errs(), "Cancelling the create of sandbox claude-app.") ||
 				!strings.Contains(h.errs(), "Error: the create was cancelled, and sandbox claude-app was removed\n") {
@@ -61,8 +61,8 @@ func TestCreateInterrupted(t *testing.T) {
 func TestCreateInterruptedOldDaemon(t *testing.T) {
 	h := newHarness(t)
 	h.srv.NoCreateCancel = true
-	if code := h.interruptCreate("create", "claude", h.workspace("app"), "--name", "box"); code != 1 {
-		t.Errorf("exit %d, want 1", code)
+	if code := h.interruptCreate("create", "claude", h.workspace("app"), "--name", "box"); code != exitSandpit {
+		t.Errorf("exit %d, want 125", code)
 	}
 	if !strings.Contains(h.errs(), "Error: the create of sandbox box continues, because the daemon did not cancel it: ") ||
 		!strings.Contains(h.errs(), "Hint: If you do not need the sandbox, remove it with: sandpit rm -f box") {

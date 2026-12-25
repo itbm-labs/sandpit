@@ -3,8 +3,6 @@
 package e2e
 
 import (
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -15,26 +13,11 @@ import (
 )
 
 // guideCLI is the CLI of TestDesktopFirstSandbox. "sandpit doctor" gives
-// one warning. "sandpit template build" writes the output of BuildKit. The
-// first build makes the file started, waits for the file fail, and fails.
-// The second build waits for the file go, and succeeds.
+// one warning.
 const guideCLI = `#!/bin/sh
 case "$*" in
 *doctor*)
 	echo '[{"name":"os","status":"ok","message":"Ubuntu 24.04"},{"name":"gvisor","status":"ok","message":"runsc is ready"},{"name":"kvm","status":"warn","message":"This computer has no /dev/kvm. Sandpit uses gVisor.","hint":"Optional: turn on virtualisation in the firmware."}]'
-	;;
-*"template build --official=claude-code"*)
-	echo "#5 [1/4] FROM ghcr.io/itbm-labs/sandpit/base:1"
-	echo "#6 [2/4] RUN sandpit-install claude-code"
-	if [ -e "$GUIDE_DIR/started" ]; then
-		while [ ! -e "$GUIDE_DIR/go" ]; do sleep 0.1; done
-		exit 0
-	fi
-	touch "$GUIDE_DIR/started"
-	while [ ! -e "$GUIDE_DIR/fail" ]; do sleep 0.1; done
-	echo "Error: the build stopped at step 2 of 4" >&2
-	echo "Hint: Check the network connection." >&2
-	exit 1
 	;;
 *)
 	echo "Error: the test has no command $*" >&2
@@ -44,23 +27,23 @@ esac
 `
 
 // TestDesktopFirstSandbox makes the first sandbox of a new user with the
-// guide of the Sandboxes screen. The daemon has no template, and it does
-// not build the official agent template. The app downloads the base image,
-// builds the template with the CLI, makes the sandbox and opens its
-// terminal. The first build fails, and the page of the job shows the error
-// of the CLI. With SANDPIT_DESKTOP_E2E_SHOTS, the test writes screenshots of
-// docs/desktop.md.
+// guide of the Sandboxes screen. The daemon has no template: it downloads the
+// base image, makes the official agent template and makes the sandbox. The app
+// shows these parts, and opens the terminal of the sandbox. The first try
+// fails, and the page of the job shows the error of the daemon. With
+// SANDPIT_DESKTOP_E2E_SHOTS, the test writes screenshots of docs/desktop.md.
 func TestDesktopFirstSandbox(t *testing.T) {
 	f := clienttest.New(t)
 	f.StrictCreate = true
 	f.OpPolls = 8
-	dir := t.TempDir()
+	hint := "Check the network connection."
+	f.FailCreate = &api.Error{Code: "unavailable", Message: "cannot download Claude Code: the connection broke", Hint: &hint}
 	const folder = "/home/demo/src/my-app"
 	ref, err := officialtemplates.RefFor("claude-code", officialtemplates.DefaultBaseImage())
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := StartApp(t, AppOptions{Host: f.Host(), CLI: guideCLI, Env: []string{"GUIDE_DIR=" + dir}})
+	a := StartApp(t, AppOptions{Host: f.Host(), CLI: guideCLI})
 	a.Go(t, "/sandboxes", "screen-sandboxes")
 
 	a.EvalWait(t, "main", `const setup = await waitFor(() => $('[data-testid="setup"]'), 15000, "the guide");
@@ -76,33 +59,25 @@ await waitFor(() => /^[0-9.]+ [KMG]iB of /.test(norm(($('[data-testid="job-progr
 return true;`, time.Minute)
 	screenshot(t, a, "main", "job")
 
-	poll(t, time.Minute, "the build starts", func() error {
-		_, err := os.Stat(filepath.Join(dir, "started"))
-		return err
-	})
-	touch := func(name string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	touch("fail")
 	var text string
-	a.EvalInto(t, "main", `const note = await waitFor(() => $('[data-testid="job-panel"] [data-testid="error-note"]'), 15000, "the error of the build");
+	a.EvalInto(t, "main", `const note = await waitFor(() => $('[data-testid="job-panel"] [data-testid="error-note"]'), 30000, "the error of the daemon");
 return norm(note.innerText);`, &text)
-	if !strings.Contains(text, "cannot build the claude-code template: the build stopped at step 2 of 4") || !strings.Contains(text, "Check the network connection.") {
+	if !strings.Contains(text, f.FailCreate.Message) || !strings.Contains(text, hint) {
 		t.Errorf("the page of the job shows the error %q", text)
 	}
 
-	// The base image is on the host now, so the second job only builds.
+	// The base image is on the host now, so the second job has no download.
+	f.Lock()
+	f.FailCreate = nil
+	f.Templates = append(f.Templates, api.Template{Id: "0123456789ab", Ref: officialtemplates.DefaultBaseImage()})
+	f.OpPolls = 1 << 20
+	f.Unlock()
 	a.EvalWait(t, "main", `click($('[data-testid="job-retry"]'));
-await waitFor(() => { const p = $('[data-testid="job-panel"]'); return p && p.dataset.state === "running" && p.dataset.phase === "build"; }, 15000, "the second build");
-await waitFor(() => norm(($('[data-testid="job-progress"]') || {}).textContent) === "Step 2 of 4", 15000, "the step of the build");
+await waitFor(() => { const p = $('[data-testid="job-panel"]'); return p && p.dataset.state === "running" && p.dataset.phase === "build"; }, 15000, "the build of the second job");
 return true;`, time.Minute)
 	f.Lock()
-	f.Templates = append(f.Templates, api.Template{Id: "0123456789ab", Ref: ref})
+	f.OpPolls = 1
 	f.Unlock()
-	touch("go")
 	a.EvalWait(t, "main", `await waitFor(() => /^#\/sandboxes\/[^/]+\/terminal$/.test(location.hash) && $('[data-testid="terminal-tab"]'), 30000, "the terminal of the new sandbox");
 return true;`, time.Minute)
 
@@ -128,7 +103,7 @@ return true;`)
 			t.Errorf("the new sandbox: %+v", sb)
 		}
 	}
-	if len(f.Pulls) != 1 {
-		t.Errorf("the app pulled %q, want one pull of the base image", f.Pulls)
+	if len(f.Pulls) != 0 {
+		t.Errorf("the app pulled %q, but the daemon makes the template in the create", f.Pulls)
 	}
 }

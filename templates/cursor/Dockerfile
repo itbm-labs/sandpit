@@ -7,18 +7,18 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # Cursor CLI has no npm package. The build downloads the release archive
 # from the download host of Cursor and checks its SHA-256. Cursor CLI is not
 # open-source software, so never publish this image.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -35,6 +35,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The command "cursor-agent". It makes the first configuration file, and it
 # selects the place of the session tokens. The comments of the script explain
 # the details.
+RUN install -d -m 0755 /usr/local/bin
 COPY --chmod=0755 cursor-agent /usr/local/bin/cursor-agent
 
 # The build stops if the archive has another SHA-256, or if the script starts
@@ -61,6 +62,7 @@ RUN set -eux; \
 # servers. The rule is the API host of Cursor. The metrics host is not in the
 # rules.
 LABEL io.sandpit.agent.name="cursor" \
+      io.sandpit.agent.version="${CURSOR_CLI_VERSION}" \
       io.sandpit.agent.command='["cursor-agent","--force","--trust","--approve-mcps"]' \
       io.sandpit.agent.services='["cursor","github"]' \
       io.sandpit.agent.rules='["api2.cursor.sh:443"]' \

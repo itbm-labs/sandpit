@@ -35,6 +35,7 @@ func sshBody(t *testing.T, h *harness) any {
 
 func TestCreateSSHAgentFlags(t *testing.T) {
 	h := newHarness(t)
+	h.setSecret("anthropic", nil)
 	ws := h.workspace("app")
 	home := h.env["HOME"]
 	if err := os.WriteFile(filepath.Join(home, "id_ed25519.pub"), []byte("ssh-ed25519 AAAA me\n"), 0o600); err != nil {

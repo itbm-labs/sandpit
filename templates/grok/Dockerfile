@@ -7,18 +7,18 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # Grok Build has no npm package. The build downloads the program for Linux
 # from the download host of xAI and checks its SHA-256. Grok Build is not
 # open-source software, so never publish this image.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -52,6 +52,7 @@ RUN set -eux; \
 # approval prompts. The rule is the API host of xAI. The hosts of a login with
 # a Grok account and the telemetry hosts are not in the rules.
 LABEL io.sandpit.agent.name="grok" \
+      io.sandpit.agent.version="${GROK_VERSION}" \
       io.sandpit.agent.command='["grok","--always-approve"]' \
       io.sandpit.agent.services='["xai","github"]' \
       io.sandpit.agent.rules='["api.x.ai:443"]' \

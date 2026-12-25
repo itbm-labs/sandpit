@@ -25,6 +25,14 @@ Sandboxes and workspaces:
 - Model servers for the agents with `--provider` and `--model`, for example
   Ollama on your computer. See [Local models](docs/local-models.md).
 - The option `--ask`, which keeps the permission prompts of the agent.
+- `sandpit setup`, which prepares the computer for the first sandbox.
+- `sandpit run --prompt`, which runs one task with no terminal, and
+  `sandpit run --continue`, which goes on with the last conversation.
+- The setting `agent_config` and the option `--agent-config`, which give a
+  sandbox your own instructions, skills and commands of the agent.
+- The daemon makes the templates of the built-in agents on their first use.
+  `sandpit agent update` installs a new version of an agent.
+- The base templates slim, docker and full.
 - The workspace modes direct, mountless, clone and review. In review mode,
   `sandpit diff` shows the changes and `sandpit apply` copies them to the
   host. An apply finds the files that you changed on the host, and

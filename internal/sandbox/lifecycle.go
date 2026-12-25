@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -45,7 +46,10 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 		// Nothing would stop it again.
 		return nil, newError(CodeConflict, "Start a build: sandpit template build", "sandbox %s keeps the build cache; only a build starts it", sb.Name)
 	}
-	return m.runOp(OpStart, sb.ID, sb.Name, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+	m.noteTerminal(ctx, e)
+	from := ctx
+	return m.runOp(OpStart, sb.ID, sb.Name, m.withGuestReady(e, func(ctx context.Context, opID string) (*Sandbox, *templates.Template, error) {
+		ctx = keepWithoutAgent(from, ctx)
 		if err := lockEntry(ctx, e); err != nil {
 			return nil, nil, err
 		}
@@ -59,7 +63,7 @@ func (m *manager) start(ctx context.Context, key string) (*Operation, error) {
 			m.warnModel(ctx, sb)
 		}
 		return sb, nil, err
-	})
+	}))
 }
 
 // doStart starts a sandbox. The caller holds the operation lock.
@@ -156,6 +160,9 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	}
 	m.admitDisk(ctx, e, drv, sb)
 	m.setState(e, StateStarting, "")
+	m.mu.Lock()
+	e.agentCmd = nil
+	m.mu.Unlock()
 	fail := func(err error) error {
 		xerr := asError(err, CodeInternal)
 		m.update(e, func(s *Sandbox) { s.State, s.Error, s.StartAgain = StateError, xerr.Message, false })
@@ -165,7 +172,7 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	if err != nil {
 		return fail(err)
 	}
-	if tpl, err = m.templateArtefact(ctx, e, drv, tpl, progress); err != nil {
+	if tpl, err = m.templateArtefact(ctx, e, drv, tpl, len(sb.Mounts), progress); err != nil {
 		return fail(err)
 	}
 	if m.refreshModel(ctx, e) {
@@ -209,11 +216,30 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	}
 	// The agent files only at a start: GuestTokens can refresh a token,
 	// and Prepare at a create does not need the files.
-	spec.Guest.Files = m.startFiles(sb)
+	launch := spec.Guest.AgentCommand
+	if kr != nil {
+		launch = append(slices.Clone(kr.tr.Config.Launch), kr.tr.Config.Interactive...)
+	}
+	files, kitSetup, left := m.startFiles(sb, launch, spec.Guest.Env)
+	if kr != nil {
+		kr.setup = kitSetup
+	}
+	m.setSetupWarning(e, left)
+	var laterFiles []guestproto.AgentFile
+	spec.Guest.Files, laterFiles = pluginFiles(sb.Backend, files)
 	spec.Guest.Context = m.contextFiles(sb, spec.Guest.AgentHome)
 	spec.Guest.Seeds = m.seedFiles(sb)
 	m.modelFiles(sb, spec)
-	setBaseDisk(spec, drv, tpl)
+	spec.Guest.Terminal = m.agentTerminal(e)
+	// The configuration of the user for the agent (agentconfig.go).
+	m.addAgentConfig(e, spec)
+	// The kits can add mounts, and a virtual machine with many mounts can
+	// have no place for the layers disk of the template.
+	if tpl, err = m.templateArtefact(ctx, e, drv, tpl, len(spec.Mounts), progress); err != nil {
+		m.kitStopped(e)
+		return fail(err)
+	}
+	setArtefact(spec, drv, tpl)
 	if err := drv.Prepare(ctx, spec); err != nil {
 		m.kitStopped(e)
 		return fail(newError(CodeInternal, "", "cannot prepare the disk of sandbox %s: %s", sb.Name, cleanText(err.Error(), maxErrText)))
@@ -258,7 +284,8 @@ func (m *manager) doStart(ctx context.Context, e *entry, opID string) error {
 	})
 	m.reviewStarted(ctx, e, began)
 	m.startRuntime(e, guard)
-	m.warnPluginGuest(e, spec.Guest.Files)
+	m.warnPluginGuest(e, spec.Guest.Files, laterFiles)
+	m.warnAgentConfigGuest(e, spec.Guest.AgentConfig)
 	return m.finishStart(ctx, e, kr, progress)
 }
 
@@ -424,11 +451,12 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 		// registry.
 		return nil, newError(CodeConflict, kitRecreateHint(sb.Name), "the image of the kits of sandbox %s is not on the host", sb.Name)
 	}
-	progress("pulling the template " + sb.Template.Ref)
-	t, err := m.pull(ctx, e, sb.Template.Ref, progress)
+	progress(fetchText(sb.Template.Ref))
+	got, err := m.pull(ctx, e, sb.Template.Ref, false, progress)
 	if err != nil {
 		return nil, err
 	}
+	t := got.tpl
 	if sb.Template.Digest != "" && t.Digest != sb.Template.Digest {
 		return nil, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again.",
 			"the template %s of sandbox %s is not on the host, and the reference now names another image", sb.Template.Ref, sb.Name)
@@ -496,7 +524,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 	// In clone mode, the agent starts after the clone (finishClone). A
 	// helper sandbox and a builder sandbox have no agent session. In a kit
 	// sandbox, the agent starts after the kits (runKitPhases).
-	autostart := !needsClone(sb) && sb.Helper == nil && sb.Builder == nil && sb.Kit == nil
+	autostart := !needsClone(sb) && sb.Helper == nil && sb.Builder == nil && sb.Kit == nil && !IsWithoutAgent(ctx)
 	registryMirror := m.registryMirror()
 	if sb.Helper != nil {
 		// A helper sandbox has no Docker Engine, so it needs no mirror.
@@ -527,7 +555,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			MakeStartDir:   makeStartDir(sb),
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
-			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, docker, m.mcpGuestEnv(sb)),
+			Env:            guestEnv(sb, ag, m.sec, m.custom, m.zoneFor(tpl), browser, docker, m.mcpGuestEnv(sb)),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
@@ -585,20 +613,32 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 	return agentUser, agentHome, ouid, ogid
 }
 
+// zoneFor returns the name of the time zone of the host for the sandboxes of
+// tpl, or "". A template with its own TZ keeps it.
+func (m *manager) zoneFor(tpl *templates.Template) string {
+	if m.timeZone == nil || !m.settings().HostTimeZoneEnabled() {
+		return ""
+	}
+	if slices.ContainsFunc(tpl.Config.Env, func(kv string) bool { return strings.HasPrefix(kv, "TZ=") }) {
+		return ""
+	}
+	return m.timeZone()
+}
+
 // guestEnv builds guestproto.Config.Env, in this order: the proxy
-// variables, the credential placeholders (of the services, then of the
-// custom secrets), BROWSER, the adapter environment, the user environment,
-// the secret variables of a helper sandbox (helperSecretEnv), the
-// variables of the MCP gateway (mcp, see manager.mcpGuestEnv), then
-// SANDPIT and SANDPIT_SANDBOX. A later value wins, so the user
-// environment cannot change the MCP variables. BROWSER is
+// variables, TZ (when tz is not empty), the credential placeholders (of the
+// services, then of the custom secrets), BROWSER, the adapter environment,
+// the user environment, the secret variables of a helper sandbox
+// (helperSecretEnv), the variables of the MCP gateway (mcp, see
+// manager.mcpGuestEnv), then SANDPIT and SANDPIT_SANDBOX. A later value
+// wins, so the user environment cannot change the MCP variables. BROWSER is
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
 // docker, NO_PROXY is netconf.NoProxyDocker. With SSH agent forwarding,
 // SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and the user environment
 // cannot change it. With a display, DISPLAY is guestproto.DisplayName, and
 // the user environment cannot change it.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser, docker bool, mcp map[string]string) map[string]string {
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, tz string, browser, docker bool, mcp map[string]string) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
@@ -609,8 +649,15 @@ func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credential
 	}
 	env["NO_PROXY"] = noProxy
 	env["no_proxy"] = noProxy
+	if tz != "" {
+		env["TZ"] = tz
+	}
 	if sb.Creds != nil {
-		maps.Copy(env, sb.Creds.EnvWith(store, custom))
+		creds := sb.Creds.EnvWith(store, custom)
+		if ad, ok := sb.adapter(nil); ok {
+			creds = ad.CredentialEnv(creds)
+		}
+		maps.Copy(env, creds)
 	}
 	if browser {
 		env["BROWSER"] = guestproto.BrowserShim

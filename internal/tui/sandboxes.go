@@ -65,7 +65,7 @@ type selectMsg struct{ sandbox string }
 // sandboxKeys are the keys of the Sandboxes tab.
 type sandboxKeys struct {
 	up, down, pageUp, pageDown, home, end key.Binding
-	open, attach, shell, editor           key.Binding
+	open, attach, resume, shell, editor   key.Binding
 	start, stop, rm                       key.Binding
 }
 
@@ -95,6 +95,7 @@ func newSandboxesTab(e *env) tab {
 		end:      key.NewBinding(key.WithKeys("end", "G"), key.WithHelp("G", "last")),
 		open:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "details")),
 		attach:   key.NewBinding(key.WithKeys("a"), key.WithHelp("a", "attach")),
+		resume:   key.NewBinding(key.WithKeys("c"), key.WithHelp("c", "continue")),
 		shell:    key.NewBinding(key.WithKeys("t"), key.WithHelp("t", "shell")),
 		editor:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "editor")),
 		start:    key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "start")),
@@ -104,6 +105,7 @@ func newSandboxesTab(e *env) tab {
 	t.keyMap.open.SetEnabled(openDetail != nil)
 	attach := attachSandbox != nil && e.o.Attach != nil
 	t.keyMap.attach.SetEnabled(attach)
+	t.keyMap.resume.SetEnabled(attach)
 	t.keyMap.shell.SetEnabled(attach)
 	t.keyMap.editor.SetEnabled(e.o.OpenEditor != nil)
 	return t
@@ -115,14 +117,14 @@ func (t *sandboxesTab) init() tea.Cmd { return nil }
 
 func (t *sandboxesTab) keys() []key.Binding {
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.open, k.attach, k.shell, k.editor, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, k.open, k.attach, k.resume, k.shell, k.editor, k.start, k.stop, k.rm}
 }
 
 // fullKeys returns all keys of the tab for the full help, also the
 // movement keys that the short help leaves out.
 func (t *sandboxesTab) fullKeys() []key.Binding {
 	k := t.keyMap
-	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.open, k.attach, k.shell, k.editor, k.start, k.stop, k.rm}
+	return []key.Binding{k.up, k.down, k.pageUp, k.pageDown, k.home, k.end, k.open, k.attach, k.resume, k.shell, k.editor, k.start, k.stop, k.rm}
 }
 
 func (t *sandboxesTab) setFilter(text string) {
@@ -248,9 +250,11 @@ func (t *sandboxesTab) key(k tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(k, km.open) && km.open.Enabled():
 		return openView(openDetail(t.e, name))
 	case key.Matches(k, km.attach) && km.attach.Enabled():
-		return attachSandbox(t.e, name, false)
+		return attachSandbox(t.e, name, SessionAgent)
+	case key.Matches(k, km.resume) && km.resume.Enabled():
+		return attachSandbox(t.e, name, SessionContinue)
 	case key.Matches(k, km.shell) && km.shell.Enabled():
-		return attachSandbox(t.e, name, true)
+		return attachSandbox(t.e, name, SessionShell)
 	case key.Matches(k, km.editor) && km.editor.Enabled():
 		return editorCmd(t.e, name)
 	case key.Matches(k, km.start):

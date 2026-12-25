@@ -58,6 +58,18 @@ updates:
     commit-message:
       prefix: "sdk/typescript"
 
+  # The lock file of the Pi template. agents-latest.yml tells when a new
+  # version of Pi is out, so this entry is only for security updates (the
+  # limit 0 does not count for them). A new version of Pi also needs a change
+  # of the Dockerfile.
+  - package-ecosystem: npm
+    directory: /templates/pi
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "templates"
+
   # requirements-dev.txt is the output of "uv pip compile". The uv ecosystem
   # makes it again from requirements-dev.in. It also reads pyproject.toml.
   - package-ecosystem: uv

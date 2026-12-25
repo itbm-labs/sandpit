@@ -144,6 +144,7 @@ type updateFlags struct {
 	rmEnv              []string
 	mounts, rmMounts   []string
 	shadows, rmShadows []string
+	allowSensitive     bool
 	life               lifecycleFlags
 }
 
@@ -157,6 +158,7 @@ func (f *updateFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.rmMounts, "rm-mount", nil, "path in the sandbox of an extra mount to remove (repeatable)")
 	fs.StringArrayVar(&f.shadows, "shadow", nil, "workspace path or pattern that gets a sandbox-local folder or file, for example node_modules, .env or '.env*' (repeatable)")
 	fs.StringArrayVar(&f.rmShadows, "rm-shadow", nil, "shadow folder or file to remove; its data stays on the disk of the sandbox (repeatable)")
+	fs.BoolVar(&f.allowSensitive, "allow-sensitive-folders", false, "accept a --mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted")
 	f.life.register(fs)
 }
 
@@ -206,6 +208,9 @@ func (a *app) updateRequest(cmd *cobra.Command, f *updateFlags) (api.SandboxUpda
 	if req == (api.SandboxUpdate{}) {
 		return req, usagef(cmd, "%s needs a setting to change, for example --memory 8GiB", cmd.CommandPath())
 	}
+	if f.allowSensitive && len(mounts) > 0 {
+		req.AllowSensitiveFolders = ptr(true)
+	}
 	return req, nil
 }
 
@@ -213,7 +218,7 @@ func (a *app) updateRequest(cmd *cobra.Command, f *updateFlags) (api.SandboxUpda
 // A relative path is a folder of this computer: the mount SRC with no DST has
 // the same path in the sandbox.
 func (a *app) mountDestination(cmd *cobra.Command, s string, remote bool) (string, error) {
-	if strings.HasPrefix(s, "/") {
+	if strings.HasPrefix(s, "/") || strings.HasPrefix(s, "~/") {
 		return path.Clean(s), nil
 	}
 	if remote || s == "" {
@@ -268,6 +273,9 @@ file and folder that matches now, not the files that you add later.
 stays on the disk of the sandbox, and it comes back when you add the shadow
 again.
 
+A mount of your home folder or of a folder with keys needs your answer, as in
+sandpit run. To accept it with no question, add --allow-sensitive-folders.
+
 Update cannot change the agent, the workspace, the mode, the template or the
 backend. Make a new sandbox to change them. To change the kits of a sandbox,
 use sandpit recreate.
@@ -290,23 +298,32 @@ On a remote host (--host), the source of --mount is a folder on the server.`,
 			if err != nil {
 				return err
 			}
+			ctx := cmd.Context()
+			if err := a.allowFolders(ctx, c, "", deref(req.AddMounts), &req.AllowSensitiveFolders); err != nil {
+				return err
+			}
 			list := []api.Sandbox{}
 			pattern := slices.ContainsFunc(f.shadows, review.IsPattern)
 			err = a.each(uniqueNames(args), func(name string) error {
-				if err := a.checkCopiedEnv(cmd.Context(), c, f.envSet, name); err != nil {
+				if err := a.checkCopiedEnv(ctx, c, f.envSet, name); err != nil {
 					return err
 				}
 				var old []string
 				if pattern {
 					// The answer has the warnings of the patterns after the
 					// warnings that the sandbox has.
-					before, err := c.GetSandbox(cmd.Context(), name)
+					before, err := c.GetSandbox(ctx, name)
 					if err != nil {
 						return err
 					}
 					old = strs(before.Warnings)
 				}
-				sb, err := c.UpdateSandbox(cmd.Context(), name, req)
+				sb, err := c.UpdateSandbox(ctx, name, req)
+				if err != nil {
+					if err = a.retrySensitive(&req.AllowSensitiveFolders, err); err == nil {
+						sb, err = c.UpdateSandbox(ctx, name, req)
+					}
+				}
 				if client.IsUnknownCall(err) {
 					return a.oldDaemon("change the settings of a sandbox")
 				}

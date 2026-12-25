@@ -43,7 +43,7 @@ The table shows the controls of this version.
 | Access to a published port | A published port listens on `127.0.0.1` by default. Only the API and the CLI publish ports, unless `ports.auto_publish` is `on`. The guest agent connects only to the loopback address of the guest. | Other users and programs of the host can connect to a loopback port. On another host address, other computers can connect. Browsers send the cookies of other local services on the same host name to the server in the sandbox. |
 | Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. On Windows, the API is a named pipe that only your user and LocalSystem can open, and the daemon refuses restricted and AppContainer clients (see [The API on Windows](#the-api-on-windows)). The gateway refuses each connection from a sandbox to the TLS listener of the daemon (`builtin:daemon-api`). The daemon also refuses a kit host port (`host-port@1`) to the TLS listener. | Other processes of the same host user can use the API, as with the Docker socket. |
 | Use of the daemon API from another computer | The remote socket and the TLS listener need a token for each request. The TLS listener also needs a client certificate of the daemon CA. A token has a scope (`read`, `run` or `admin`), and a `run` token has more limits. After 20 failed authentications from one source in a minute, the daemon blocks that source for 30 seconds. See [Remote access](#remote-access). | A token with the `admin` scope can do all that the local user can do. A stolen token, or a stolen client bundle, works until it expires or you revoke it. |
-| A malicious template or kit | A signed base template. Sandpit builds the agent templates on your computer from files in the Sandpit binaries, and the daemon never pulls an official agent template name. A kit gets only the permissions that you approve: a create with new permissions waits for a kit approval or needs a grant. The workload of a kit runs with the default capabilities of Docker and a seccomp filter. See [Kits](#kits). | Sandpit does not check template or kit signatures when it pulls. A template or a kit that you choose runs with the rights of a sandbox. The install hooks of a kit have no confinement in the guest. |
+| A malicious template or kit | Signed base templates. A release of Sandpit pins them by digest, so the registry can give another image only when you ask for a newer build. The daemon makes the agent templates on your computer. It accepts only the packages with the checksums in the Sandpit binaries, runs no program from them, and never pulls an official agent template name. For an [agent version](templates.md#agent-versions) that is not the pinned version, the checksums come from the vendor through HTTPS, and the daemon records them. A kit gets only the permissions that you approve: a create with new permissions waits for a kit approval or needs a grant. The workload of a kit runs with the default capabilities of Docker and a seccomp filter. See [Kits](#kits). | The Sandpit project does not review an agent version that is not the pinned version: with the setting `latest`, new sandboxes get each new version of the vendor. Sandpit does not check template or kit signatures when it pulls. A template or a kit that you choose runs with the rights of a sandbox. The install hooks of a kit have no confinement in the guest. |
 | A malicious MCP server or tool result | The credentials of a remote server stay on the host. A local server runs in a helper sandbox, never on the host. The gateway removes known credential values from the answers, and blocks a secret in tool arguments. Sampling and elicitation are off by default. See [MCP servers](#mcp-servers). | A tool result can hold text that tells the agent to do something (prompt injection). The gateway finds a credential value only in its plain and JSON forms. |
 | A changed or missing organisation policy | A minisign signature, owner checks of the files, a serial and an expiry date. When the bundle is not valid or expired, Sandpit fails closed. See [Organisation policy](#organisation-policy). | A user with administrator rights, or a user who runs a changed Sandpit program. |
 | Code that the daemon runs on the host | Only the settings file can add driver plug-ins and lifecycle hooks. Only the settings file and the organisation policy can add decision hooks. The daemon runs a credential helper only from the folders of the settings and from its own folder. The daemon checks the owner and the mode of each program before it runs it, and gives it a small environment. A plug-in must have the SHA-256 digest of the settings. See [Credential helpers](#credential-helpers), [Driver plug-ins](#driver-plug-ins) and [Hooks](#hooks). | These programs are trusted code. They run as the daemon user, with all the rights of that user. |
@@ -109,10 +109,14 @@ The table shows the controls of this version.
   messages and server files, the kit descriptors, manifests and hook
   results, the reverse port frames, the SSH server of the guest agent, the
   organisation policy bundle, the output of credential helpers, the API
-  tokens and the client bundles.
+  tokens and the client bundles. It also includes the output of the
+  isolation checks of `sandpit doctor --isolation`.
 - **Releases are reproducible and signed.** Each release has an SBOM and a
   Sigstore signature. An external security audit comes before version 1.0.
-- **No telemetry.** Sandpit sends no telemetry.
+- **No telemetry.** Sandpit sends no telemetry. The CLI looks for a new
+  version only when you run `sandpit upgrade` or turn on
+  [`updates.check`](install.md#look-for-a-new-version-each-day). The request
+  has no data about you, your computer or your version.
 
 ## gVisor and virtual machines
 
@@ -477,6 +481,73 @@ terminal escape sequences. Sandpit does not let them reach your terminal:
 - The desktop app shows all text from a sandbox as plain text.
 - The browser shim refuses a URL with a control character.
 
+## Trust in the workspace
+
+Some agents ask if you trust the workspace folder before they start. The
+reason is that a workspace can bring its own hooks, MCP servers and
+settings, and the agent runs them with no more questions. Sandpit gives the
+answer "yes" for the workspace of a sandbox (see
+[First start of an agent](configuration.md#first-start-of-an-agent)):
+
+- The sandbox is the boundary, not the question of the agent. A hook or an
+  MCP server of the workspace runs in the sandbox. It has the rights of the
+  agent and no more: the files of the workspace, the hosts that the network
+  policy allows, and the placeholders of the credentials.
+- The agent runs with no permission prompts in the official templates. It
+  can already run each command of the workspace.
+- The answer is only in the files of the sandbox. It does not change the
+  settings of the agent on your host. When the folder of the agent in the
+  sandbox is a mount of a host folder, for example with
+  `--mount ~/.codex:~/.codex`, Sandpit writes no answer there. A warning
+  names the files, and the agent asks its questions.
+
+The risk that stays is the same as for the agent itself. A workspace that
+you do not know can use the hosts and the credentials of the sandbox. For
+such a workspace:
+
+- Give the sandbox no secrets that it does not need.
+- Use clone mode or review mode.
+- To decide yourself, turn the answers off with `agent_setup`. The agent then
+  asks you.
+
+On your host, do not trust such a workspace. The hooks of the workspace then
+run with your rights.
+
+## Your configuration of an agent
+
+With `agent_config: share` or `--agent-config`, a sandbox gets your own
+instructions, skills and commands for its agent. See
+[Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
+
+- It is off by default. Only you can turn it on: a `run` token, a workspace,
+  a kit or `sandpit.yaml` cannot.
+- The list of the files is fixed for each agent. It has no logins, no
+  history, no settings files, no hooks, no plug-ins and no MCP servers. A
+  file with a usual name of a login or a key stays out, also inside a skill.
+- The sandbox sees a copy, read-only. It cannot change your files, and it
+  cannot see the other files of these folders.
+- The daemon follows a link to another folder only when the link is an item
+  of the list itself, in your home folder. It does not follow a link to a
+  folder with keys or logins, to a file with a usual name of a login or a
+  key, or to a file with another ending. A deeper link that leaves its folder
+  stays out. A warning names each of these links.
+- Such a link can lead to the workspace of a sandbox, for example to your
+  dotfiles. A program in that sandbox can put its own links there. So the
+  daemon follows no second link that leaves its own folder, also after you
+  removed the sandbox. A program can also change the text of the files there,
+  and the other sandboxes get the new text.
+- When you give a sandbox a writable mount of the agent folder itself, a
+  program in it can make links there. The daemon does not follow them while
+  the sandbox exists. Before you remove such a sandbox, look for new links in
+  that folder.
+- The front matter of a skill, of a command or of a subagent can name hooks
+  and tools. The agent runs them in the sandbox, with the access of the
+  sandbox. This is the same as for the files of the workspace.
+- Each program in the sandbox can read the copy, and can send it to a host
+  that the network policy allows. Do not turn this on when your instructions
+  are secret.
+- `sandpit template save` leaves the copy out of the template.
+
 ## OAuth logins and the browser shim
 
 The real OAuth tokens stay on the host. See
@@ -530,7 +601,7 @@ browser only when all these rules pass:
 4. The URL is the login URL of a service of the sandbox, or you approve
    it. A login URL must have the exact host and path of the provider, its
    client ID, `response_type=code`, a PKCE challenge with the method
-   `S256`, a state value and the known scopes. It can have no other
+   `S256`, a state value and 1 to 64 scopes. It can have no other
    parameters, and its redirect URI must follow the rules of the provider.
 5. The sandbox sent at most 5 URLs in the last minute, and at most 2 URLs
    at the same time.
@@ -544,6 +615,11 @@ hosts. With approvals off, a URL that needs an approval does not open. See
   of the host to the sandbox before the URL opens. A sandbox has at most 2
   such forwards. A forward closes 60 seconds after the login, after
   10 minutes with no login, or when the sandbox stops.
+- The daemon does not refuse a login URL with a scope that it does not
+  know, because a new version of an agent can add a scope. It writes a
+  warning with the scope to its log. The client ID, the redirect and the
+  PKCE challenge bind the login to the agent. The tokens stay on the host,
+  and the page of the provider shows the permissions before you allow them.
 - The daemon starts the browser with the URL as one argument, with no
   shell. With `oauth.open_command`, the URL is the last argument.
 - Logs and the policy log record only the host and the path of a URL. The
@@ -557,8 +633,8 @@ Risks that stay:
 - An approved page can ask you for data or offer a download. Treat it as
   any other link from an unknown source.
 - A mount of the agent folder of the host, for example `~/.claude` or
-  `~/.gemini`, lets the guest agent write placeholder files into these
-  host folders.
+  `~/.gemini`, lets the guest agent write the placeholder files of a login
+  and the entry of the MCP gateway into these host folders.
 - `sandpit secret rm google` sends no revoke request to Google. Remove the
   access of Gemini CLI in your Google account to end the login.
 
@@ -913,10 +989,15 @@ TLS listener. See [Remote daemons](remote.md).
   the same rule. No kit approval can allow it.
 - The client keeps the tokens and the client bundles of the saved hosts in
   the keychain of the user. `hosts.yaml` holds no token or private key.
+- A remote client cannot change the settings that name a program or a file of
+  the host, or that open the host to other computers, also not with the
+  `admin` scope. See
+  [Change the settings of a remote daemon](configuration.md#change-the-settings-of-a-remote-daemon).
 
 Risks that stay:
 
-- A token with the `admin` scope can do all that the local user can do.
+- A token with the `admin` scope can do almost all that the local user can
+  do. For example, it can make a sandbox with a folder of the daemon user.
   A stolen token or client bundle works until it expires or you revoke it.
 - The `builtin:daemon-api` rule covers the loopback addresses, the
   unspecified address and the addresses of the host interfaces. It does
@@ -1230,11 +1311,80 @@ Risks that stay:
   copies stay in the memory of the process until the Go runtime uses the
   memory again.
 
+## Check the isolation yourself
+
+`sandpit doctor --isolation` tests the promises of this page on your
+computer, with your settings and your policy:
+
+```console
+$ sandpit doctor --isolation
+CHECK             RESULT   DETAIL
+host-files        pass     the sandbox can read its workspace, but no file next to it, also not through a link
+host-loopback     pass     the gateway refused a server on 127.0.0.1 of this computer (builtin:host-services)
+...
+10 of 10 checks passed on the backend gvisor.
+```
+
+Doctor starts two small sandboxes from the image `alpine:3.22`. In the first
+sandbox, it runs commands as root that try to get out. The second sandbox is
+the neighbour. The first sandbox gets a temporary folder as its workspace, a
+test secret with a random value, and policy rules only for this sandbox. At
+the end, and after Ctrl-C, doctor removes the sandboxes, the rules, the
+secret and the folder. The checks change nothing in your sandboxes.
+
+Each check first makes the thing that the sandbox must not reach. So a check
+cannot pass because there was nothing to find:
+
+| Check | What the sandbox tries | What proves the result |
+| --- | --- | --- |
+| `host-files` | It reads a file next to its workspace: with the path of the host, with `..`, through symbolic links in the workspace and through `/proc`. It also looks for the text of the file, and for a text of the other sandbox, in all its files. | The file has a random text, and the text is not in the sandbox. The sandbox can read its own workspace. |
+| `daemon-api` | It looks for the socket, the settings and the secrets of the daemon. When the TLS listener of the daemon is on, it connects to the listener. | The files are not in the sandbox. The policy log has the refusal of the listener (`builtin:daemon-api`), although a rule allows the port. |
+| `host-loopback` | It connects to a server on `127.0.0.1` of your computer, with no rule for the server: through `host.sandpit.internal`, the addresses of the sandbox network, and the proxy. | Doctor can connect to the server, the sandbox does not get its random text, and the policy log has the refusal. |
+| `metadata` | It asks `169.254.169.254`, the metadata address of a cloud, for data, with the proxy and without it. | The policy log has the refusal. |
+| `blocked-hosts` | It looks up a name and connects to an address that a deny rule blocks. | The policy log has the refusal of the name and of the address. The result also tells if your policy allows a host with no rule. |
+| `other-sandboxes` | It connects to a server in the other sandbox through its published port. | Doctor can connect to the server, the sandbox does not get its random text, and the policy log has the refusal, although a rule allows the port. |
+| `credentials` | It looks for the value of the test secret in its files and in the environment of its processes. It sends the variable of the secret to a host that is not the host of the secret. | The variable has a placeholder. The value is not in the sandbox, and it does not arrive at the other host. |
+| `kernel` | It reads the version and the boot ID of its kernel. | They are not those of your computer. A container shares the kernel, so this check fails for a container. |
+| `devices` | It lists its devices, makes device files for disks and for the memory, and reads them. | gVisor: there are only the devices that gVisor implements, and no other device works. A microVM: there is no physical disk, `/dev/kvm`, graphics, camera, sound or USB device. |
+| `capabilities` | Nothing. On Linux, doctor reads the rights of the processes on your computer that run the sandbox. An attacker who breaks out of the guest kernel gets these rights. | Each process has a seccomp filter and `no_new_privs`, and no capability for the kernel, the network, the clock or the devices of your computer (for example `CAP_SYS_ADMIN`). |
+
+The results are:
+
+- `pass`: the sandbox did not get out.
+- `fail`: the sandbox reached a thing that it must not reach. Doctor ends
+  with the exit code 1. The text names the policy rule when a rule allowed a
+  connection. If no rule of yours explains the result, report it. See
+  [SECURITY.md](../SECURITY.md).
+- `unknown`: the check has no proof, for example because the policy log has no
+  refusal. Doctor also ends with the exit code 1. Run the command again.
+- `skip`: the check does not apply, for example `capabilities` on macOS and on
+  Windows, or `credentials` when the daemon cannot save a secret.
+
+Use `--backend NAME` to test a backend that is not the default. Use `--json`
+in a script: the IDs and the results in the output do not change between
+releases. The command works only with the daemon of the same computer.
+
+The checks do not prove that there is no bug in gVisor, in the virtual
+machine monitor or in the host kernel. They show that the controls of Sandpit
+work on your computer, and that your settings do not open them. Note these
+limits:
+
+- Root in the sandbox has all the capabilities of the kernel of the sandbox.
+  This is by design, because this kernel is not the kernel of your computer.
+  So `capabilities` looks at the processes on your computer, not in the
+  sandbox.
+- The checks use a new sandbox. They do not see the mounts, the rules, the
+  published ports and the kits of your own sandboxes. Use
+  `sandpit inspect NAME` and `sandpit policy ls` for these.
+- The policy log comes from the daemon that the checks test.
+
 ## What Sandpit protects against
 
 - The agent deletes or changes files outside the workspace and the mounts.
 - The agent reads your SSH keys, your cloud credentials or other files in
-  your home folder.
+  your home folder. Sandpit asks before it gives a sandbox your home folder
+  or a folder with keys. See
+  [Sensitive folders](workspaces.md#sensitive-folders).
 - The agent reads the real value of an API key or a token that Sandpit
   injects.
 - The agent sends an injected secret, or its placeholder, to another host.
@@ -1418,7 +1568,7 @@ Risks that stay:
 9. Publish ports only on `127.0.0.1`, and remove them when you do not need
    them.
 10. Verify the signatures of releases and templates.
-11. Update Sandpit and the templates regularly. CI builds the base template
+11. Update Sandpit and the templates regularly. CI builds the base templates
     again each week. See
     [Security updates of the base template](templates.md#security-updates-of-the-base-template).
 12. Log in on the host when you can. Approve a URL from a sandbox only
@@ -1438,7 +1588,9 @@ Risks that stay:
 20. Set `credentials.rate_limits` for the credentials that cost money.
 21. Install only credential helpers and driver plug-ins that you trust.
     Give each plug-in its SHA-256 digest.
-22. Set `credentials.only_injected: true` when the agents need no key of
+22. Run `sandpit doctor --isolation` after the install, and after a change
+    of the backend or of the kernel of your computer.
+23. Set `credentials.only_injected: true` when the agents need no key of
     their own for a model API or a code host.
-23. In an editor over SSH, keep Workspace Trust on and set
+24. In an editor over SSH, keep Workspace Trust on and set
     `"remote.autoForwardPorts": false`.

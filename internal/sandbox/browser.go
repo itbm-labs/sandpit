@@ -378,11 +378,11 @@ func readBrowserOpen(r io.Reader) (string, approvals.ProcessInfo, error) {
 // with no custom secret and no service that takes only an API key. A URL is
 // a login URL only for a provider of one of them.
 func (rt *runtime) loginServices() []string {
-	if rt.gsb == nil || rt.gsb.Creds == nil {
+	if rt.gsb == nil || rt.gsb.CurrentCreds() == nil {
 		return nil
 	}
 	var out []string
-	for _, b := range rt.gsb.Creds.Bindings {
+	for _, b := range rt.gsb.CurrentCreds().Bindings {
 		if !b.Custom && !b.KeyOnly && !slices.Contains(out, b.Service) {
 			out = append(out, b.Service)
 		}

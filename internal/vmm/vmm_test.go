@@ -41,7 +41,7 @@ func testConfig(rootless bool) *vmmconf.Config {
 		Hostname:   "claude-app",
 		RuntimeDir: "/run/user/1000/sandpit/sb/0123456789ab",
 		DataDir:    "/home/me/.local/share/sandpit/sandboxes/0123456789ab",
-		LowerDir:   "/home/me/.local/share/sandpit/templates/rootfs/abc",
+		LowerDirs:  []string{"/home/me/.local/share/sandpit/templates/rootfs/abc"},
 		InitPath:   "/usr/lib/sandpit/sandpit-init",
 		Runsc:      vmmconf.Runsc{Path: "/usr/bin/runsc", Platform: "systrap", ExtraFlags: []string{"--debug"}},
 		Mounts: []backend.Mount{

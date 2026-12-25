@@ -272,7 +272,8 @@ type Mount struct {
 	// Source is the host path, relative to the folder of the file or
 	// absolute.
 	Source string `json:"source"`
-	// Target is the absolute guest path.
+	// Target is the absolute guest path, or a path that starts with "~/" for
+	// the home folder of the sandbox.
 	Target   string `json:"target"`
 	ReadOnly bool   `json:"read_only,omitempty"`
 }

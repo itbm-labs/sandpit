@@ -57,6 +57,8 @@ export interface MockState {
   /** patches are the patches of each sandbox in review mode, by sandbox ID and then by path. */
   patches: Record<string, Record<string, string>>;
   ports: Record<string, api.Port[]>;
+  /** conversation tells that the agents have an earlier conversation (TerminalService.Continue). */
+  conversation: boolean;
   /** usage are the samples of SandboxService.Usage, by sandbox ID. */
   usage: Record<string, UsagePoint[]>;
   /** opened are the published ports that the user opened in the browser, as "ID host:port". */
@@ -272,6 +274,12 @@ export interface BuildInfoLike {
 
 const GiB = 1024 * 1024 * 1024;
 const MiB = 1024 * 1024;
+
+// shared returns the disk space of a template that shares its base image
+// with the other templates.
+function shared(gib: number) {
+  return { disk_bytes: Math.round(gib * GiB), shared_bytes: 500 * MiB, shares: [{ id: "base", bytes: 500 * MiB }] };
+}
 
 function iso(now: number, minutesAgo: number): string {
   return new Date(now - minutesAgo * 60_000).toISOString();
@@ -567,9 +575,9 @@ export function demoState(now: number): MockState {
       { name: "github", env: ["GH_TOKEN", "GITHUB_TOKEN"], hosts: ["api.github.com", "github.com"], available: true },
     ],
     templates: [
-      { id: "tpl-1", ref: agentRef("claude"), digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB) },
-      { id: "tpl-2", ref: agentRef("codex"), digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB) },
-      { id: "tpl-3", ref: baseImage, digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB },
+      { id: "tpl-1", ref: agentRef("claude"), digest: "sha256:5f1c0d9e7a2b", agent: "claude", in_use: true, pulled_at: iso(now, 60 * 24), size_bytes: Math.round(1.2 * GiB), ...shared(1.6) },
+      { id: "tpl-2", ref: agentRef("codex"), digest: "sha256:93ab21c4e8f0", agent: "codex", in_use: true, pulled_at: iso(now, 60 * 48), size_bytes: Math.round(1.1 * GiB), ...shared(1.5) },
+      { id: "tpl-3", ref: baseImage, digest: "sha256:0c7e44d1b9aa", agent: "shell", in_use: false, pulled_at: iso(now, 60 * 72), size_bytes: 640 * MiB, ...shared(0.9) },
     ],
     info: {
       version: "0.3.0",
@@ -584,6 +592,7 @@ export function demoState(now: number): MockState {
         { name: "vz", kind: "microvm" as api.BackendInfoKind, available: false, reason: "vz runs only on macOS" },
       ],
       default_backend: "gvisor",
+      features: ["official-templates", "agent-versions", "base-templates", "agent-run", "sensitive-folders", "agent-config"],
       paths: { daemon_log: "/home/dev/.local/state/sandpit/sandpitd.log", config: "/home/dev/.config/sandpit" },
       preset: "balanced" as api.Preset,
       approvals: { enabled: true, timeout_seconds: 60 },
@@ -631,6 +640,7 @@ export function demoState(now: number): MockState {
     opened: [],
     clipboard: "npm test",
     execs: {},
+    conversation: false,
     displays: {},
     displayState: {},
     displayInput: { keys: [], clicks: [], cutText: 0 },

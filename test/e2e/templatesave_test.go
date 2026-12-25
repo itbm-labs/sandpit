@@ -25,8 +25,9 @@ import (
 // a microVM backend boots before the export.
 const saveTimeout = 15 * time.Minute
 
-// savedRE is the output of a template save that succeeded.
-var savedRE = regexp.MustCompile(`^Saved (\S+) \(template [0-9a-f]{12}, sha256:[0-9a-f]{64}, [0-9.]+ [KMGT]?i?B\)\.\n$`)
+// savedRE is the output of a template save that succeeded. The new template
+// shares the layers of the template of the sandbox.
+var savedRE = regexp.MustCompile(`^Saved (\S+) \(template [0-9a-f]{12}, sha256:[0-9a-f]{64}, [0-9.]+ [KMGT]?i?B(?:, of which other templates share [0-9.]+ [KMGT]?i?B)?\)\.\n$`)
 
 // saveRef returns a new TEMPLATE name for a save and its normal form. The
 // cleanup removes the template. Call it before the test makes a sandbox

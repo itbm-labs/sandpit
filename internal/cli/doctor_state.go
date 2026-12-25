@@ -36,7 +36,7 @@ func checkRepairs(ctx context.Context, c *client.Client) []check {
 		if sb.Id != sb.Name {
 			name += " (" + clean(sb.Id) + ")"
 		}
-		out = append(out, check{Name: "sandbox " + name, Status: checkWarn, Message: str(sb.Error), Hint: repairHint(&sb)})
+		out = append(out, check{ID: "sandboxes", Name: "sandbox " + name, Status: checkWarn, Message: str(sb.Error), Hint: repairHint(&sb)})
 	}
 	if more > 0 {
 		out = append(out, check{Name: "sandboxes", Status: checkWarn, Message: fmt.Sprintf("the number of other sandboxes that need a repair is %d", more),

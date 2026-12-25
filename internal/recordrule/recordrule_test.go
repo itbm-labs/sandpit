@@ -85,6 +85,7 @@ func TestRule(t *testing.T) {
 		{Host: "127.0.0.1", Port: 8080, PathType: "host-port", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "mcp.example.com", Port: 443, PathType: "mcp", Kind: "mcp-call", Decision: Allow, Scope: ScopeGlobal},
 		{Host: "api.example.com", Port: 443, Kind: "credential-misuse", Decision: Allow, Scope: ScopeGlobal},
+		{Host: "api.example.com", Port: 443, Kind: "network", RuleID: "builtin:credential-host", Decision: Allow, Scope: ScopeGlobal},
 	}
 	for _, in := range bad {
 		r, err := Rule(in)
@@ -108,9 +109,9 @@ func TestRule(t *testing.T) {
 
 func TestFromNetworkRecord(t *testing.T) {
 	ip, kind := "203.0.113.7", "network"
-	rec := api.NetworkRecord{Sandbox: "claude-app", Host: "", Ip: &ip, Port: 8443, PathType: api.PathTypeTcp, Kind: &kind, Decision: api.NetworkRecordDecisionDeny}
+	rec := api.NetworkRecord{Sandbox: "claude-app", Host: "", Ip: &ip, Port: 8443, PathType: api.PathTypeTcp, Kind: &kind, RuleId: "preset:default-deny", Decision: api.NetworkRecordDecisionDeny}
 	got := FromNetworkRecord(rec, Allow, ScopeSandbox)
-	want := Record{Sandbox: "claude-app", IP: ip, Port: 8443, PathType: "tcp", Kind: "network", Decision: Allow, Scope: ScopeSandbox}
+	want := Record{Sandbox: "claude-app", IP: ip, Port: 8443, PathType: "tcp", Kind: "network", RuleID: "preset:default-deny", Decision: Allow, Scope: ScopeSandbox}
 	if got != want {
 		t.Fatalf("FromNetworkRecord = %+v, want %+v", got, want)
 	}

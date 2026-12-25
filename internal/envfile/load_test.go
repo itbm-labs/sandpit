@@ -238,6 +238,8 @@ func TestParseErrors(t *testing.T) {
 		{"mount target", entry("    mounts: [{source: ., target: data}]\n"), ":4:34: sandboxes.web.mounts[0].target: ", "absolute guest path"},
 		{"mount no source", entry("    mounts: [{target: /data}]\n"), "", "the mount has no source"},
 		{"mount twice", entry("    mounts: [{source: a, target: /d}, {source: b, target: /d/}]\n"), "", "another mount has the target"},
+		{"mount home twice", entry("    mounts: [{source: a, target: ~/d}, {source: b, target: ~/x/../d}]\n"), "", "another mount has the target"},
+		{"mount over the home", entry("    mounts: [{source: a, target: ~/../}]\n"), "", "cannot cover the home folder"},
 		{"read_only text", entry("    mounts: [{source: a, target: /d, read_only: yes}]\n"), "", "must be true or false"},
 		{"review mount", entry("    mode: review\n    mounts: [{source: a, target: /d}]\n"), ":5:14: sandboxes.web.mounts[0].read_only: ", "only read-only mounts"},
 		{"clone shadows", entry("    mode: clone\n    shadows: [node_modules]\n"), ":5:14: ", "shadows do not work in clone mode"},

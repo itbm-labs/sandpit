@@ -812,17 +812,23 @@ func strs(p *[]string) []string {
 	return *p
 }
 
-// offlineNames are API hosts of the agents that FakeNet does not serve.
-// The offlineProxy serves them with the echo handler of FakeNet, so that
-// FakeNet keeps the records of their requests. Each name must resolve on
-// the host, because the gateway resolves and checks each name.
+// offlineNames are hosts of the agents that FakeNet does not serve: API
+// hosts and the npm registry. The offlineProxy serves them with the handlers
+// of FakeNet, so that FakeNet keeps the records of their requests. Each name
+// must resolve on the host, because the gateway resolves and checks each
+// name.
 var offlineNames = []string{
 	"generativelanguage.googleapis.com",
 	"runtime.us-east-1.kiro.dev", "management.us-east-1.kiro.dev",
 	"runtime.eu-central-1.kiro.dev", "management.eu-central-1.kiro.dev",
 	"api.githubcopilot.com",
 	"openrouter.ai", "api.groq.com", "api.mistral.ai",
+	npmHost,
 }
+
+// npmHost is the npm registry. OpenCode installs a package at its start, and
+// it sends no prompt to the model before the install ends.
+const npmHost = "registry.npmjs.org"
 
 // offlineProxy is the upstream proxy of the gateway in the smoke tests. It
 // sends the traffic for the names of FakeNet to the proxy of FakeNet. It
@@ -854,6 +860,10 @@ func newOfflineProxy(t testing.TB, f *FakeNet) *offlineProxy {
 		t.Fatal(err)
 	}
 	p := &offlineProxy{fake: fake}
+	f.others = offlineNames
+	// npm tries again for more than a minute when the connection fails, but
+	// not after status 404.
+	f.Handle(npmHost, http.NotFoundHandler())
 	p.outbound = &http.Transport{Proxy: http.ProxyURL(fake)}
 	t.Cleanup(p.outbound.CloseIdleConnections)
 
@@ -1157,7 +1167,7 @@ func (sec *smokeSecrets) redact(s string) string {
 // proxy and that it accepts the placeholder. At the end, the test checks
 // that no log or record has a fake secret.
 func TestAgentSmoke(t *testing.T) {
-	m, err := parseAgentTemplates(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
+	m, err := parseTemplateRefs(os.Getenv("SANDPIT_E2E_AGENT_TEMPLATES"))
 	if err != nil {
 		t.Fatalf("SANDPIT_E2E_AGENT_TEMPLATES: %v", err)
 	}
@@ -1321,8 +1331,9 @@ func smokeAgent(t *testing.T, d *Daemon, f *FakeNet, off *offlineProxy, tmpl off
 		t.Errorf("%s %s: want exit code 0 and the version %s in the output: %s", ag.Command[0], strings.Join(versionArgs, " "), version, sec.redact(r.String()))
 	}
 
-	// The guest has a placeholder for each variable of each service, the
-	// environment of the adapter, and the CA variables of the guest agent.
+	// The guest has a placeholder for each variable of each service, but not
+	// for the variables that the adapter leaves out. It has the environment
+	// of the adapter, and the CA variables of the guest agent.
 	env := d.Sh(t, name, "env")
 	lines := strings.Split(env, "\n")
 	for i, v := range sec.all {
@@ -1335,6 +1346,12 @@ func smokeAgent(t *testing.T, d *Daemon, f *FakeNet, off *offlineProxy, tmpl off
 		svc, _ := credentials.LookupService(s)
 		for _, v := range svc.EnvVars {
 			i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, v+"=") })
+			if slices.Contains(ag.OmitEnv, v) {
+				if i >= 0 {
+					t.Errorf("the guest has the variable %s, which the adapter leaves out", v)
+				}
+				continue
+			}
 			if i < 0 || len(lines[i]) <= len(v)+1 {
 				t.Errorf("the guest has no placeholder in %s (service %s)", v, s)
 				continue
@@ -1367,6 +1384,11 @@ func smokeAgent(t *testing.T, d *Daemon, f *FakeNet, off *offlineProxy, tmpl off
 		if strings.Contains(r.Stdout+r.Stderr, v) {
 			t.Errorf("the output of the call has fake secret %d", i+1)
 		}
+	}
+	// The template turns off the refresh of the model list, which Codex
+	// sends to a host that gets no API key.
+	if out := r.Stdout + r.Stderr; tmpl.Agent == "codex" && (strings.Contains(out, "failed to refresh available models") || strings.Contains(out, policy.RuleCredentialHost)) {
+		t.Errorf("codex with an API key asked for its model list:\n%s", sec.redact(r.String()))
 	}
 	reqs := f.Requests()[before:]
 	var reached []string

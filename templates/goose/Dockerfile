@@ -7,17 +7,17 @@
 # allows by default. See docs/templates.md.
 #
 # Sandpit does not publish this image. The Sandpit binaries embed this
-# folder, and the first use of the agent builds the template on the computer
-# of the user (see docs/templates.md).
+# folder, and the daemon makes the template on the computer of the user at
+# the first use of the agent, with no Docker (see docs/templates.md).
 #
 # BASE_IMAGE selects the base image. The default is the published base
-# template. CI builds this image on the base target of
+# template docker. CI builds this image on the base-docker target of
 # templates/docker-bake.hcl.
 #
 # The build gets Goose from the npm packages of the project. Each one holds
 # the program for one architecture and has no install script.
 
-ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1
+ARG BASE_IMAGE=ghcr.io/itbm-labs/sandpit/base:1-docker
 FROM ${BASE_IMAGE}
 
 ARG TARGETARCH
@@ -34,6 +34,7 @@ SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # The command "goose". It selects the model provider of the credential, and
 # it gives Goose the MCP gateway entry of Sandpit. The comments of the script
 # explain the details.
+RUN install -d -m 0755 /usr/local/bin
 COPY --chmod=0755 goose /usr/local/bin/goose
 
 # The program of Goose goes to /usr/local/lib, because the command "goose" is
@@ -62,6 +63,7 @@ RUN set -eux; \
 # keeps its own secrets in a file. The rules are the API hosts of the model
 # providers.
 LABEL io.sandpit.agent.name="goose" \
+      io.sandpit.agent.version="${GOOSE_VERSION}" \
       io.sandpit.agent.command='["goose","session"]' \
       io.sandpit.agent.services='["anthropic","openai","google","aws","openrouter","groq","mistral","xai","github"]' \
       io.sandpit.agent.rules='["api.anthropic.com:443","api.openai.com:443","generativelanguage.googleapis.com:443","openrouter.ai:443","api.groq.com:443","api.mistral.ai:443","api.x.ai:443"]' \

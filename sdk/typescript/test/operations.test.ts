@@ -58,7 +58,7 @@ const cases: Case[] = [
   { op: "getSandboxDisplay", status: 200, call: (s) => s.sandboxDisplay("sb1"), path: "/v1/sandboxes/sb1/display" },
   { op: "getSandboxExportManifest", status: 200, call: (s) => s.exportManifest("sb1"), path: "/v1/sandboxes/sb1/export/manifest" },
   { op: "exportSandbox", status: 200, call: (s) => s.exportSandbox("sb 1", { template: false, disk: "disk-image" }).then(readAll), path: "/v1/sandboxes/sb%201/export", query: "template=false&disk=disk-image" },
-  { op: "importSandbox", status: 202, call: (s) => s.importSandbox(tar, { name: "n", workspace: "/w", backend: "gvisor", dropMounts: true, start: true }), path: "/v1/sandboxes/import", query: "name=n&workspace=%2Fw&backend=gvisor&drop_mounts=true&start=true" },
+  { op: "importSandbox", status: 202, call: (s) => s.importSandbox(tar, { name: "n", workspace: "/w", backend: "gvisor", dropMounts: true, allowSensitiveFolders: true, start: true }), path: "/v1/sandboxes/import", query: "name=n&workspace=%2Fw&backend=gvisor&drop_mounts=true&allow_sensitive_folders=true&start=true" },
   { op: "checkSandboxImport", status: 200, call: (s) => s.checkImport({ manifest: {} as never }), path: "/v1/sandboxes/import/check" },
   { op: "createExec", status: 201, call: (s) => s.createExec("sb1", { cmd: ["true"] }), path: "/v1/sandboxes/sb1/exec", body: { cmd: ["true"] } },
   { op: "getExec", status: 200, call: (s) => s.getExec("ex1"), path: "/v1/execs/ex1" },
@@ -95,6 +95,8 @@ const cases: Case[] = [
   { op: "listServices", status: 200, call: (s) => s.listServices(), path: "/v1/services" },
   { op: "listApprovals", status: 200, call: (s) => s.listApprovals(), path: "/v1/approvals" },
   { op: "answerApproval", status: 200, call: (s) => s.answerApproval("ap1", { decision: "allow", scope: "once" }), path: "/v1/approvals/ap1" },
+  { op: "listAgents", status: 200, call: (s) => s.listAgents({ check: true }), path: "/v1/agents", query: "check=true" },
+  { op: "updateAgent", status: 202, call: (s) => s.updateAgent("a/b", { version: "1.2.3" }), path: "/v1/agents/a%2Fb/update", body: { version: "1.2.3" } },
   { op: "listTemplates", status: 200, call: (s) => s.listTemplates(), path: "/v1/templates" },
   { op: "pullTemplate", status: 202, call: (s) => s.pullTemplate("ghcr.io/x/y:1"), path: "/v1/templates/pull", body: { ref: "ghcr.io/x/y:1" } },
   { op: "importTemplate", status: 202, call: (s) => s.importTemplate(tar, { format: "oci-layout", tag: "t:1" }), path: "/v1/templates/import", query: "format=oci-layout&tag=t%3A1" },
@@ -111,6 +113,9 @@ const cases: Case[] = [
   { op: "clearMirror", status: 200, call: (s) => s.clearMirror(), path: "/v1/system/mirror" },
   { op: "getDaemonSettings", status: 200, call: (s) => s.daemonSettings(), path: "/v1/system/settings" },
   { op: "updateDaemonSettings", status: 200, call: (s) => s.updateDaemonSettings({ backend: "gvisor" } as never), path: "/v1/system/settings" },
+  { op: "listSettings", status: 200, call: (s) => s.settings(), path: "/v1/system/settings/keys" },
+  { op: "changeSettings", status: 200, call: (s) => s.changeSettings({ unset: ["docker"] }), path: "/v1/system/settings/keys" },
+  { op: "setLogLevel", status: 200, call: (s) => s.setLogLevel("debug"), path: "/v1/system/log-level" },
   { op: "reloadDaemon", status: 200, call: (s) => s.reloadDaemon(), path: "/v1/system/reload" },
   { op: "shutdownDaemon", status: 202, call: (s) => s.shutdownDaemon(), path: "/v1/system/shutdown" },
   { op: "getRemoteAccess", status: 200, call: (s) => s.remoteAccess(), path: "/v1/system/remote" },
@@ -118,7 +123,6 @@ const cases: Case[] = [
   { op: "listEventSinks", status: 200, call: (s) => s.eventSinks(), path: "/v1/system/sinks" },
   { op: "putEventSinkCredential", status: 204, call: (s) => s.putEventSinkCredential("otlp", { value: "v" } as never), path: "/v1/system/sinks/otlp/credential" },
   { op: "listDriverPlugins", status: 200, call: (s) => s.driverPlugins(), path: "/v1/system/plugins" },
-  { op: "listAgents", status: 200, call: (s) => s.listAgents(), path: "/v1/agents" },
   { op: "getAgent", status: 200, call: (s) => s.agent("claude"), path: "/v1/agents/claude" },
   { op: "addAgent", status: 201, call: (s) => s.addAgent({ definition: "version: 1", replace: true }), path: "/v1/agents", body: { definition: "version: 1", replace: true } },
   { op: "removeAgent", status: 204, call: (s) => s.removeAgent("mine"), path: "/v1/agents/mine" },
@@ -297,6 +301,14 @@ describe("helpers", () => {
     const before = srv.requests.length;
     await sp.startSandbox("sb1", { idempotencyKey: "my-key-1" });
     expect(srv.requests[before].headers["idempotency-key"]).toBe("my-key-1");
+  });
+
+  it("send start_agent only when the caller sets it", async () => {
+    status = 202;
+    const before = srv.requests.length;
+    await sp.startSandbox("sb1");
+    await sp.startSandbox("sb1", { startAgent: false });
+    expect(srv.requests.slice(before).map((r) => r.url.split("?")[1] ?? "")).toEqual(["", "start_agent=false"]);
   });
 });
 
