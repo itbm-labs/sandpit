@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/events"
 )
 
 // The guard never deletes a hook or a config value with no copy: the user can
@@ -19,6 +21,19 @@ import (
 // renames the hook to a name that Git does not use. Then it gives the content
 // to GuardConfig.Keep, and removes the renamed file only when Keep has the
 // copy.
+
+// Actions of a guard (Details["action"] and TakenFile.Action). The others are
+// found, failed and moved.
+const (
+	actionRemoved  = "removed"
+	actionRestored = "restored"
+	// actionLost: the guard removed a changed file, and it has no content for a
+	// restore.
+	actionLost = "lost"
+)
+
+// errNoPlace tells that GuardConfig.Keep is not set.
+var errNoPlace = errors.New("there is no place for a copy")
 
 // errTooLarge tells that a file is too large for GuardConfig.Keep.
 var errTooLarge = errors.New("the file is too large for a copy")
@@ -36,7 +51,9 @@ func asideName(name string) string {
 //
 // It removes a folder only when the folder is empty, and a device, a FIFO or
 // a socket with no copy, because it has no content. The result is then nil.
-func TakeHook(root *os.Root, gitDir, rel string, keep func(*TakenFile) error) (*TakenFile, error) {
+// action is for TakenFile.Action. The error is fs.ErrNotExist when there is no
+// entry.
+func TakeHook(root *os.Root, gitDir, rel, action string, keep func(*TakenFile) error) (*TakenFile, error) {
 	fi, err := root.Lstat(rel)
 	if err != nil {
 		return nil, err
@@ -48,7 +65,7 @@ func TakeHook(root *os.Root, gitDir, rel string, keep func(*TakenFile) error) (*
 	if err := root.Rename(rel, aside); err != nil {
 		return nil, err
 	}
-	t := &TakenFile{GitDir: gitDir, File: rel, UID: -1}
+	t := &TakenFile{GitDir: gitDir, File: rel, Action: action, UID: -1}
 	if fi, err := root.Lstat(aside); err == nil {
 		t.Mode = fi.Mode() & (fs.ModePerm | fs.ModeSymlink)
 		t.Size = fi.Size()
@@ -104,6 +121,10 @@ func (t *TakenFile) CopyText() string {
 	switch {
 	case t == nil:
 		return ""
+	case t.InGitDir && t.Copy == "":
+		return "" // Not known yet.
+	case t.InGitDir && t.Key != "":
+		return " The value is now in " + t.Copy + ", where Git does not use it."
 	case t.InGitDir:
 		return " The file is now " + t.Copy + ", where Git does not use it."
 	case t.Mode&fs.ModeSymlink != 0:
@@ -128,132 +149,75 @@ func (t *TakenFile) ChangedCopyText() string {
 	return " The changed hook is in " + t.Copy + "."
 }
 
-// takeHook takes an entry out of the hooks folder (TakeHook). A folder that
-// got a new file after the scan gives an error, and the guard then scans
-// again.
-func (d *dirGuard) takeHook(rel string) (*TakenFile, error) {
-	t, err := TakeHook(d.root, d.path, rel, d.keep)
+// HookMessage is the text of the alert for the entry rel ("hooks/pre-push") of
+// the Git directory gitDir. action is what the guard did: removed, restored, or
+// lost when it has no content for a restore. outage tells that no daemon ran at
+// the time of the change. t is the copy, or nil.
+func HookMessage(gitDir, rel, action string, outage bool, t *TakenFile) string {
+	dir := filepath.Join(gitDir, hooksName)
+	name := strings.TrimPrefix(rel, hooksName+"/")
+	added, changed := "", ""
+	if outage {
+		added = " while the daemon was not running"
+		changed = ", which changed" + added
+	}
+	switch {
+	case rel == hooksName && action == actionRemoved:
+		return fmt.Sprintf("Sandpit removed the Git hooks folder %s, which was added%s.", dir, added)
+	case rel == hooksName:
+		return fmt.Sprintf("Sandpit restored the Git hooks folder %s%s.", dir, changed)
+	case action == actionRemoved:
+		return fmt.Sprintf("Sandpit removed the Git hook %q, which was added to %s%s.%s", name, dir, added, t.CopyText())
+	case action == actionLost:
+		return fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.%s", name, dir, t.ChangedCopyText())
+	}
+	return fmt.Sprintf("Sandpit restored the Git hook %q in %s%s.%s", name, dir, changed, t.ChangedCopyText())
+}
+
+// Message is the text of the alert for t.
+func (t *TakenFile) Message() string {
+	if t.Key == "" {
+		return HookMessage(t.GitDir, t.File, t.Action, false, t)
+	}
+	file := filepath.Join(t.GitDir, t.File)
+	msg := fmt.Sprintf("Sandpit removed the new value of %s from the Git config %s.", t.Key, file)
+	if t.Action == actionRestored {
+		msg = fmt.Sprintf("Sandpit restored the value of %s in the Git config %s.", t.Key, file)
+	}
+	return msg + " This key can run commands on the host, or make Git write files outside the work tree." + t.CopyText()
+}
+
+// MoreHooksAlert is the alert for the hooks that have no alert event of their
+// own, because one check of a Git directory changed too many. n has their
+// numbers by action.
+func MoreHooksAlert(gitDir string, n map[string]int) Alert {
+	removed, restored := n[actionRemoved]+n[actionLost], n[actionRestored]
+	did, action := "", actionRemoved
+	switch {
+	case restored == 0:
+		did = fmt.Sprintf("removed %d more Git hook files from", removed)
+	case removed == 0:
+		did, action = fmt.Sprintf("restored %d more Git hook files in", restored), actionRestored
+	default:
+		did = fmt.Sprintf("removed %d more and restored %d more Git hook files in", removed, restored)
+	}
+	return Alert{
+		Kind:    events.AlertGitHookRestored,
+		Message: fmt.Sprintf("Sandpit %s %s.", did, filepath.Join(gitDir, hooksName)),
+		Details: map[string]string{"git_dir": gitDir, "action": action},
+	}
+}
+
+// takeHook takes an entry out of the hooks folder (TakeHook). action is for
+// TakenFile.Action. ok is false when the entry is gone: its writer, or the
+// guard of another sandbox, removed it. A folder that got a new file after the
+// scan gives an error, and the guard then scans again.
+func (d *dirGuard) takeHook(rel, action string) (t *TakenFile, ok bool, err error) {
+	t, err = TakeHook(d.root, d.path, rel, action, d.keep)
 	if errors.Is(err, fs.ErrNotExist) {
-		// Its writer, or the guard of another sandbox, removed it.
-		return nil, nil
+		return nil, false, nil
 	}
-	return t, err
-}
-
-// lockConfig makes the lock file of a config file, as Git does, so that no
-// Git process writes the config file at the same time. When the lock file
-// exists, it returns fs.ErrExist. With force, it uses another name and does
-// not wait for Git.
-func (d *dirGuard) lockConfig(name string, force bool) (*os.File, string, error) {
-	lock := name + ".lock"
-	if force {
-		lock = asideName(name)
-	}
-	f, err := d.root.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	return f, lock, err
-}
-
-// errNoPlace tells that GuardConfig.Keep is not set.
-var errNoPlace = errors.New("there is no place for a copy")
-
-// errConfigLocked tells that Git holds the lock of a config file.
-var errConfigLocked = errors.New("another Git process writes the config file")
-
-// revertConfig removes each dangerous variable that is not trusted from a
-// config file, and writes the trusted variables of its key again when they are
-// gone. It returns what it removed, one item for each key, and the content of
-// the new file. When Git holds the lock, it returns errConfigLocked.
-//
-// changed tells for each item if the key had another value in the snapshot.
-func (d *dirGuard) revertConfig(name string, force bool) (taken []TakenFile, changed []bool, data []byte, err error) {
-	f, lock, err := d.lockConfig(name, force)
-	if errors.Is(err, fs.ErrExist) {
-		return nil, nil, nil, errConfigLocked
-	}
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	done := false
-	defer func() {
-		f.Close()
-		if !done {
-			_ = d.root.Remove(lock)
-		}
-	}()
-	// Read again under the lock.
-	fi, err := d.root.Lstat(name)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	old, link, ok := readConfig(d.root, name)
-	if !ok || link != "" || !fi.Mode().IsRegular() {
-		return nil, nil, nil, errors.New("the config file cannot be read")
-	}
-	if fi.Size() >= maxConfigFile {
-		return nil, nil, nil, errTooLarge
-	}
-	st := d.configs[name]
-	bad := map[string][]cfgEntry{}
-	var keys []string
-	drop := func(e cfgEntry) bool { return isDangerous(e) && !d.accepts(name, e) }
-	for _, e := range parseGitConfig(old) {
-		if drop(e) {
-			if bad[e.key] == nil {
-				keys = append(keys, e.key)
-			}
-			bad[e.key] = append(bad[e.key], e)
-		}
-	}
-	if len(keys) == 0 {
-		return nil, nil, old, nil
-	}
-	var add []cfgEntry
-	have := parseGitConfig(old)
-	restored := map[string]bool{}
-	for _, e := range st.trusted {
-		if bad[e.key] != nil && !slices.Contains(have, e) && !slices.Contains(add, e) {
-			add = append(add, e)
-			restored[e.key] = true
-		}
-	}
-	data, err = editGitConfig(old, drop, add)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	uid, _, owned := fileOwner(fi)
-	for _, k := range keys {
-		t := configTaken(d.path, name, k, bad[k])
-		if owned {
-			t.UID = uid
-		}
-		if d.keep == nil {
-			return nil, nil, nil, errNoPlace
-		}
-		if err := d.keep(t); err != nil {
-			return nil, nil, nil, err
-		}
-		t.Content = nil
-		taken = append(taken, *t)
-		changed = append(changed, restored[k])
-	}
-	if err := replaceConfig(d.root, f, lock, name, data, fi.Mode().Perm(), fi); err != nil {
-		return nil, nil, nil, err
-	}
-	done = true
-	return taken, changed, data, nil
-}
-
-// accepts tells if the guard leaves the dangerous variable e of the config
-// file name as it is: a value of the snapshot, also of the other config file
-// (git sparse-checkout moves values between them), a value that only selects a
-// common program, or the work tree of a submodule.
-func (d *dirGuard) accepts(name string, e cfgEntry) bool {
-	for _, st := range d.configs {
-		if slices.Contains(st.trusted, e) {
-			return true
-		}
-	}
-	return isHarmless(e) || d.ownWorktree(e)
+	return t, err == nil, err
 }
 
 // trust is GitGuard.Trust. The caller holds checkMu.
@@ -345,7 +309,7 @@ func putBack(t TakenFile, roots []string, keep func(*TakenFile) error) (*TakenFi
 	case fi.IsDir():
 		return nil, &fs.PathError{Op: "restore", Path: t.File, Err: fs.ErrExist}
 	default:
-		if old, err = TakeHook(root, t.GitDir, t.File, keep); err != nil {
+		if old, err = TakeHook(root, t.GitDir, t.File, "", keep); err != nil {
 			return nil, err
 		}
 	}
@@ -365,21 +329,11 @@ func putBackConfig(root *os.Root, t TakenFile, keep func(*TakenFile) error) (*Ta
 	if len(es) == 0 || slices.ContainsFunc(es, func(e cfgEntry) bool { return e.key != t.Key }) {
 		return nil, errors.New("the copy does not have the values of the key " + t.Key)
 	}
-	lock := t.File + ".lock"
-	f, err := root.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return nil, errConfigLocked
-	}
+	l, err := lockConfig(root, t.File, false)
 	if err != nil {
 		return nil, err
 	}
-	done := false
-	defer func() {
-		f.Close()
-		if !done {
-			_ = root.Remove(lock)
-		}
-	}()
+	defer l.close()
 	mode := fs.FileMode(0o644)
 	var data []byte
 	fi, err := root.Lstat(t.File)
@@ -388,12 +342,11 @@ func putBackConfig(root *os.Root, t TakenFile, keep func(*TakenFile) error) (*Ta
 	case err != nil:
 		return nil, err
 	default:
-		var link string
-		var ok bool
-		if data, link, ok = readConfig(root, t.File); !ok || link != "" || fi.Size() >= maxConfigFile {
+		c, ok := readConfig(root, t.File)
+		if !ok || c.link != "" || c.large {
 			return nil, errors.New("the config file cannot be read")
 		}
-		mode = fi.Mode().Perm()
+		data, mode = c.data, fi.Mode().Perm()
 	}
 	same := func(e cfgEntry) bool { return e.key == t.Key }
 	var replaced []cfgEntry
@@ -408,6 +361,9 @@ func putBackConfig(root *os.Root, t TakenFile, keep func(*TakenFile) error) (*Ta
 	if data, err = editGitConfig(data, same, es); err != nil {
 		return nil, err
 	}
+	if err := l.write(data, mode, fi); err != nil {
+		return nil, err
+	}
 	var old *TakenFile
 	if len(replaced) > 0 {
 		old = configTaken(t.GitDir, t.File, t.Key, replaced)
@@ -419,36 +375,8 @@ func putBackConfig(root *os.Root, t TakenFile, keep func(*TakenFile) error) (*Ta
 		}
 		old.Content = nil
 	}
-	if err := replaceConfig(root, f, lock, t.File, data, mode, fi); err != nil {
+	if err := l.commit(); err != nil {
 		return nil, err
 	}
-	done = true
 	return old, nil
-}
-
-// configTaken makes the TakenFile of the values es of a config key.
-func configTaken(gitDir, name, key string, es []cfgEntry) *TakenFile {
-	c := writeGitConfig(es)
-	return &TakenFile{GitDir: gitDir, File: name, Key: key, Mode: 0o600, Content: c, Size: int64(len(c)), SHA256: hashText(c), UID: -1}
-}
-
-// replaceConfig writes data into the lock file f and renames it to the config
-// file name. fi is the Lstat of the old file, or nil: the new file gets its
-// owner.
-func replaceConfig(root *os.Root, f *os.File, lock, name string, data []byte, mode fs.FileMode, fi fs.FileInfo) error {
-	if _, err := f.Write(data); err != nil {
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if fi != nil {
-		if uid, gid, ok := fileOwner(fi); ok {
-			_ = root.Lchown(lock, uid, gid)
-		}
-	}
-	if err := root.Chmod(lock, mode); err != nil {
-		return err
-	}
-	return root.Rename(lock, name)
 }

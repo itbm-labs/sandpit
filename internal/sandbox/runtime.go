@@ -132,7 +132,7 @@ type guardRun struct {
 // gs, or returns nil when there is nothing to guard. The Git directories
 // in fresh are not trusted, and known are the config values that the guard
 // trusts (GuardConfig.Known). The guard takes its snapshot now.
-func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, known map[string]map[string][]byte, fresh []string) *guardRun {
+func (m *manager) newGuardFor(sb *Sandbox, gs guardSet, known map[string]map[string]workspace.KnownConfig, fresh []string) *guardRun {
 	if gs.empty() {
 		return nil
 	}

@@ -234,31 +234,12 @@ func TestGitGuardConfigLock(t *testing.T) {
 	}
 }
 
-// With no place for the copy, the value stays and the user gets an alert.
-func TestGitGuardConfigNoCopy(t *testing.T) {
-	gd := fakeGitDir(t)
-	cfg := filepath.Join(gd, "config")
-	_, log, k := guardWithKeep(t, GuardConfig{Dirs: []string{gd}})
-	k.mu.Lock()
-	k.fail = errors.New("no space")
-	k.mu.Unlock()
-	evil := mustRead(t, cfg) + "[core]\n\tfsmonitor = evil\n"
-	writeConfigAtomic(t, cfg, evil)
-	log.wait(t, configAction("core.fsmonitor", "found"))
-	if got := mustRead(t, cfg); got != evil {
-		t.Errorf("config = %q", got)
-	}
-	if _, err := os.Lstat(cfg + ".lock"); !os.IsNotExist(err) {
-		t.Errorf("the lock stays: %v", err)
-	}
-}
-
 // The guard finds the values that came after an earlier snapshot.
 func TestGitGuardKnownConfig(t *testing.T) {
 	gd := fakeGitDir(t)
 	cfg := filepath.Join(gd, "config")
 	base := mustRead(t, cfg)
-	known := map[string]map[string][]byte{gd: {"config": DangerousConfig([]byte(base))}}
+	known := map[string]map[string]KnownConfig{gd: {"config": {Dangerous: DangerousConfig([]byte(base))}}}
 	os.WriteFile(cfg, []byte(strings.Replace(base, "[core]\n", "[core]\n\tsshCommand = evil\n", 1)), 0o644)
 	log, k := &alertLog{}, &keepLog{dir: t.TempDir()}
 	if !NewGuard(GuardConfig{Dirs: []string{gd}, Alert: log.add, Keep: k.keep, RevertConfig: true, Known: known}).CheckOnce() {

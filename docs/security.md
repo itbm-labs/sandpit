@@ -244,8 +244,8 @@ paths](workspaces.md#protected-git-paths) for the commands.
 These rules apply to the alerts:
 
 - The daemon keeps a copy before it removes or replaces a hook or a value. When
-  it cannot make a copy, it renames the file in the Git directory. It never
-  deletes the content.
+  it cannot make a copy, the content stays in the Git directory, in a file with
+  a name that Git does not use. It never deletes the content.
 - The copies are in the state folder of the daemon, with mode 0700. No sandbox
   can read or change them. The files have mode 0600, so the host cannot run
   them there.
@@ -253,7 +253,8 @@ These rules apply to the alerts:
   `admin`. The MCP server of Sandpit shows the alerts to an agent, but it has no
   tool to restore or accept them.
 - The number and the size of the alerts have limits, so a sandbox cannot fill
-  the disk with them.
+  the disk with them. When the list is full, the daemon still removes each new
+  hook and value, and the sandbox shows the alert as a warning.
 - The daemon reads the files on the host. It does not follow a symbolic link out
   of the workspace, and it does not run Git or an editor for the check.
 
@@ -270,8 +271,12 @@ in that time.
 
 The cost of the default is small. The daemon changes only the value and no
 other line of the file. It leaves common harmless values, for example the pager
-`less` and the filter of Git LFS. It keeps a copy of the file, and
+`less` and the filter of Git LFS. It keeps a copy of the value, and
 `sandpit guard restore ID` puts the value back.
+
+When the daemon cannot check or edit the file, it moves the file away and writes
+the last good content again. This is so for a file of more than 4 MiB, and for a
+symbolic link in the place of the file.
 
 Set `guard.revert_git_config` to `false` when a tool of yours sets such values
 on the host while sandboxes run. Then look at each alert before you use Git on

@@ -20,6 +20,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/workspace"
 )
 
 // cloneDriver is the fake driver with a guest that runs the git commands
@@ -728,8 +729,8 @@ func TestCloneRetakesBaseline(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer root.Close()
-		s, _, _ := configSum(root, "config")
-		return s
+		c, _ := workspace.ReadConfigFile(root, "config")
+		return c.SHA256
 	}
 	if sum() != fileSum() {
 		t.Fatal("the baseline does not have the sum of the config")

@@ -115,6 +115,9 @@ type TakenFile struct {
 	Content []byte
 	Size    int64
 	SHA256  string
+	// Action is what the guard does: "removed", "restored" when it writes the
+	// earlier hook or value again, or "lost" when it cannot do that.
+	Action string
 	// UID is the owner of the file, or -1 when it is not known.
 	UID int
 	// ID names the copy, and Copy is its path. GuardConfig.Keep sets them. A
@@ -161,15 +164,26 @@ type GuardConfig struct {
 	// does not use it. With no Keep, the guard always does this.
 	Keep func(t *TakenFile) error
 	// RevertConfig makes the guard remove each new dangerous value from the
-	// config files, and write the trusted value again when one changed. Else
-	// the guard only sends an alert.
+	// config files, and write the trusted value again when one changed. The
+	// guard moves a file away that it cannot check or edit. Else the guard only
+	// sends an alert.
 	RevertConfig bool
-	// Known are the dangerous config values that the guard trusts in a Git
-	// directory of Dirs or Found, by the path of the Git directory and the
-	// name of the config file, as DangerousConfig returned them earlier. For
-	// a Git directory that is not in the map, the guard trusts the values
-	// that its config files have now.
-	Known map[string]map[string][]byte
+	// Known are the config files that the guard trusts in a Git directory of
+	// Dirs or Found, by the path of the Git directory and the name of the
+	// config file. For a Git directory that is not in the map, the guard
+	// trusts the config files as they are now.
+	Known map[string]map[string]KnownConfig
+}
+
+// KnownConfig is a config file of a Git directory at an earlier snapshot.
+type KnownConfig struct {
+	// Dangerous has the dangerous values, as DangerousConfig returned them.
+	Dangerous []byte
+	// Content is the content of the file, or nil when it is not known. The
+	// guard writes it again when it must move the file away.
+	Content []byte
+	// Link is the target when the file was a symbolic link.
+	Link string
 }
 
 // NewGitGuard takes a snapshot of the hooks folder and the config file of
@@ -204,8 +218,8 @@ func NewGuard(cfg GuardConfig) *GitGuard { return newGuard(cfg) }
 func (g *GitGuard) CheckOnce() bool { return g.impl.checkOnce() }
 
 // Verified tells if the last check of each Git directory verified its
-// hooks: no Git directory has an open "failed" alert. Call it after Run
-// returned.
+// hooks, and could undo each change of its config files: no Git directory has
+// an open "failed" alert. Call it after Run returned.
 func (g *GitGuard) Verified() bool { return g.impl.verified() }
 
 // Run watches until ctx ends. It also checks again every 10 seconds, in case
@@ -226,9 +240,13 @@ func (g *GitGuard) Verified() bool { return g.impl.verified() }
 //     comes back after it was removed. With GuardConfig.RevertConfig, it
 //     keeps a copy, and writes the config file again with no such value, or
 //     with the value of the snapshot. It holds the lock file of Git for this
-//     time. Else, or when it cannot write the file, it sends an
-//     AlertGitConfig alert for each key and does not change the file. The
-//     alert never has the value, because a value can hold a secret.
+//     time. When the file is too large for a check, became a symbolic link or
+//     has a form that the guard cannot edit, the guard renames it to
+//     "sandpit-quarantine-<name>-<time>" and writes the content of the last
+//     good check again. Else, or when it cannot write the file, it sends an
+//     AlertGitConfig alert for each key and does not change the file. After an
+//     error, it tries again at each check. The alert never has the value,
+//     because a value can hold a secret.
 //   - It sends one AlertGitConfig alert when the Git directory path names
 //     another folder than at the snapshot.
 //

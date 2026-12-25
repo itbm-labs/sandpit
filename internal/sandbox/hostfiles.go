@@ -282,10 +282,11 @@ func (m *manager) hostFileAlert(sb *Sandbox, root, p string, c *workspace.HostCh
 	ref := storeRef(sb)
 	rec, err := m.guards.Keep(ref, a, cs)
 	if err != nil {
-		// Too many alerts: the event still tells it.
+		// Too many alerts: the event and a warning of the sandbox tell it.
 		m.log.Warn("cannot keep an alert for a file that runs on the host", "sandbox", sb.Name, "err", err)
 		a.Old, a.New = nil, nil
 		rec = a
+		m.noteUnkept(sb.Name, &rec, err)
 	}
 	details := map[string]string{"path": cleanText(full, maxAlertText), "action": GuardFound}
 	if len(c.Parts) > 0 {

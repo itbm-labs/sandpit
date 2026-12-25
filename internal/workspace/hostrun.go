@@ -752,8 +752,8 @@ func HookDirs(root string, gitDirs []string) []string {
 			continue
 		}
 		for _, name := range configFiles {
-			data, _, _ := readConfig(gd, name)
-			for _, e := range dangerousEntries(data) {
+			c, _ := readConfig(gd, name)
+			for _, e := range dangerousEntries(c.data) {
 				if e.key != "core.hookspath" || e.value == "" {
 					continue
 				}

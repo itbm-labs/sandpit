@@ -140,6 +140,10 @@ type entry struct {
 	// guards hostChecked, the time of the last one.
 	hostMu      sync.Mutex
 	hostChecked time.Time
+	// guardNotes are the warnings for the alerts that the guard store has no
+	// room for, and that no client showed yet (noteUnkept). It is guarded by
+	// manager.mu.
+	guardNotes []string
 
 	// helper is the use of a helper sandbox (mcphelper.go), or nil. It is
 	// guarded by manager.mu.

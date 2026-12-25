@@ -97,7 +97,7 @@ type Alert struct {
 	SandboxID string `json:"sandbox_id"`
 	Sandbox   string `json:"sandbox"`
 	// Kind is the alert kind of the event (events.AlertGitConfig), and Action
-	// what the guard did: removed, restored, moved, found or failed.
+	// what the guard did: removed, restored, lost, moved, found or failed.
 	Kind   string `json:"kind"`
 	Action string `json:"action"`
 	// Path is the path of the file on the host. GitDir is its Git directory,

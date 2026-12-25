@@ -997,10 +997,24 @@ The daemon also watches the config files for a value that makes Git run a
 program or write files outside the work tree. When the sandbox adds or changes
 such a value, the daemon writes the value of the session start again, or
 removes the new one. It changes no other line of the file. It keeps a copy of
-the file, and sends a `git-config` alert.
+the value, and sends a `git-config` alert.
 
 If you set such a value on the host while a sandbox runs, put it back with
 `sandpit guard restore ID`.
+
+Sandpit cannot check a config file of more than 4 MiB. It also cannot check a
+file that became a symbolic link. It then does these steps:
+
+1. It renames the file to `sandpit-quarantine-config-<time>` in the Git
+   directory. Git does not use a file with that name.
+2. It writes the content of its last check again.
+3. It sends an alert with the action `moved`.
+
+Examine the moved file before you copy a value from it.
+
+When the file already had more than 4 MiB at the start of the session, Sandpit
+does not change it. The alert has the action `failed`, and `sandpit inspect`
+shows a warning.
 
 To get only an alert, and to keep the value in the file, set
 `guard.revert_git_config` to `false` in the [settings
@@ -1102,9 +1116,21 @@ These are the commands:
 
 The copies stay when you remove the sandbox. Sandpit deletes a closed alert
 after 30 days. It keeps at most 200 alerts and 64 MiB of copies for each
-sandbox, and then deletes the oldest closed alerts first. It cannot copy a hook
-of more than 16 MiB. It then renames the hook in the Git directory, and the
-alert names the new path. For other files, it keeps the content of files up to
+sandbox, and then deletes the oldest closed alerts first. It never deletes an
+open alert.
+
+When a sandbox has 200 open alerts, Sandpit still removes new hooks and config
+values. The content then stays in the Git directory, in a file with a name that
+starts with `sandpit-quarantine-`. The new alert is a warning of the sandbox, in
+`sandpit inspect` and at the end of `sandpit stop`. To make room, close the
+alerts of the sandbox:
+
+```sh
+sandpit guard accept claude-my-app
+```
+
+Sandpit cannot copy a hook of more than 16 MiB. It then renames the hook in the
+Git directory, and the alert names the new path. For other files, it keeps the content of files up to
 256 KiB. Of a larger file, it only tells that the file changed.
 
 Sandpit tells who wrote a file only when it knows. With a rootless daemon on

@@ -49,6 +49,10 @@ const (
 	maxBaselineFile    = 1 << 20
 	maxBaselineBytes   = 16 << 20
 	maxBaselineAlerts  = 20
+	// maxBaselineConfig limits the content that the baseline has of a config
+	// file, and maxBaselineConfigs the content of all of them.
+	maxBaselineConfig  = 1 << 20
+	maxBaselineConfigs = 8 << 20
 	// maxBaselineSize limits the baseline file that the manager reads.
 	maxBaselineSize = 64 << 20
 	hooksDirName    = "hooks"
@@ -99,19 +103,61 @@ type baselineConfig struct {
 	SHA256 string `json:"sha256,omitempty"`
 	// Known are the values of the file that can run a program
 	// (workspace.DangerousConfig), and HasKnown tells that they are there. A
-	// file of an older daemon does not have them.
+	// file of an older daemon does not have them, and a file that is too large
+	// for a check does not either.
 	Known    []byte `json:"known,omitempty"`
 	HasKnown bool   `json:"has_known,omitempty"`
+	// Data is the content for a restore, when Stored is set, and Link the
+	// target of a symbolic link.
+	Data   []byte `json:"data,omitempty"`
+	Stored bool   `json:"stored,omitempty"`
+	Link   string `json:"link,omitempty"`
 }
 
-// known returns the config values for GuardConfig.Known.
-func (b *guardBaseline) known() map[string]map[string][]byte {
-	out := map[string]map[string][]byte{}
+// takeConfig returns the baseline of a config file of the Git directory that is
+// open as root. budget is the content that the baseline still has room for.
+func takeConfig(root *os.Root, name string, budget *int) baselineConfig {
+	c := baselineConfig{Name: name, HasKnown: true}
+	f, ok := workspace.ReadConfigFile(root, name)
+	if !ok {
+		return c
+	}
+	c.Exists, c.SHA256, c.Link, c.HasKnown = true, f.SHA256, f.Link, !f.Large
+	if f.Large {
+		return c
+	}
+	c.Known = workspace.DangerousConfig(f.Data)
+	if f.Link == "" && len(f.Data) <= min(maxBaselineConfig, *budget) {
+		c.Data, c.Stored = f.Data, true
+		*budget -= len(f.Data)
+	}
+	return c
+}
+
+// configBytes returns the size of the config files that b has the content of.
+func (b *guardBaseline) configBytes() int {
+	n := 0
 	for _, db := range b.Dirs {
-		files := map[string][]byte{}
+		for _, c := range db.Configs {
+			n += len(c.Data)
+		}
+	}
+	return n
+}
+
+// known returns the config files for GuardConfig.Known.
+func (b *guardBaseline) known() map[string]map[string]workspace.KnownConfig {
+	out := map[string]map[string]workspace.KnownConfig{}
+	for _, db := range b.Dirs {
+		files := map[string]workspace.KnownConfig{}
 		for _, c := range db.Configs {
 			if c.HasKnown {
-				files[c.Name] = c.Known
+				k := workspace.KnownConfig{Dangerous: c.Known, Link: c.Link}
+				if c.Stored {
+					// Not nil: the file can be empty.
+					k.Content = append([]byte{}, c.Data...)
+				}
+				files[c.Name] = k
 			}
 		}
 		if len(files) == len(gitConfigFiles) {
@@ -147,9 +193,9 @@ func (gs guardSet) empty() bool {
 }
 
 // guardConfig returns the configuration of the Git guard of a sandbox. The Git
-// directories in fresh are not trusted. known are the config values of a
+// directories in fresh are not trusted. known are the config files of a
 // baseline, or nil.
-func (m *manager) guardConfig(sb *Sandbox, gs guardSet, known map[string]map[string][]byte, fresh []string) workspace.GuardConfig {
+func (m *manager) guardConfig(sb *Sandbox, gs guardSet, known map[string]map[string]workspace.KnownConfig, fresh []string) workspace.GuardConfig {
 	cfg := workspace.GuardConfig{Roots: gs.roots, Skip: gs.skip, New: slices.Clone(fresh), Known: known,
 		Alert: m.guardAlert(sb), Keep: m.guardKeep(sb), RevertConfig: m.settings().GuardRevertGitConfig()}
 	for _, d := range gs.primary {
@@ -232,7 +278,7 @@ func (m *manager) guardSet(sb *Sandbox) guardSet {
 // restored first. It also writes the list of the host files (hostfiles.go).
 func (m *manager) startGuard(e *entry, sb *Sandbox) *guardRun {
 	file := m.baselinePath(sb.ID)
-	m.clearGuardWarnings(sb.Name)
+	m.clearGuardWarnings(sb.Name, true)
 	gs := m.guardSet(sb)
 	defer m.startHostFiles(e, gs)
 	if gs.empty() {
@@ -281,7 +327,7 @@ func (m *manager) guardStartFailed(e *entry, guard *guardRun, stopped bool) {
 // that changed since the baseline. A Git directory that the baseline does
 // not have is guarded as new.
 func (m *manager) reconnectGuard(sb *Sandbox) *guardRun {
-	m.clearGuardWarnings(sb.Name)
+	m.clearGuardWarnings(sb.Name, false)
 	gs := m.guardSet(sb)
 	if gs.empty() {
 		return nil
@@ -333,7 +379,7 @@ func (m *manager) restoreAfterOutage(sb *Sandbox) {
 			map[string]string{"sandbox": sb.Name, "change": "unverified"})
 		return
 	}
-	m.clearGuardWarnings(sb.Name)
+	m.clearGuardWarnings(sb.Name, false)
 	if m.applyBaseline(sb, b, m.guardSet(sb)) {
 		_ = os.Remove(file)
 	}
@@ -383,14 +429,19 @@ func (m *manager) markGuardFailed(name, gitDir string) {
 }
 
 // clearGuardWarnings removes the warnings of markGuardFailed before a new
-// guard checks the Git directories again.
-func (m *manager) clearGuardWarnings(name string) {
+// guard checks the Git directories again. With notes, it also removes the
+// warnings of noteUnkept.
+func (m *manager) clearGuardWarnings(name string, notes bool) {
+	old := func(w string) bool { return isGuardWarning(w) || notes && isGuardNote(w) }
 	m.mu.Lock()
 	e := m.byName[name]
-	has := e != nil && slices.ContainsFunc(e.sb.Warnings, isGuardWarning)
+	has := e != nil && slices.ContainsFunc(e.sb.Warnings, old)
+	if has && notes {
+		e.guardNotes = nil
+	}
 	m.mu.Unlock()
 	if has {
-		m.update(e, func(s *Sandbox) { s.Warnings = slices.DeleteFunc(s.Warnings, isGuardWarning) })
+		m.update(e, func(s *Sandbox) { s.Warnings = slices.DeleteFunc(slices.Clone(s.Warnings), old) })
 	}
 }
 
@@ -434,6 +485,7 @@ func readBaseline(file string) (*guardBaseline, error) {
 // Git on the host does not use it, and the baseline has no hooks folder.
 func takeBaseline(dirs, roots []string, alert func(workspace.Alert)) *guardBaseline {
 	b := &guardBaseline{Version: baselineVersion, Dirs: []dirBaseline{}}
+	budget := maxBaselineConfigs
 	for _, d := range dirs {
 		root, err := workspace.OpenGitDir(d, roots)
 		if err != nil {
@@ -457,11 +509,7 @@ func takeBaseline(dirs, roots []string, alert func(workspace.Alert)) *guardBasel
 			db.NoHooks = true
 		}
 		for _, name := range gitConfigFiles {
-			c := baselineConfig{Name: name, HasKnown: true}
-			if sum, data, ok := configSum(root, name); ok {
-				c.Exists, c.SHA256, c.Known = true, sum, workspace.DangerousConfig(data)
-			}
-			db.Configs = append(db.Configs, c)
+			db.Configs = append(db.Configs, takeConfig(root, name, &budget))
 		}
 		root.Close()
 		b.Dirs = append(b.Dirs, db)
@@ -574,7 +622,7 @@ func readRootFile(root *os.Root, rel string, limit int64) (data []byte, sum stri
 	if !lfi.Mode().IsRegular() {
 		return nil, "", 0, errors.New("not a regular file")
 	}
-	f, err := root.Open(rel)
+	f, err := workspace.OpenRootFile(root, rel)
 	if err != nil {
 		return nil, "", 0, err
 	}
@@ -603,56 +651,6 @@ func readRootFile(root *os.Root, rel string, limit int64) (data []byte, sum stri
 		}
 	}
 	return data, hex.EncodeToString(h.Sum(nil)), n, nil
-}
-
-// configSum hashes a config file in root. A symbolic link is hashed by its
-// target. data is the content of a regular file.
-func configSum(root *os.Root, name string) (sum string, data []byte, ok bool) {
-	fi, err := root.Lstat(name)
-	if err != nil {
-		return "", nil, false
-	}
-	if fi.Mode()&fs.ModeSymlink != 0 {
-		target, _ := root.Readlink(name)
-		s := sha256.Sum256([]byte("symlink\x00" + target))
-		return hex.EncodeToString(s[:]), nil, true
-	}
-	if !fi.Mode().IsRegular() {
-		return "", nil, false
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		return "", nil, false
-	}
-	defer f.Close()
-	if st, err := f.Stat(); err != nil || !os.SameFile(fi, st) {
-		return "", nil, false
-	}
-	// Hash the whole file, so that a large file cannot hide a change. Git
-	// keys come from the first maxGitConfigFile bytes, as in the guard.
-	h := sha256.New()
-	var buf bytes.Buffer
-	if _, err := io.Copy(h, io.TeeReader(f, &limitedBuffer{b: &buf, n: maxGitConfigFile})); err != nil {
-		return "", nil, false
-	}
-	data = buf.Bytes()
-	if data == nil {
-		data = []byte{}
-	}
-	return hex.EncodeToString(h.Sum(nil)), data, true
-}
-
-// limitedBuffer keeps the first n bytes that it gets.
-type limitedBuffer struct {
-	b *bytes.Buffer
-	n int
-}
-
-func (l *limitedBuffer) Write(p []byte) (int, error) {
-	if room := l.n - l.b.Len(); room > 0 {
-		l.b.Write(p[:min(len(p), room)])
-	}
-	return len(p), nil
 }
 
 // restoreBaseline restores the hooks of the baseline in each Git directory
@@ -719,41 +717,23 @@ func restoreHooks(root *os.Root, db dirBaseline, alert func(workspace.Alert), ke
 		}
 		return true
 	}
-	hooksDir := filepath.Join(db.Path, hooksDirName)
-	alerts := 0
+	alerts, more := 0, map[string]int{}
 	send := func(rel, action string, t *workspace.TakenFile) {
 		alerts++
 		if alerts > maxBaselineAlerts {
+			more[action]++
 			return
-		}
-		name := strings.TrimPrefix(rel, hooksDirName+"/")
-		var msg string
-		switch {
-		case rel == hooksDirName && action == "removed":
-			msg = fmt.Sprintf("Sandpit removed the Git hooks folder %s, which was added while the daemon was not running.", hooksDir)
-		case rel == hooksDirName:
-			msg = fmt.Sprintf("Sandpit restored the Git hooks folder %s, which changed while the daemon was not running.", hooksDir)
-		case action == "removed":
-			msg = fmt.Sprintf("Sandpit removed the Git hook %q, which was added to %s while the daemon was not running.%s", name, hooksDir, t.CopyText())
-		case action == "lost":
-			msg = fmt.Sprintf("Sandpit removed the changed Git hook %q in %s, but could not restore the original.%s", name, hooksDir, t.ChangedCopyText())
-		default:
-			msg = fmt.Sprintf("Sandpit restored the Git hook %q in %s, which changed while the daemon was not running.%s", name, hooksDir, t.ChangedCopyText())
 		}
 		alert(workspace.Alert{
 			Kind:    events.AlertGitHookRestored,
-			Message: msg,
-			Details: map[string]string{"git_dir": db.Path, "file": name, "action": action},
+			Message: workspace.HookMessage(db.Path, rel, action, true, t),
+			Details: map[string]string{"git_dir": db.Path, "file": strings.TrimPrefix(rel, hooksDirName+"/"), "action": action},
 			Taken:   t,
 		})
 	}
 	defer func() {
-		if alerts > maxBaselineAlerts {
-			alert(workspace.Alert{
-				Kind:    events.AlertGitHookRestored,
-				Message: fmt.Sprintf("Sandpit restored %d more Git hook files in %s.", alerts-maxBaselineAlerts, hooksDir),
-				Details: map[string]string{"git_dir": db.Path},
-			})
+		if len(more) > 0 {
+			alert(workspace.MoreHooksAlert(db.Path, more))
 		}
 	}()
 
@@ -806,20 +786,25 @@ func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send f
 		di, dj := depthOf(extra[i].Path), depthOf(extra[j].Path)
 		return di > dj || di == dj && extra[i].Path < extra[j].Path
 	})
-	take := func(rel string) (*workspace.TakenFile, error) {
-		t, err := workspace.TakeHook(root, db.Path, rel, keep)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("remove %s: %w", rel, err)
+	// ok is false when the entry is gone: its writer, or the guard of another
+	// sandbox, removed it.
+	take := func(rel, action string) (t *workspace.TakenFile, ok bool, err error) {
+		t, err = workspace.TakeHook(root, db.Path, rel, action, keep)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			return nil, false, nil
+		case err != nil:
+			return nil, false, fmt.Errorf("remove %s: %w", rel, err)
 		}
-		return t, nil
+		return t, true, nil
 	}
 	for _, c := range extra {
-		t, err := take(c.Path)
+		t, ok, err := take(c.Path, GuardRemoved)
 		if err != nil {
 			return err
 		}
-		if c.Kind != kindDir || c.Path == hooksDirName {
-			send(c.Path, "removed", t)
+		if ok && (c.Kind != kindDir || c.Path == hooksDirName) {
+			send(c.Path, GuardRemoved, t)
 		}
 	}
 	// db.Hooks has parents first.
@@ -835,6 +820,10 @@ func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send f
 			}
 			continue
 		}
+		action := GuardRestored
+		if want.Kind == kindFile && !want.Stored && want.Size > 0 {
+			action = GuardLost
+		}
 		var taken *workspace.TakenFile
 		switch {
 		case err == nil && now.Kind == kindFile && want.Kind == kindFile && now.SHA256 == want.SHA256 && now.Size == want.Size && want.Stored:
@@ -843,7 +832,7 @@ func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send f
 				return fmt.Errorf("remove %s: %w", want.Path, err)
 			}
 		case err == nil:
-			if taken, err = take(want.Path); err != nil {
+			if taken, _, err = take(want.Path, action); err != nil {
 				return err
 			}
 		case !errors.Is(err, fs.ErrNotExist):
@@ -851,13 +840,13 @@ func fixBaselineHooks(root *os.Root, db dirBaseline, cur []baselineEntry, send f
 		}
 		if err := makeEntry(root, want); err != nil {
 			if errors.Is(err, errNoBaselineContent) {
-				send(want.Path, "lost", taken)
+				send(want.Path, action, taken)
 				continue
 			}
 			return fmt.Errorf("restore %s: %w", want.Path, err)
 		}
 		if want.Kind != kindDir || want.Path == hooksDirName {
-			send(want.Path, "restored", taken)
+			send(want.Path, action, taken)
 		}
 	}
 	return nil
@@ -913,37 +902,36 @@ func makeEntry(root *os.Root, e *baselineEntry) error {
 // checkBaselineConfigs sends an alert for each config file that changed
 // since the baseline and has keys that can run commands or move the work
 // tree. It does not change the files. The alert names the keys, never their
-// values. With known, the baseline has the values, and the guard compares them:
-// only a change into a symbolic link then alerts here.
+// values. With known, the baseline has the values, and the guard compares
+// them.
 func checkBaselineConfigs(root *os.Root, db dirBaseline, known bool, alert func(workspace.Alert)) {
-	for _, c := range db.Configs {
-		sum, data, ok := configSum(root, c.Name)
-		if ok == c.Exists && sum == c.SHA256 {
+	if known {
+		return
+	}
+	for _, b := range db.Configs {
+		c, ok := workspace.ReadConfigFile(root, b.Name)
+		if !ok || b.Exists && c.SHA256 == b.SHA256 {
 			continue
 		}
-		if !ok {
-			continue
-		}
-		file := filepath.Join(db.Path, c.Name)
-		if data == nil {
+		file := filepath.Join(db.Path, b.Name)
+		switch keys := workspace.DangerousKeys(c.Data); {
+		case c.Link != "":
 			alert(workspace.Alert{
 				Kind: events.AlertGitConfig,
 				Message: fmt.Sprintf("The Git config %s changed into a symbolic link while the daemon was not running. Git on the host reads the file that it points to. "+
 					"Examine it before you use Git in this repository.", file),
-				Details: map[string]string{"git_dir": db.Path, "file": c.Name, "change": "symlink"},
+				Details: map[string]string{"git_dir": db.Path, "file": b.Name, "change": "symlink"},
 			})
-			continue
+		case c.Large:
+			// The guard sends the alert for a file that it cannot check.
+		case len(keys) > 0:
+			alert(workspace.Alert{
+				Kind: events.AlertGitConfig,
+				Message: fmt.Sprintf("The Git config %s changed while the daemon was not running, and it has keys that can run commands on the host, or make Git write files outside the work tree, when you next use Git: %s. "+
+					"Examine the file before you use Git in this repository.", file, cleanText(strings.Join(keys, ", "), maxErrText)),
+				Details: map[string]string{"git_dir": db.Path, "file": b.Name, "keys": cleanText(strings.Join(keys, ","), maxErrText)},
+			})
 		}
-		keys := workspace.DangerousKeys(data)
-		if len(keys) == 0 || known {
-			continue
-		}
-		alert(workspace.Alert{
-			Kind: events.AlertGitConfig,
-			Message: fmt.Sprintf("The Git config %s changed while the daemon was not running, and it has keys that can run commands on the host, or make Git write files outside the work tree, when you next use Git: %s. "+
-				"Examine the file before you use Git in this repository.", file, cleanText(strings.Join(keys, ", "), maxErrText)),
-			Details: map[string]string{"git_dir": db.Path, "file": c.Name, "keys": cleanText(strings.Join(keys, ","), maxErrText)},
-		})
 	}
 }
 
@@ -953,7 +941,8 @@ type configSnap struct {
 	ok  bool
 	sum string
 	// keys are the dangerous keys of the file, joined with commas, or
-	// "symlink" for a symbolic link.
+	// "symlink" for a symbolic link, or "large" for a file that the guard
+	// cannot check.
 	keys string
 }
 
@@ -966,13 +955,15 @@ func snapshotConfigs(dir string) map[string]configSnap {
 	}
 	defer root.Close()
 	for _, name := range gitConfigFiles {
-		sum, data, ok := configSum(root, name)
-		s := configSnap{ok: ok, sum: sum}
+		c, ok := workspace.ReadConfigFile(root, name)
+		s := configSnap{ok: ok, sum: c.SHA256}
 		switch {
-		case ok && data == nil:
+		case c.Link != "":
 			s.keys = kindSymlink
+		case c.Large:
+			s.keys = "large"
 		case ok:
-			s.keys = strings.Join(workspace.DangerousKeys(data), ",")
+			s.keys = strings.Join(workspace.DangerousKeys(c.Data), ",")
 		}
 		out[name] = s
 	}
@@ -1035,6 +1026,12 @@ func (m *manager) retakeBaseline(e *entry, dir string, before, changed map[strin
 	if err != nil {
 		return
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		root = nil
+	} else {
+		defer root.Close()
+	}
 	edited := false
 	for i := range b.Dirs {
 		db := &b.Dirs[i]
@@ -1053,6 +1050,14 @@ func (m *manager) retakeBaseline(e *entry, dir string, before, changed map[strin
 			c.Exists, c.SHA256 = a.ok, a.sum
 			if !a.ok {
 				c.SHA256 = ""
+			}
+			if root != nil && c.Stored {
+				// The content for a restore. The agent can write the file at the
+				// same time, so the new content must have the known values.
+				room := len(c.Data) + maxBaselineConfigs - b.configBytes()
+				if now := takeConfig(root, c.Name, &room); now.SHA256 == a.sum && now.Stored && bytes.Equal(now.Known, c.Known) {
+					c.Data = now.Data
+				}
 			}
 			edited = true
 		}

@@ -1142,7 +1142,19 @@ Rules:
   steps leaves the file under the new name.
 - The guard edits a config file only with `editGitConfig`. It reads its own
   result again, and gives up when a variable is not as it must be. It writes a
-  temporary file and renames it. Then only the alert stays.
+  temporary file and renames it.
+- A dangerous value never stays because of the limits of the store or of the
+  guard. When `Keep` fails, the value goes to a `sandpit-quarantine-config-…`
+  file. When the guard cannot read or edit the file, it renames the file and
+  writes the content of its last check. After an error it does not note the file
+  as checked, so it tries again at each check. The alert for the error goes out
+  one time, and `Verified` is false.
+- The baseline of a session (`gitguard.json`) has the content of the config
+  files (at most 1 MiB for each file, and 8 MiB for all), so that the guard can
+  do the same after an outage of the daemon.
+- When the store has no room, the manager puts the alert into the warnings of the
+  sandbox (`noteUnkept`), with a limit. `guard/check` returns it one time with
+  no ID.
 - A restore first tells each guard of a running sandbox (`Trust`) and each
   saved baseline that the hook or the value is good. `Hold` stops the guards
   while the manager writes the file.

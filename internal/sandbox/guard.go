@@ -38,6 +38,18 @@ const (
 	maxGuardDiff = 256 << 10
 	// guardPruneInterval is the time between two calls of Store.Prune.
 	guardPruneInterval = 24 * time.Hour
+	// maxGuardNotes limits the warnings of a sandbox for the alerts that the
+	// store has no room for (noteUnkept), and maxGuardFound the ones of these
+	// for a file that is still there.
+	maxGuardNotes = 10
+	maxGuardFound = 30
+)
+
+// Prefixes of the warnings of a sandbox for the alerts that the store has no
+// room for.
+const (
+	guardFullPrefix = "Sandpit cannot keep more guard alerts of this sandbox"
+	guardNotePrefix = "Not in the list of the guard alerts: "
 )
 
 // Actions of a guard alert.
@@ -46,6 +58,9 @@ const (
 	GuardRemoved = "removed"
 	// GuardRestored: Sandpit wrote the earlier file or value again.
 	GuardRestored = "restored"
+	// GuardLost: Sandpit removed a changed file, and has no copy of the earlier
+	// file.
+	GuardLost = "lost"
 	// GuardMoved: Sandpit moved the file away, and Git does not use it.
 	GuardMoved = "moved"
 	// GuardFound: the file or the value is new, and it is still there.
@@ -179,7 +194,7 @@ func (m *manager) guardInfo(id string) *GuardInfo {
 // takenAlert makes the alert of the guard store for something that the Git
 // guard took away.
 func takenAlert(t *workspace.TakenFile) guardstore.Alert {
-	a := guardstore.Alert{Kind: events.AlertGitHookRestored, GitDir: t.GitDir, File: t.File, Key: t.Key,
+	a := guardstore.Alert{Kind: events.AlertGitHookRestored, Action: t.Action, GitDir: t.GitDir, File: t.File, Key: t.Key,
 		Path: filepath.Join(t.GitDir, filepath.FromSlash(t.File)),
 		Old:  &guardstore.Copy{Mode: uint32(t.Mode), Size: t.Size, SHA256: t.SHA256, Target: t.Target}}
 	if t.Key != "" {
@@ -189,12 +204,14 @@ func takenAlert(t *workspace.TakenFile) guardstore.Alert {
 }
 
 // guardKeep returns the GuardConfig.Keep of a sandbox: it puts the copy into
-// the guard store before the guard removes the file.
+// the guard store before the guard removes the file. The alert is complete,
+// because the guard does not send an alert for each file (workspace.MoreHooksAlert).
 func (m *manager) guardKeep(sb *Sandbox) func(*workspace.TakenFile) error {
 	ref, backendName := storeRef(sb), sb.Backend
 	return func(t *workspace.TakenFile) error {
 		a := takenAlert(t)
 		a.Writer = m.fileWriter(backendName, t.UID)
+		a.Message = cleanText(t.Message(), maxAlertText) + writerText(a.Writer)
 		got, err := m.guards.Keep(ref, a, guardstore.Contents{Old: t.Content})
 		if err != nil {
 			m.log.Warn("cannot keep a copy of a file that the Git guard takes away; the file stays in the Git directory under another name",
@@ -248,7 +265,7 @@ func (m *manager) guardAlert(sb *Sandbox) func(workspace.Alert) {
 		}
 		rec := m.recordGitAlert(ref, kind, a)
 		m.sendGuardAlert(ref, kind, rec, a.Details)
-		if a.Details["action"] == GuardFailed {
+		if a.Details["action"] == GuardFailed || a.Details["revert"] == "failed" {
 			m.markGuardFailed(ref.Name, a.Details["git_dir"])
 		}
 	}
@@ -268,7 +285,7 @@ func (m *manager) recordGitAlert(ref guardstore.Sandbox, kind string, a workspac
 		}
 	}
 	gitDir, name := a.Details["git_dir"], a.Details["file"]
-	rec := guardstore.Alert{Kind: kind, Action: action, GitDir: gitDir, File: name, Key: a.Details["key"], Message: msg, Path: gitDir}
+	rec := guardstore.Alert{Kind: kind, Action: action, State: guardstore.StateOpen, GitDir: gitDir, File: name, Key: a.Details["key"], Message: msg, Path: gitDir}
 	switch {
 	case kind == events.AlertGitHookRestored:
 		rec.Path = filepath.Join(gitDir, hooksDirName, filepath.FromSlash(name))
@@ -283,9 +300,82 @@ func (m *manager) recordGitAlert(ref guardstore.Sandbox, kind string, a workspac
 	got, err := m.guards.Keep(ref, rec, guardstore.Contents{})
 	if err != nil {
 		m.log.Warn("cannot keep an alert of the Git guard", "sandbox", ref.Name, "err", err)
+		m.noteUnkept(ref.Name, &rec, err)
 		return rec
 	}
 	return got
+}
+
+// noteUnkept puts an alert that the guard store has no room for into the
+// warnings of the sandbox name. Else the agent could fill the store with alerts
+// that do no harm, and only an event would tell of the next one. err tells why
+// the store did not keep the alert.
+func (m *manager) noteUnkept(name string, rec *guardstore.Alert, err error) {
+	m.mu.Lock()
+	e := m.byName[name]
+	if e == nil {
+		m.mu.Unlock()
+		return
+	}
+	limit := maxGuardNotes
+	if rec.Action == GuardFound || rec.Action == GuardFailed {
+		limit = maxGuardFound
+	}
+	msg := rec.Message
+	if h := guardHint(rec); h != "" {
+		msg += " " + h
+	}
+	add := []string{fmt.Sprintf("%s (%s). It still guards the workspace. A file or a value that it removes now stays in the Git directory, "+
+		"in a file with a name that starts with sandpit-quarantine-. To see the alerts, run: sandpit guard ls %s. To make room, run: sandpit guard accept %s",
+		guardFullPrefix, cleanText(err.Error(), maxErrText), name, name), guardNotePrefix + msg}
+	n := 0
+	for _, w := range e.sb.Warnings {
+		if strings.HasPrefix(w, guardNotePrefix) {
+			n++
+		}
+		add = slices.DeleteFunc(add, func(a string) bool {
+			return a == w || strings.HasPrefix(a, guardFullPrefix) && strings.HasPrefix(w, guardFullPrefix)
+		})
+	}
+	if n >= limit {
+		add = slices.DeleteFunc(add, func(a string) bool { return strings.HasPrefix(a, guardNotePrefix) })
+	}
+	e.guardNotes = append(e.guardNotes, add...)
+	m.mu.Unlock()
+	if len(add) > 0 {
+		m.update(e, func(s *Sandbox) { addWarnings(s, add) })
+	}
+}
+
+func isGuardNote(w string) bool {
+	return strings.HasPrefix(w, guardFullPrefix) || strings.HasPrefix(w, guardNotePrefix)
+}
+
+// guardHasRoom removes the warning about a store with no room, after the user
+// closed an alert of the sandbox id. The warnings of the alerts stay until the
+// next start.
+func (m *manager) guardHasRoom(id string) {
+	full := func(w string) bool { return strings.HasPrefix(w, guardFullPrefix) }
+	m.mu.Lock()
+	e := m.byID[id]
+	has := e != nil && slices.ContainsFunc(e.sb.Warnings, full)
+	m.mu.Unlock()
+	if has {
+		m.update(e, func(s *Sandbox) { s.Warnings = slices.DeleteFunc(slices.Clone(s.Warnings), full) })
+	}
+}
+
+// takeGuardNotes returns the warnings of noteUnkept that no client showed yet.
+func (m *manager) takeGuardNotes(name string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	e := m.byName[name]
+	if e == nil {
+		return nil
+	}
+	notes := e.guardNotes
+	e.guardNotes = nil
+	return notes
 }
 
 // sendGuardAlert sends the event of an alert.
@@ -397,14 +487,20 @@ func (m *manager) acceptGuardAlert(id string) (*GuardAlert, error) {
 	if err != nil {
 		return nil, guardError(err, id)
 	}
+	m.guardHasRoom(a.SandboxID)
 	out := m.guardAlertInfo(a)
 	return &out, nil
 }
 
 func (m *manager) removeGuardAlert(id string) error {
-	if err := m.guards.Remove(id); err != nil {
+	a, err := m.guards.Get(id)
+	if err == nil {
+		err = m.guards.Remove(id)
+	}
+	if err != nil {
 		return guardError(err, id)
 	}
+	m.guardHasRoom(a.SandboxID)
 	return nil
 }
 
@@ -428,6 +524,9 @@ func (m *manager) restoreGuardAlert(ctx context.Context, id string) (*GuardAlert
 		hint := "Close the alert: sandpit guard accept " + a.ID
 		if a.Moved != "" {
 			hint = "Examine " + cleanText(a.Moved, maxAlertText) + ", and move it back by hand."
+			if a.Key != "" {
+				hint = "Examine the value in " + cleanText(a.Moved, maxAlertText) + ", and set it again with git config."
+			}
 		}
 		return nil, newError(CodeConflict, hint, "Sandpit has no copy for the guard alert %s", a.ID)
 	}
@@ -445,6 +544,7 @@ func (m *manager) restoreGuardAlert(ctx context.Context, id string) (*GuardAlert
 	if err != nil {
 		return nil, guardError(err, id)
 	}
+	m.guardHasRoom(a.SandboxID)
 	out := m.guardAlertInfo(a)
 	return &out, nil
 }
@@ -535,6 +635,11 @@ func (m *manager) checkSandboxGuards(ctx context.Context, key string) ([]GuardAl
 	for _, a := range m.guards.TakeUnseen(sb.ID) {
 		out = append(out, m.guardAlertInfo(a))
 	}
+	for _, w := range m.takeGuardNotes(sb.Name) {
+		// These have no ID, because they are not in the store.
+		out = append(out, GuardAlert{Alert: guardstore.Alert{SandboxID: sb.ID, Sandbox: sb.Name, Kind: events.AlertGitConfig,
+			Action: GuardFound, State: guardstore.StateOpen, Message: w, Count: 1, FirstAt: time.Now().UTC(), LastAt: time.Now().UTC()}})
+	}
 	return out, nil
 }
 
@@ -551,7 +656,7 @@ func (m *manager) guardWarnings(sb *Sandbox) []string {
 		}
 		out = append(out, strings.TrimSpace(a.Message+" "+guardHint(&a)))
 	}
-	return out
+	return append(out, m.takeGuardNotes(sb.Name)...)
 }
 
 // subIDs reads the subordinate IDs of the user one time.

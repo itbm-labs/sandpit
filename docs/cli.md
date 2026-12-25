@@ -794,7 +794,8 @@ The column ACTION tells what Sandpit did:
 
   - removed: it removed a new hook or value.
   - restored: it wrote the earlier hook or value again.
-  - moved: it moved the file away, and could not make a copy.
+  - lost: it removed a changed hook, and had no copy of the earlier hook.
+  - moved: it moved the file away in the Git directory.
   - found: it did not change the file.
   - failed: it could not check the file. Do not run Git there.
   - replaced: you restored an alert, and this is the file that was there.

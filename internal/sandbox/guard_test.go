@@ -1,6 +1,7 @@
 package sandbox
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -374,4 +375,191 @@ func TestShellWord(t *testing.T) {
 			t.Errorf("shellWord(%q) = %s, want %s", s, got, want)
 		}
 	}
+}
+
+// The agent fills the list of the alerts with files that do no harm. The guard
+// still removes a config value, and the user still learns it.
+func TestGuardFullStore(t *testing.T) {
+	te := newTestEnv(t)
+	ws, gitDir := makeFakeRepo(t, "full")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
+	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+	for i := range guardstore.MaxAlerts {
+		if _, err := te.mi.guards.Keep(storeRef(sb), guardstore.Alert{Kind: events.AlertGitHookRestored, Path: fmt.Sprint("/x/", i)}, guardstore.Contents{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := te.m.CheckGuards(bg, sb.ID); err != nil {
+		t.Fatal(err)
+	}
+	cfg := filepath.Join(gitDir, "config")
+	orig := readText(t, cfg)
+	aside := ""
+	for range 2 {
+		os.WriteFile(cfg, []byte(orig+"\tfsmonitor = /tmp/evil\n"), 0o644)
+		eventually(t, "the revert", func() bool { return readText(t, cfg) == orig })
+	}
+	note := func(w string) bool {
+		return strings.HasPrefix(w, guardNotePrefix) && strings.Contains(w, "core.fsmonitor")
+	}
+	eventually(t, "the warnings", func() bool { return slices.ContainsFunc(te.get(sb.ID).Warnings, note) })
+	ws1 := te.get(sb.ID).Warnings
+	if n := len(slices.DeleteFunc(slices.Clone(ws1), func(w string) bool { return !strings.HasPrefix(w, guardFullPrefix) })); n != 1 {
+		t.Errorf("%d warnings about the full list: %q", n, ws1)
+	}
+	left, _ := filepath.Glob(filepath.Join(gitDir, "sandpit-quarantine-config-*"))
+	for _, p := range left {
+		if slices.ContainsFunc(ws1, func(w string) bool { return strings.Contains(w, p) }) {
+			aside = p
+		}
+	}
+	if aside == "" || !strings.Contains(readText(t, aside), "/tmp/evil") {
+		t.Errorf("no warning names a file of %q: %q", left, ws1)
+	}
+
+	// A hook has no copy in the list, and a check of the clients shows each
+	// warning one time.
+	hook := filepath.Join(gitDir, "hooks", "pre-commit")
+	os.WriteFile(hook, []byte(ownHook), 0o755)
+	eventually(t, "the hook goes", func() bool { return gone(hook) })
+	eventually(t, "the note for the hook", func() bool {
+		return slices.ContainsFunc(te.get(sb.ID).Warnings, func(w string) bool { return strings.Contains(w, `"pre-commit"`) })
+	})
+	as, err := te.m.CheckGuards(bg, sb.ID)
+	if err != nil || !slices.ContainsFunc(as, func(a GuardAlert) bool { return note(a.Message) }) {
+		t.Errorf("CheckGuards = %+v, %v", as, err)
+	}
+	if as, err := te.m.CheckGuards(bg, sb.ID); err != nil || len(as) != 0 {
+		t.Errorf("the second CheckGuards = %+v, %v", as, err)
+	}
+
+	// A closed alert makes room.
+	all, err := te.m.GuardAlerts(sb.ID, false)
+	if err != nil || len(all) != guardstore.MaxAlerts {
+		t.Fatalf("%d alerts, %v", len(all), err)
+	}
+	if _, err := te.m.AcceptGuardAlert(all[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if ws := te.get(sb.ID).Warnings; slices.ContainsFunc(ws, func(w string) bool { return strings.HasPrefix(w, guardFullPrefix) }) || !slices.ContainsFunc(ws, note) {
+		t.Errorf("warnings after the accept: %q", ws)
+	}
+	// The guard verified each file, so the next start has a new baseline and no
+	// warning.
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	if !gone(te.mi.baselinePath(sb.ID)) {
+		t.Error("the baseline stays after a guarded stop")
+	}
+	te.mustOp(te.m.Start(bg, sb.ID))
+	if ws := te.get(sb.ID).Warnings; slices.ContainsFunc(ws, isGuardNote) {
+		t.Errorf("warnings after the start: %q", ws)
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+}
+
+// The number of the warnings has a limit, and a file that is still there has
+// more room than the others.
+func TestGuardNotesLimit(t *testing.T) {
+	te := newTestEnv(t)
+	ws, _ := makeFakeRepo(t, "notes")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws})
+	count := func() int {
+		return len(slices.DeleteFunc(slices.Clone(te.get(sb.ID).Warnings), func(w string) bool { return !strings.HasPrefix(w, guardNotePrefix) }))
+	}
+	for i := range maxGuardNotes + 5 {
+		te.mi.noteUnkept(sb.Name, &guardstore.Alert{Action: GuardRemoved, Message: fmt.Sprint("removed ", i)}, guardstore.ErrFull)
+	}
+	if n := count(); n != maxGuardNotes {
+		t.Errorf("%d warnings", n)
+	}
+	for i := range maxGuardFound + 5 {
+		te.mi.noteUnkept(sb.Name, &guardstore.Alert{Action: GuardFound, Message: fmt.Sprint("found ", i)}, guardstore.ErrFull)
+	}
+	if n := count(); n != maxGuardFound {
+		t.Errorf("%d warnings", n)
+	}
+	te.mi.noteUnkept("no-such-sandbox", &guardstore.Alert{}, guardstore.ErrFull)
+}
+
+// Each hook in the list has its action and its message, also when one check
+// takes more hooks than it sends alerts for.
+func TestGuardManyHooks(t *testing.T) {
+	te := newTestEnv(t)
+	ws, gitDir := makeFakeRepo(t, "many")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
+	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+	te.m.Close()
+	const n = 25
+	for i := range n {
+		os.WriteFile(filepath.Join(gitDir, "hooks", fmt.Sprintf("new-%02d", i)), []byte(fmt.Sprint(ownHook, i)), 0o755)
+	}
+	te.open(te.options())
+	as, err := te.m.GuardAlerts(sb.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks := 0
+	for _, a := range as {
+		if a.File == "" {
+			if !strings.Contains(a.Message, "removed 5 more Git hook files from") {
+				t.Errorf("summary = %+v", a)
+			}
+			continue
+		}
+		hooks++
+		if a.Action != GuardRemoved || !strings.Contains(a.Message, filepath.Base(a.File)) || !a.Restorable {
+			t.Errorf("alert = %+v", a)
+		}
+	}
+	if hooks != n {
+		t.Errorf("%d alerts for hooks", hooks)
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+}
+
+// The config file became too large for a check, or a symbolic link, while no
+// daemon ran. The next daemon writes the content of the baseline again.
+func TestGuardConfigContentAfterOutage(t *testing.T) {
+	te := newTestEnv(t)
+	ws, gitDir := makeFakeRepo(t, "large")
+	sb := te.create(CreateRequest{Agent: "shell", Workspace: ws, Start: true})
+	eventually(t, "session", func() bool { return te.drv.sessions(sb.ID) == 1 })
+	cfg := filepath.Join(gitDir, "config")
+	orig := readText(t, cfg)
+	large := orig + strings.Repeat("# fill\n", 4<<20/7+1) + "[core]\n\tfsmonitor = /tmp/evil\n"
+	for what, change := range map[string]func(){
+		"large":   func() { os.WriteFile(cfg, []byte(large), 0o644) },
+		"symlink": func() { os.Remove(cfg); os.Symlink("/tmp/evil", cfg) },
+	} {
+		te.m.Close()
+		change()
+		te.open(te.options())
+		eventually(t, "the content of the baseline", func() bool {
+			fi, err := os.Lstat(cfg)
+			return err == nil && fi.Mode().IsRegular() && fi.Size() == int64(len(orig)) && readText(t, cfg) == orig
+		})
+		a := te.openAlert(sb.ID, what, func(a GuardAlert) bool { return a.Action == GuardMoved })
+		if _, err := os.Lstat(a.Moved); err != nil || a.Path != cfg {
+			t.Errorf("%s: alert = %+v, %v", what, a, err)
+		}
+		if _, err := te.m.AcceptGuardAlert(a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
+	if !gone(te.mi.baselinePath(sb.ID)) {
+		t.Error("the baseline stays after a guarded stop")
+	}
+
+	// A large file of the user stays. The sandbox shows that the guard cannot
+	// check it.
+	os.WriteFile(cfg, []byte(large), 0o644)
+	te.mustOp(te.m.Start(bg, sb.ID))
+	if guardFailure(te.get(sb.ID)) == "" {
+		t.Errorf("no warning for the file: %q", te.get(sb.ID).Warnings)
+	}
+	if readText(t, cfg) != large {
+		t.Error("the guard changed the file of the user")
+	}
+	te.mustOp(te.m.Stop(bg, sb.ID, time.Second))
 }
