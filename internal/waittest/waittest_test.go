@@ -48,6 +48,7 @@ func TestBlocked(t *testing.T) {
 	wg.Go(func() { spin(stop) })
 	Blocked(t, 3, "waittest.(*holder).receive")
 	Blocked(t, 2, "waittest.(*holder).lock")
+	Until(t, "spin runs", func() bool { return running(stacks(), "waittest.spin") })
 	s := stacks()
 	for fn, want := range map[string]int{
 		"waittest.(*holder).receive": 3,
