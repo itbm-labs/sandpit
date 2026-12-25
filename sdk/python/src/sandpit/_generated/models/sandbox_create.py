@@ -27,8 +27,8 @@ T = TypeVar("T", bound="SandboxCreate")
 class SandboxCreate:
     """
     Attributes:
-        agent (str): Agent name, for example `claude`, `codex`, `gemini`, `copilot`, `opencode`, `kiro`, `docker-agent`
-            or `shell`.
+        agent (str): Agent name, for example `claude`, `codex`, `gemini`, `antigravity`, `copilot`, `cursor`,
+            `opencode`, `pi`, `goose`, `grok`, `droid`, `kiro`, `docker-agent` or `shell`.
         name (str | Unset): Sandbox name. The default is `<agent>-<workspace folder name>`.
         workspace (str | Unset): Absolute host path of the primary workspace. Empty for a mountless sandbox.
         mode (WorkspaceMode | Unset): `direct`, `mountless`, `clone` and `review` are available.
