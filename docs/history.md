@@ -37,7 +37,13 @@ the history. The agent opens it and continues.
   [kits](kits.md) get no conversation from the history. Use
   [`sandpit history restore`](#copy-a-conversation-to-a-sandbox) for them.
 
+In the desktop app, go to **History** and select **Continue** beside a
+conversation. See [History](desktop.md#history).
+
 ## List and read conversations
+
+The desktop app shows the conversations on its [History](desktop.md#history)
+screen. With the CLI, use these commands:
 
 ```console
 $ sandpit history ls --workspace .
@@ -150,6 +156,9 @@ they are not encrypted. To turn the history off, set `history.keep` to
 $ sandpit settings set history.keep false
 ```
 
+You can also change these settings in the desktop app, in **Settings** >
+**History**.
+
 These keys of `settings.yaml` control it:
 
 ```yaml
@@ -187,6 +196,9 @@ each copy and each hour.
 | Remove the old conversations | `sandpit history prune --older-than 7d` |
 | Remove all conversations | `sandpit history prune --all` |
 
+In the desktop app, select the conversations on the **History** screen, and
+select **Delete**.
+
 `prune` shows the number of the conversations and asks first. To only see
 the IDs, use `--dry-run`.
 
@@ -222,7 +234,8 @@ or a file that the agent read can hold instructions for an agent (prompt
 injection). These instructions are then in the conversation.
 
 - A new sandbox gets a conversation only when you ask for it, with
-  `--continue` or `restore`. Sandpit never does it by itself.
+  `--continue`, `restore` or **Continue** in the desktop app. Sandpit never
+  does it by itself.
 - The agents on your own computer do not read the history. When you extract
   an exported archive in your home folder, your agent can open the
   conversation there, with your files and with no sandbox. Do this only
@@ -230,8 +243,8 @@ injection). These instructions are then in the conversation.
 - Sandpit accepts only regular files with known names, and it applies the
   limits of this page. It ignores links. The names of the files on your
   computer do not come from the sandbox.
-- `show` removes control characters from the text. `export --files` gives
-  the original files.
+- `show` and the desktop app remove control characters from the text.
+  `export --files` gives the original files.
 - A program in the sandbox can change or invent a conversation before
   Sandpit copies it. Do not use the history as a proof of what the agent
   did. The [policy log](network-policy.md) is outside the sandbox.

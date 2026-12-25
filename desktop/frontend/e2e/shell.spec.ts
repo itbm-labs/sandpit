@@ -21,7 +21,7 @@ test("an empty route shows the Sandboxes screen", async ({ page }) => {
 test("the sidebar has every main screen", async ({ page }) => {
   await page.goto("/#/sandboxes");
   const nav = page.getByRole("navigation", { name: "Screens" });
-  for (const name of ["Sandboxes", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]) {
+  for (const name of ["Sandboxes", "History", "Usage", "Network policy", "Approvals", "Secrets", "MCP servers", "Templates", "Kits", "Settings"]) {
     await expect(nav.getByRole("link", { name: new RegExp(`^${name}`) })).toBeVisible();
   }
 });

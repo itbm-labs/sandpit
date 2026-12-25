@@ -288,7 +288,7 @@ test("the Changes tab shows a diff beside the tree, and applies the selected fil
 
 test("a sandbox that is not in review mode has no Changes tab", async ({ page }) => {
   await page.goto("/#/sandboxes/sb-7f3a9c/settings");
-  await expect(page.getByTestId("sandbox-tabs").getByRole("link")).toHaveText(["Terminal", "Overview", "Display", "Network", "Settings"]);
+  await expect(page.getByTestId("sandbox-tabs").getByRole("link")).toHaveText(["Terminal", "Overview", "Display", "Network", "Logs", "Settings"]);
 });
 
 test("the Settings tab shows the sandbox and saves it as a template", async ({ page }) => {
