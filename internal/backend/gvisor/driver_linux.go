@@ -31,12 +31,14 @@ import (
 
 // Timeouts of the driver. Variables, so that tests can change them.
 var (
-	startTimeout       = 60 * time.Second
-	readyPollInterval  = 100 * time.Millisecond
-	helperStopExtra    = 2 * time.Second
-	killTimeout        = 10 * time.Second
-	defaultStopTimeout = 10 * time.Second
-	logTailBytes       = 4 << 10
+	startTimeout      = 60 * time.Second
+	readyPollInterval = 100 * time.Millisecond
+	// guestStopExtra is the shortest wait for the answer and the exit of
+	// the guest agent, also when the stop timeout is 0.
+	guestStopExtra  = 2 * time.Second
+	helperStopExtra = 2 * time.Second
+	killTimeout     = 10 * time.Second
+	logTailBytes    = 4 << 10
 	// maxLogLine is the longest line of the helper log in an error, in
 	// bytes.
 	maxLogLine = 1024
@@ -654,14 +656,14 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 		d.cleanupStopped(id, run)
 		return nil
 	}
-	if timeout <= 0 {
-		timeout = defaultStopTimeout
-	}
+	timeout = max(timeout, 0)
 	pid := st.HelperPID
 
-	// 1. Ask the guest agent to stop.
+	// 1. Ask the guest agent to stop. With a timeout of 0, the agent still
+	// gets a short time to kill the processes and to write the file system
+	// caches to disk.
 	if err := d.shutdownGuest(ctx, id, timeout); err == nil {
-		if d.waitExit(ctx, id, pid, timeout) {
+		if d.waitExit(ctx, id, pid, max(timeout, guestStopExtra)) {
 			d.cleanupStopped(id, run)
 			return nil
 		}
@@ -689,14 +691,17 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 	return nil
 }
 
+// shutdownGuest sends OpShutdown to the guest agent of sandbox id, and
+// waits for the answer. The wait is timeout, but at least guestStopExtra.
 func (d *driver) shutdownGuest(ctx context.Context, id string, timeout time.Duration) error {
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	dial := min(timeout+guestStopExtra, 5*time.Second)
+	cctx, cancel := context.WithTimeout(ctx, dial)
 	defer cancel()
 	conn, err := d.DialGuest(cctx, id)
 	if err != nil {
 		return err
 	}
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = conn.SetDeadline(time.Now().Add(dial))
 	c, _, err := guestproto.NewClient(conn)
 	if err != nil {
 		return err
@@ -705,7 +710,7 @@ func (d *driver) shutdownGuest(ctx context.Context, id string, timeout time.Dura
 	_ = conn.SetDeadline(time.Time{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: int(timeout / time.Millisecond)})
+		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: guestproto.ShutdownTimeoutMS(timeout)})
 		done <- err
 	}()
 	select {
@@ -715,7 +720,7 @@ func (d *driver) shutdownGuest(ctx context.Context, id string, timeout time.Dura
 			return err
 		}
 		return nil
-	case <-time.After(timeout):
+	case <-time.After(max(timeout, guestStopExtra)):
 		return nil // The wait for the exit decides.
 	case <-ctx.Done():
 		return ctx.Err()

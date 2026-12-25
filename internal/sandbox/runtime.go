@@ -678,7 +678,7 @@ func (rt *runtime) stream(ctx context.Context, req guestproto.Request) (net.Conn
 func (rt *runtime) shutdownGuest(ctx context.Context, timeout time.Duration) {
 	cctx, cancel := context.WithTimeout(ctx, timeout+5*time.Second)
 	defer cancel()
-	_, err := rt.call(cctx, guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: int(timeout / time.Millisecond)})
+	_, err := rt.call(cctx, guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: guestproto.ShutdownTimeoutMS(timeout)})
 	if err != nil {
 		rt.m.log.Debug("guest shutdown call", "sandbox", rt.name, "err", err)
 	}

@@ -85,6 +85,7 @@ package guestproto
 import (
 	"io"
 	"net"
+	"time"
 )
 
 // Version is the protocol version.
@@ -316,7 +317,9 @@ type Request struct {
 	// Process lookup fields.
 	SrcPort uint16 `json:"src_port,omitempty"`
 
-	// Shutdown fields.
+	// Shutdown fields. TimeoutMS is the time that the processes get to
+	// stop. 0 means the default of the guest agent. Use ShutdownTimeoutMS
+	// to get it from a stop timeout, which can be 0.
 	TimeoutMS int `json:"timeout_ms,omitempty"`
 
 	// Port forward fields. GuestPort is the TCP port in the guest.
@@ -558,6 +561,15 @@ func WriteTyped(w io.Writer, typ byte, data []byte) error { return writeTyped(w,
 
 // ReadTyped reads an attach frame.
 func ReadTyped(r io.Reader) (byte, []byte, error) { return readTyped(r) }
+
+// ShutdownTimeoutMS returns the TimeoutMS of an OpShutdown request for a
+// stop timeout. A request with 0 milliseconds means the default of the
+// guest agent, 10 seconds. So a timeout of 0 or less, which means that the
+// processes get no time, becomes 1 millisecond. An older guest agent also
+// understands it.
+func ShutdownTimeoutMS(timeout time.Duration) int {
+	return int(max(timeout.Milliseconds(), 1))
+}
 
 // Client is the daemon side. It is safe for concurrent use.
 type Client struct{ impl *client }

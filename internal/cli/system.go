@@ -653,12 +653,15 @@ empties the cache of the registry mirror. Secrets and templates stay.`,
 			sort.Strings(names)
 			var rmErr error
 			if len(names) > 0 {
-				rmErr = a.each(names, func(name string) error {
-					if _, err := a.removeSandbox(ctx, c, name, true); err != nil && !client.IsNotFound(err) {
-						return err
+				a.working("Removing", names)
+				rmErr = eachParallel(a, names, func(name string) (struct{}, error) {
+					_, err := a.removeSandbox(ctx, c, name, true)
+					if client.IsNotFound(err) {
+						err = nil
 					}
+					return struct{}{}, err
+				}, func(name string, _ struct{}) {
 					fmt.Fprintln(a.out, clean(name))
-					return nil
 				})
 			}
 			if err := resetPolicy(ctx, c); err != nil {

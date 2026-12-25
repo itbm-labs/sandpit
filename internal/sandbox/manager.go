@@ -52,8 +52,10 @@ const (
 	// more disk than its limit.
 	diskStopTimeout    = time.Second
 	defaultHookTimeout = 30 * time.Second
-	// removeStopTimeout is the stop timeout of a forced remove.
-	removeStopTimeout = 3 * time.Second
+	// removeStopTimeout is the stop timeout of a forced remove. It is
+	// short, because the user asked for the end of the sandbox. It is not
+	// 0, so that a program can finish a write to the workspace on the host.
+	removeStopTimeout = time.Second
 	// closeWait is the time that Close waits for running operations.
 	closeWait = 15 * time.Second
 	// usageTTL is the age of a cached disk usage value that Get and List

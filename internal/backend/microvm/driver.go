@@ -143,12 +143,11 @@ var (
 
 // Timeouts of the driver. Variables, so that tests can change them.
 var (
-	startTimeout       = 60 * time.Second
-	readyPollInterval  = 100 * time.Millisecond
-	powerOffTimeout    = 10 * time.Second
-	killTimeout        = 10 * time.Second
-	defaultStopTimeout = 10 * time.Second
-	logTailBytes       = 4 << 10
+	startTimeout      = 60 * time.Second
+	readyPollInterval = 100 * time.Millisecond
+	powerOffTimeout   = 10 * time.Second
+	killTimeout       = 10 * time.Second
+	logTailBytes      = 4 << 10
 )
 
 // helperEnv is the environment of sandpit-vmm. The helper must have no
@@ -1147,9 +1146,7 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 		d.cleanupStopped(run)
 		return nil
 	}
-	if timeout <= 0 {
-		timeout = defaultStopTimeout
-	}
+	timeout = max(timeout, 0)
 	pid := st.HelperPID
 
 	err = d.shutdownGuest(ctx, run, timeout)
@@ -1184,8 +1181,9 @@ func (d *driver) Stop(ctx context.Context, id string, timeout time.Duration) err
 
 // shutdownGuest sends OpShutdown to the guest agent in run, and waits for
 // the answer. The guest stops its processes for up to timeout, and then it
-// writes its disks, so the wait is timeout and powerOffTimeout. The guest
-// can power off before it answers; that is a success too.
+// writes its disks, so the wait is timeout and powerOffTimeout, also when
+// timeout is 0. The guest can power off before it answers; that is a
+// success too.
 func (d *driver) shutdownGuest(ctx context.Context, run string, timeout time.Duration) error {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -1209,7 +1207,7 @@ func (d *driver) shutdownGuest(ctx context.Context, run string, timeout time.Dur
 	_ = conn.SetDeadline(time.Time{})
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: int(timeout / time.Millisecond)})
+		_, err := c.Call(guestproto.Request{Op: guestproto.OpShutdown, TimeoutMS: guestproto.ShutdownTimeoutMS(timeout)})
 		done <- err
 	}()
 	select {

@@ -798,6 +798,47 @@ func TestStopAfterShutdown(t *testing.T) {
 	}
 }
 
+// timeoutGuest is a guest agent that keeps the timeouts of the shutdown
+// requests.
+type timeoutGuest chan int
+
+func (g timeoutGuest) Serve(req guestproto.Request, st net.Conn) {
+	defer st.Close()
+	if req.Op == guestproto.OpShutdown {
+		g <- req.TimeoutMS
+	}
+	_ = guestproto.WriteJSON(st, guestproto.Response{OK: true, Version: guestproto.Version, Agent: "fake"})
+}
+
+// TestShutdownTimeoutZero checks that a stop timeout of 0 reaches the guest
+// agent, and does not become a default timeout.
+func TestShutdownTimeoutZero(t *testing.T) {
+	shortTimeouts(t)
+	d := testDriver(t)
+	run := d.opts.Paths.SandboxRuntimeDir(testID)
+	sock := agentSocket(run)
+	if err := os.MkdirAll(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	g := make(timeoutGuest, 1)
+	go func() {
+		if conn, err := ln.Accept(); err == nil {
+			_ = guestproto.Serve(conn, g)
+		}
+	}()
+	if err := d.shutdownGuest(context.Background(), run, 0); err != nil {
+		t.Fatal(err)
+	}
+	if ms := <-g; ms != 1 {
+		t.Errorf("the guest agent got a timeout of %d ms, want 1", ms)
+	}
+}
+
 // TestConnEnded checks that connEnded knows each error of a connection that
 // the other side closes at once, and no other error.
 func TestConnEnded(t *testing.T) {

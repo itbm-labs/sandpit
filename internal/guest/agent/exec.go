@@ -248,8 +248,11 @@ func (m *execManager) attach(id string, st net.Conn) {
 }
 
 // terminate sends SIGTERM to the process group of each running exec and
-// stops new execs. It returns a channel for each exec that is closed when
-// it exits, and the process groups that got the signal.
+// stops new execs. A session with a terminal also gets SIGHUP, as when its
+// terminal closes: an interactive shell ignores SIGTERM and ends on SIGHUP.
+// SIGCONT comes last, so that a stopped process can act on the others.
+// terminate returns a channel for each exec that is closed when it exits,
+// and the process groups that got the signals.
 func (m *execManager) terminate() ([]<-chan struct{}, map[int]bool) {
 	m.mu.Lock()
 	m.closing = true
@@ -266,6 +269,10 @@ func (m *execManager) terminate() ([]<-chan struct{}, map[int]bool) {
 				// Each exec leads a new session, so its group ID is its PID.
 				groups[pid] = true
 			}
+			if s.tty {
+				_ = s.signal(syscall.SIGHUP)
+			}
+			_ = s.signal(syscall.SIGCONT)
 			out = append(out, s.exited)
 		}
 	}

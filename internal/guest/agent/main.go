@@ -656,7 +656,10 @@ func (a *agent) shutdown(timeout time.Duration) {
 // processes when it exits, a daemon or a nohup server calls setsid, and an
 // interactive shell puts each job in its own process group. Each process
 // that has no SIGTERM yet gets one, and SIGCONT so that a stopped job can
-// act on it. dockerd stops first, because it stops its containers with
+// act on it. A process with a terminal, such as a shell in tmux, also gets
+// SIGHUP, because an interactive shell ignores SIGTERM. A daemon has no
+// terminal and gets no SIGHUP: for many daemons, this signal means that
+// they must read their settings again. dockerd stops first, because it stops its containers with
 // their own stop signals. Then terminateOthers waits until no process
 // other than PID 1 runs, or until the deadline. It returns the number of
 // processes that still run.
@@ -677,6 +680,9 @@ func (a *agent) terminateOthers(groups map[int]bool, dockerExited <-chan struct{
 			continue // the group of a running exec has SIGTERM already
 		}
 		_ = syscall.Kill(p.pid, syscall.SIGTERM)
+		if p.tty {
+			_ = syscall.Kill(p.pid, syscall.SIGHUP)
+		}
 		_ = syscall.Kill(p.pid, syscall.SIGCONT)
 	}
 	for {

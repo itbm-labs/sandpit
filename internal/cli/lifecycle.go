@@ -1267,10 +1267,11 @@ func (a *app) each(names []string, fn func(name string) error) error {
 	for _, n := range names {
 		if err := fn(n); err != nil {
 			code, msg, hint := classify(err)
-			fmt.Fprintf(a.errOut, "Error: %s: %s\n", clean(n), clean(msg))
+			text := fmt.Sprintf("Error: %s: %s\n", clean(n), clean(msg))
 			if hint != "" {
-				fmt.Fprintf(a.errOut, "Hint: %s\n", clean(hint))
+				text += fmt.Sprintf("Hint: %s\n", clean(hint))
 			}
+			fmt.Fprint(a.errOut, text)
 			worst = max(worst, code)
 		}
 	}
@@ -1284,8 +1285,8 @@ func (a *app) startCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "start NAME...",
 		Short: "Start stopped sandboxes and do not attach",
-		Long: `Start starts stopped sandboxes. The agent session starts too. Use
-sandpit attach NAME to connect to it.`,
+		Long: `Start starts stopped sandboxes, up to 8 at the same time. The agent session
+starts too. Use sandpit attach NAME to connect to it.`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1293,29 +1294,17 @@ sandpit attach NAME to connect to it.`,
 			if err != nil {
 				return err
 			}
-			ops := []api.Operation{}
-			err = a.each(args, func(name string) error {
+			a.working("Starting", args)
+			return a.eachOperation(args, func(name string) (*api.Operation, error) {
 				op, err := c.StartSandbox(cmd.Context(), name)
 				if err != nil {
-					return err
+					return nil, err
 				}
-				if op, err = a.waitOp(cmd.Context(), c, op.Id, "start "+name); err != nil {
-					return err
-				}
-				ops = append(ops, *op)
-				if !a.jsonOut() {
-					fmt.Fprintln(a.out, clean(name))
-				}
+				return a.waitOp(cmd.Context(), c, op.Id, "start "+name)
+			}, func(op *api.Operation) {
 				a.warnFailedPorts(op.Sandbox)
 				a.warnDiskStop(op.Sandbox)
-				return nil
 			})
-			if a.jsonOut() {
-				if perr := a.printJSON(ops); perr != nil {
-					return perr
-				}
-			}
-			return err
 		},
 	}
 }
@@ -1323,8 +1312,14 @@ sandpit attach NAME to connect to it.`,
 func (a *app) stopCmd() *cobra.Command {
 	var timeout int
 	cmd := &cobra.Command{
-		Use:               "stop NAME...",
-		Short:             "Stop sandboxes (the disk stays)",
+		Use:   "stop NAME...",
+		Short: "Stop sandboxes (the disk stays)",
+		Long: `Stop ends all programs in the sandboxes, and then the sandboxes. The disks
+stay. Each program gets SIGTERM and the time of --timeout to end. A program
+with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
+programs get no time.
+
+Stop works on up to 8 sandboxes at the same time.`,
 		Args:              minArgs(1, "one or more sandbox NAMEs"),
 		ValidArgsFunction: a.completeSandboxes,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -1339,30 +1334,17 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				t = &timeout
 			}
-			ops := []api.Operation{}
-			err = a.each(args, func(name string) error {
+			a.working("Stopping", args)
+			return a.eachOperation(args, func(name string) (*api.Operation, error) {
 				op, err := c.StopSandbox(cmd.Context(), name, t)
 				if err != nil {
-					return err
+					return nil, err
 				}
-				if op, err = a.waitOp(cmd.Context(), c, op.Id, "stop "+name); err != nil {
-					return err
-				}
-				ops = append(ops, *op)
-				if !a.jsonOut() {
-					fmt.Fprintln(a.out, clean(name))
-				}
-				return nil
-			})
-			if a.jsonOut() {
-				if perr := a.printJSON(ops); perr != nil {
-					return perr
-				}
-			}
-			return err
+				return a.waitOp(cmd.Context(), c, op.Id, "stop "+name)
+			}, nil)
 		},
 	}
-	cmd.Flags().IntVarP(&timeout, "timeout", "t", 10, "seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400)")
+	cmd.Flags().IntVarP(&timeout, "timeout", "t", 10, "seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400)")
 	return cmd
 }
 
@@ -1373,7 +1355,8 @@ func (a *app) rmCmd() *cobra.Command {
 		Aliases: []string{"remove"},
 		Short:   "Remove sandboxes and their disks",
 		Long: `Rm removes sandboxes, their disks, their sandbox rules and their sandbox
-secrets. A running sandbox needs --force.
+secrets. A running sandbox needs --force: its programs get SIGTERM and 1
+second to end.
 
 For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
 the host repository, but only when its URL is still sandpit::NAME. Commits
@@ -1390,29 +1373,27 @@ from the last check of the changes: a diff, an apply or a stop.`,
 			if err != nil {
 				return err
 			}
-			ops := []api.Operation{}
-			err = a.each(args, func(name string) error {
+			// The questions come first, and one at a time.
+			refused := map[string]error{}
+			var agreed []string
+			for _, name := range uniqueNames(args) {
 				if !force {
 					if err := a.confirmPending(cmd.Context(), c, name); err != nil {
-						return err
+						refused[name] = err
+						continue
 					}
 				}
-				op, err := a.removeSandbox(cmd.Context(), c, name, force)
-				if err != nil {
-					return err
-				}
-				ops = append(ops, *op)
-				if !a.jsonOut() {
-					fmt.Fprintln(a.out, clean(name))
-				}
-				return nil
-			})
-			if a.jsonOut() {
-				if perr := a.printJSON(ops); perr != nil {
-					return perr
-				}
+				agreed = append(agreed, name)
 			}
-			return err
+			if len(agreed) > 0 {
+				a.working("Removing", agreed)
+			}
+			return a.eachOperation(args, func(name string) (*api.Operation, error) {
+				if err := refused[name]; err != nil {
+					return nil, err
+				}
+				return a.removeSandbox(cmd.Context(), c, name, force)
+			}, nil)
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "stop a running sandbox first, and do not ask about changes that are not applied")
@@ -1540,24 +1521,10 @@ these changes are lost with the disks.`,
 					return err
 				}
 			}
-			ops := []api.Operation{}
-			err = a.each(names, func(name string) error {
-				op, err := a.removeSandbox(cmd.Context(), c, name, false)
-				if err != nil {
-					return err
-				}
-				ops = append(ops, *op)
-				if !a.jsonOut() {
-					fmt.Fprintln(a.out, clean(name))
-				}
-				return nil
-			})
-			if a.jsonOut() {
-				if perr := a.printJSON(ops); perr != nil {
-					return perr
-				}
-			}
-			return err
+			a.working("Removing", names)
+			return a.eachOperation(names, func(name string) (*api.Operation, error) {
+				return a.removeSandbox(cmd.Context(), c, name, false)
+			}, nil)
 		},
 	}
 	cmd.Flags().BoolVarP(&force, "force", "f", false, "do not ask for a confirmation")

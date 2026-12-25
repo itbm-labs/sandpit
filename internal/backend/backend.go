@@ -168,7 +168,8 @@ type Driver interface {
 	// stops.
 	Start(ctx context.Context, spec *Spec) error
 	// Stop asks the guest to stop, waits up to timeout, then kills the guest
-	// and the helper.
+	// and the helper. With a timeout of 0 or less, the processes in the
+	// guest get no time to stop: the guest kills them at once.
 	Stop(ctx context.Context, id string, timeout time.Duration) error
 	// Remove deletes the disk of a stopped sandbox.
 	Remove(ctx context.Context, id string) error

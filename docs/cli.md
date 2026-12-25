@@ -284,7 +284,8 @@ sandpit rm NAME... [flags]
 Aliases: `remove`.
 
 Rm removes sandboxes, their disks, their sandbox rules and their sandbox
-secrets. A running sandbox needs --force.
+secrets. A running sandbox needs --force: its programs get SIGTERM and 1
+second to end.
 
 For a sandbox in clone mode, rm also removes the remote sandpit-NAME from
 the host repository, but only when its URL is still sandpit::NAME. Commits
@@ -392,8 +393,8 @@ Start stopped sandboxes and do not attach.
 sandpit start NAME...
 ```
 
-Start starts stopped sandboxes. The agent session starts too. Use
-sandpit attach NAME to connect to it.
+Start starts stopped sandboxes, up to 8 at the same time. The agent session
+starts too. Use sandpit attach NAME to connect to it.
 
 ### sandpit stop
 
@@ -403,11 +404,18 @@ Stop sandboxes (the disk stays).
 sandpit stop NAME... [flags]
 ```
 
+Stop ends all programs in the sandboxes, and then the sandboxes. The disks
+stay. Each program gets SIGTERM and the time of --timeout to end. A program
+with a terminal, such as a shell, also gets SIGHUP. With --timeout 0, the
+programs get no time.
+
+Stop works on up to 8 sandboxes at the same time.
+
 Options:
 
 | Option | Description |
 | --- | --- |
-| `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; at most 86400). The default is `10`. |
+| `-t, --timeout N` | Seconds to wait before the daemon kills the guest (all processes get SIGTERM first; 0 to 86400). The default is `10`. |
 
 ## Commands and files
 

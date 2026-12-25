@@ -63,6 +63,18 @@ A sandbox is an isolated Linux environment for one agent and one workspace.
 The states of a sandbox are `creating`, `stopped`, `starting`, `running`,
 `stopping`, `removing` and `error`.
 
+`sandpit stop NAME` ends the programs in the sandbox, and then the sandbox:
+
+1. Each program gets `SIGTERM`. A program with a terminal also gets
+   `SIGHUP`, because an interactive shell ignores `SIGTERM`.
+2. The programs get up to 10 seconds to end. `--timeout` changes this time.
+   With `--timeout 0`, the programs get no time.
+3. The programs that still run get `SIGKILL`.
+
+`sandpit rm -f NAME` does the same with a time of 1 second, and then removes
+the disk. `start`, `stop`, `rm`, `prune` and `reset` work on up to 8
+sandboxes at the same time.
+
 ### Default limits
 
 | Limit | Default |
