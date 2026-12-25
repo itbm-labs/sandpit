@@ -249,3 +249,56 @@ func TestBadIndex(t *testing.T) {
 		t.Fatalf("List = %+v", got)
 	}
 }
+
+// The results share no memory with the store: a client reads them while a
+// guard updates the alert.
+func TestResultsAreCopies(t *testing.T) {
+	s := open(t, t.TempDir())
+	details := []string{"one"}
+	a := Alert{Kind: "host-file", Path: "/w/a", Details: details, Old: &Copy{Mode: 0o644, Target: "t"}, New: &Copy{Missing: true}}
+	kept, err := s.Keep(Sandbox{ID: "1", Name: "one"}, a, Contents{Old: []byte("x")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	details[0], a.Old.Target = "caller", "caller"
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range 50 {
+			if _, err := s.Update(kept.ID, func(a *Alert) { a.Details[0], a.Old.Target, a.New.Size = fmt.Sprint(i), fmt.Sprint(i), int64(i) }); err != nil {
+				t.Error(err)
+			}
+		}
+	}()
+	read := func(a Alert) {
+		if a.Details[0] == "caller" || a.Old.Target == "caller" || a.New.Size < 0 {
+			t.Errorf("the store shares the memory of its caller: %+v", a)
+		}
+		a.Details[0], a.Old.Target, a.New.Size = "reader", "reader", 1000
+	}
+	for running := true; running; {
+		select {
+		case <-done:
+			running = false
+		default:
+		}
+		for _, a := range s.List("", true) {
+			read(a)
+		}
+		got, err := s.Get(kept.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		read(got)
+		if got, _, err = s.Contents(kept.ID); err != nil {
+			t.Fatal(err)
+		}
+		read(got)
+		for _, a := range s.TakeUnseen("1") {
+			read(a)
+		}
+	}
+	if got, _ := s.Get(kept.ID); got.Details[0] != "49" || got.Old.Target != "49" || got.New.Size != 49 {
+		t.Errorf("a reader changed the store: %+v, %+v, %+v", got.Details, got.Old, got.New)
+	}
+}

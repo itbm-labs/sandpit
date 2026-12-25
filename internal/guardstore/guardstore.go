@@ -157,7 +157,20 @@ func (c *Copy) same(o *Copy) bool {
 	return *c == *o
 }
 
-// Store is safe for concurrent use.
+// clone returns a copy of a that shares no memory with it.
+func (a *Alert) clone() Alert {
+	out := *a
+	out.Details = slices.Clone(a.Details)
+	for _, c := range []**Copy{&out.Old, &out.New} {
+		if *c != nil {
+			v := **c
+			*c = &v
+		}
+	}
+	return out
+}
+
+// Store is safe for concurrent use. The alerts that it returns are copies.
 type Store struct {
 	dir string
 	now func() time.Time
@@ -250,6 +263,7 @@ func (s *Store) Keep(sb Sandbox, a Alert, c Contents) (Alert, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now().UTC()
+	a = a.clone()
 	a.SandboxID, a.Sandbox = sb.ID, sb.Name
 	clampAlert(&a)
 	if a.State == "" {
@@ -261,7 +275,7 @@ func (s *Store) Keep(sb Sandbox, a Alert, c Contents) (Alert, error) {
 		if a.Message != "" {
 			old.Message = a.Message
 		}
-		return *old, s.saveLazy(now)
+		return old.clone(), s.saveLazy(now)
 	}
 	n := size(a.Old, c.Old) + size(a.New, c.New)
 	if err := s.room(sb.ID, n); err != nil {
@@ -279,7 +293,7 @@ func (s *Store) Keep(sb Sandbox, a Alert, c Contents) (Alert, error) {
 		_ = os.RemoveAll(dir)
 		return Alert{}, err
 	}
-	return a, nil
+	return a.clone(), nil
 }
 
 func size(c *Copy, b []byte) int64 {
@@ -399,7 +413,7 @@ func (s *Store) Update(id string, f func(*Alert)) (Alert, error) {
 	f(a)
 	a.ID = id
 	clampAlert(a)
-	return *a, s.save()
+	return a.clone(), s.save()
 }
 
 // Get returns the alert id.
@@ -407,7 +421,7 @@ func (s *Store) Get(id string) (Alert, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if a := s.find(id); a != nil {
-		return *a, nil
+		return a.clone(), nil
 	}
 	return Alert{}, ErrNotFound
 }
@@ -424,15 +438,15 @@ func (s *Store) Contents(id string) (Alert, Contents, error) {
 	var err error
 	if a.Old.stored() {
 		if c.Old, err = os.ReadFile(s.path(id, oldFile)); err != nil {
-			return *a, c, err
+			return a.clone(), c, err
 		}
 	}
 	if a.New.stored() {
 		if c.New, err = os.ReadFile(s.path(id, newFile)); err != nil {
-			return *a, c, err
+			return a.clone(), c, err
 		}
 	}
-	return *a, c, nil
+	return a.clone(), c, nil
 }
 
 func (s *Store) path(id, name string) string { return filepath.Join(s.dir, id, name) }
@@ -454,7 +468,7 @@ func (s *Store) List(sandboxID string, closed bool) []Alert {
 	out := []Alert{}
 	for _, a := range s.alerts {
 		if (sandboxID == "" || a.SandboxID == sandboxID) && (closed || a.State == StateOpen) {
-			out = append(out, *a)
+			out = append(out, a.clone())
 		}
 	}
 	slices.SortStableFunc(out, func(a, b Alert) int { return cmp.Compare(a.LastAt.UnixNano(), b.LastAt.UnixNano()) })
@@ -470,7 +484,7 @@ func (s *Store) TakeUnseen(sandboxID string) []Alert {
 	for _, a := range s.alerts {
 		if a.SandboxID == sandboxID && a.State == StateOpen && !a.Seen {
 			a.Seen = true
-			out = append(out, *a)
+			out = append(out, a.clone())
 		}
 	}
 	if len(out) > 0 {
