@@ -1397,7 +1397,8 @@ write to the worktree until the stop, so the manager checks it two times:
 before the remove, so that a refusal keeps the sandbox, and after it. The check
 (`workspace.InspectWorktree`) refuses files that are not committed, commits
 that only the branch of the worktree or its detached `HEAD` has, submodules and
-a locked worktree. The manager refuses a folder that another sandbox mounts. A
+a locked worktree. It also looks for Git repositories in the ignored folders, and
+refuses one with commits that no remote of it has. The manager refuses a folder that another sandbox mounts. A
 worktree that stays after the remove gives a warning in the operation.
 
 ## Official agent templates

@@ -312,14 +312,16 @@ sandpit-NAME/* with commits that you did not merge stay.
 
 For a sandbox in review mode, rm asks first when the sandbox has changes
 that you did not apply. The changes are lost with the disk. The count comes
-from the last check of the changes: a diff, an apply or a stop.
+from the last check of the changes: a diff, an apply or a stop. Rm also asks
+when Sandpit could not count the changes at the stop.
 
 The Git worktree of --worktree stays, and rm prints the command that removes
 it. With --worktree, rm removes the worktree that is the workspace, and the
 branch when Sandpit made it. It does this only when no work is lost: the
 worktree has no file that is not committed, and another branch or a tag has
 all commits. Else rm says why, and removes nothing, also with --force. The files
-that .gitignore ignores are deleted with the worktree.
+that .gitignore ignores are deleted with the worktree. But rm refuses when an
+ignored folder is a Git repository with commits that no remote of it has.
 
 Options:
 
