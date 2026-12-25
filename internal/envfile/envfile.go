@@ -186,6 +186,9 @@ const (
 	LabelKey = "io.sandpit.env.key"
 	// LabelVars holds the version of the env of the entry (varsLabel).
 	LabelVars = "io.sandpit.env.vars"
+	// LabelKitArgs holds the version of the args of the kits of the entry
+	// (kitArgsLabel). An entry with no kits does not have it.
+	LabelKitArgs = "io.sandpit.env.kit-args"
 )
 
 // File is a loaded environment file.

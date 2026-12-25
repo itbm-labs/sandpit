@@ -469,6 +469,11 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 		if have := (*sb.Labels)[LabelVars]; have != "" && have != varsLabel(s.Env) {
 			it.Drift = append(it.Drift, Drift{Field: "env", File: "version " + varsLabel(s.Env), Sandbox: "version " + cleanText(have, 32)})
 		}
+		// Other kits are a drift already.
+		kits := slices.ContainsFunc(it.Drift, func(d Drift) bool { return d.Field == "kits" })
+		if have := (*sb.Labels)[LabelKitArgs]; !kits && have != "" && have != kitArgsLabel(s.Kits) {
+			it.Drift = append(it.Drift, Drift{Field: "kits.args", File: "version " + kitArgsLabel(s.Kits), Sandbox: "version " + cleanText(have, 32)})
+		}
 	}
 	if updates {
 		it.planSetup()
@@ -583,6 +588,26 @@ func varsLabel(env map[string]string) string {
 	if len(env) == 0 {
 		b = nil
 	}
+	return shortDigest(b)
+}
+
+// kitArgsLabel returns the value of LabelKitArgs for the kits of an entry.
+// The daemon does not show the arguments of a kit, so this is the way of
+// varsLabel. The references of the kits are not in the digest, because a kit
+// folder gets another one at its build.
+func kitArgsLabel(kits []Kit) string {
+	args := make([]map[string]string, len(kits))
+	for i, k := range kits {
+		if len(k.Args) > 0 {
+			args[i] = k.Args
+		}
+	}
+	b, _ := json.Marshal(args)
+	return shortDigest(b)
+}
+
+// shortDigest returns the first 16 bits of the digest of b.
+func shortDigest(b []byte) string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:2])
 }
@@ -609,6 +634,9 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 		return req, &Error{File: f.Path, Msg: fmt.Sprintf("the path of the file must be printable text of at most %d bytes, because it becomes the label %s", maxLabelValue, LabelFile)}
 	}
 	req.Labels = &map[string]string{LabelFile: f.Path, LabelKey: s.Key, LabelVars: varsLabel(s.Env)}
+	if len(s.Kits) > 0 {
+		(*req.Labels)[LabelKitArgs] = kitArgsLabel(s.Kits)
+	}
 	if s.Name != "" {
 		req.Name = ptr(s.Name)
 	}

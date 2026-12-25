@@ -3096,7 +3096,8 @@ is [Templates](../templates.md).
 - `env up` finds the sandboxes of a file by the labels
   `io.sandpit.env.file` and `io.sandpit.env.key`. The label
   `io.sandpit.env.vars` has 16 bits of the digest of `env`, so that `env up`
-  finds a change. It is too short to confirm a guess of a value. A sandbox
+  finds a change. It is too short to confirm a guess of a value.
+  `io.sandpit.env.kit-args` has the same for the `args` of the kits. A sandbox
   can have at most 32 labels. The create sets them, and they are fixed from
   then on.
   `GET /v1/sandboxes?label=key=value` returns only the sandboxes with all
