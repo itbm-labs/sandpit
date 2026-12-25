@@ -6,7 +6,7 @@ The file `sandpit.yaml` describes its sandbox:
 - the agent Claude Code, which works on the files of this folder,
 - the published port: `http://127.0.0.1:8080` on your computer is the port
   3000 in the sandbox,
-- the database server Valkey, which the base template has,
+- the template `full`, which has the database server Valkey,
 - a network rule for the npm registry,
 - the secret that must exist before the sandbox starts.
 

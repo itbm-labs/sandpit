@@ -7,6 +7,10 @@ sandboxes:
     agent: claude
     name: example-web
 
+    # The template of the agent on the full base, which has more languages
+    # and the database servers. The default base does not have them.
+    template: full
+
     # http://127.0.0.1:8080 on this computer is the port 3000 of the sandbox.
     ports: ["8080:3000"]
 
@@ -24,8 +28,8 @@ sandboxes:
       cpus: 2
       memory: 4GiB
 
-    # These lines run one time, when Sandpit makes the sandbox. The base
-    # template has the Valkey server, but does not start it.
+    # These lines run one time, when Sandpit makes the sandbox. The template
+    # has the Valkey server, but does not start it.
     setup:
       - sudo service valkey-server start
       - npm test

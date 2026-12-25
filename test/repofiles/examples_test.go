@@ -1,6 +1,7 @@
 package repofiles
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path"
@@ -49,6 +50,10 @@ func TestExamplesListed(t *testing.T) {
 	}
 }
 
+// databaseService finds a line that starts a database server of the full
+// base template.
+var databaseService = regexp.MustCompile(`service (postgresql|mariadb|valkey-server|redis-server) start`)
+
 // TestExampleEnvironmentFiles reads each sandpit.yaml of the examples as
 // "sandpit env up" does.
 func TestExampleEnvironmentFiles(t *testing.T) {
@@ -75,6 +80,10 @@ func TestExampleEnvironmentFiles(t *testing.T) {
 			spec := f.Lookup(key)
 			if spec.Name != "" && !strings.Contains(read(t, path.Join(path.Dir(file), "README.md")), spec.Name) {
 				t.Errorf("%s: the README.md does not use the sandbox name %s", file, spec.Name)
+			}
+			// Only the full base template has the database servers.
+			if setup := fmt.Sprint(spec.Setup); databaseService.MatchString(setup) && spec.Template != "full" {
+				t.Errorf("%s: the setup lines of %s start a database server, which the template %q does not have", file, key, spec.Template)
 			}
 		}
 	}, envfile.FileName)
