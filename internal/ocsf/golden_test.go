@@ -78,6 +78,9 @@ var goldenEvents = map[string]events.Event{
 		Details: map[string]string{"sandbox": "claude-app", "host": "attacker.example", "service": "anthropic"}}},
 	"event_alert_disk_limit": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
 		Kind: events.AlertDiskLimit, Message: "Sandbox claude-app reached its disk limit of 20 GiB, so Sandpit stopped it."}},
+	"event_alert_memory_limit": {Type: events.TypeAlert, Sandbox: "claude-app", Data: events.Alert{
+		Kind: events.AlertMemoryLimit, Message: "Sandbox claude-app stopped: the sandbox needed more than its memory limit of 4 GiB, so the kernel of the host stopped it.",
+		Details: map[string]string{"sandbox": "claude-app", "reason": "memory-limit", "limit": "4294967296"}}},
 	"event_alert_auth_blocked": {Type: events.TypeAlert, Data: events.Alert{
 		Kind: events.AlertAuthBlocked, Message: "The daemon blocks 192.0.2.10 after 20 failed authentications."}},
 	"event_alert_new_kind": {Type: events.TypeAlert, Data: events.Alert{Kind: "future-thing", Message: "Something new."}},

@@ -67,6 +67,16 @@ class Sandbox:
         created_at (datetime.datetime):
         workspace (str | Unset): Empty for a mountless sandbox.
         error (str | Unset):
+        stop_reason (str | Unset): Why a stopped sandbox stopped, when no user stopped it. `error`
+            has the text for the user. A later version can have more
+            reasons.
+
+            - `disk-limit`: the disk used more than its limit, and the
+              daemon stopped the sandbox.
+            - `memory-limit`: the sandbox needed more than its memory limit,
+              and the kernel of the host stopped it.
+            - `host-memory`: the host had no free memory, and its kernel
+              stopped the sandbox.
         shadows (list[str] | Unset):
         workdir (str | Unset): The folder where the agent starts.
         started_at (datetime.datetime | None | Unset):
@@ -115,6 +125,7 @@ class Sandbox:
     created_at: datetime.datetime
     workspace: str | Unset = UNSET
     error: str | Unset = UNSET
+    stop_reason: str | Unset = UNSET
     shadows: list[str] | Unset = UNSET
     workdir: str | Unset = UNSET
     started_at: datetime.datetime | None | Unset = UNSET
@@ -162,6 +173,8 @@ class Sandbox:
         workspace = self.workspace
 
         error = self.error
+
+        stop_reason = self.stop_reason
 
         shadows: list[str] | Unset = UNSET
         if not isinstance(self.shadows, Unset):
@@ -254,6 +267,8 @@ class Sandbox:
             field_dict["workspace"] = workspace
         if error is not UNSET:
             field_dict["error"] = error
+        if stop_reason is not UNSET:
+            field_dict["stop_reason"] = stop_reason
         if shadows is not UNSET:
             field_dict["shadows"] = shadows
         if workdir is not UNSET:
@@ -337,6 +352,8 @@ class Sandbox:
         workspace = d.pop("workspace", UNSET)
 
         error = d.pop("error", UNSET)
+
+        stop_reason = d.pop("stop_reason", UNSET)
 
         shadows = cast(list[str], d.pop("shadows", UNSET))
 
@@ -449,6 +466,7 @@ class Sandbox:
             created_at=created_at,
             workspace=workspace,
             error=error,
+            stop_reason=stop_reason,
             shadows=shadows,
             workdir=workdir,
             started_at=started_at,

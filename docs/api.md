@@ -1512,6 +1512,7 @@ These are the alert kinds:
 | `hard-link` | A file in the workspace has more than one hard link. |
 | `network-folder` | The workspace is on network storage or in a cloud-synced folder. |
 | `disk-limit` | A sandbox is over its disk limit. The daemon stops the sandbox. |
+| `memory-limit` | The kernel of the host stopped a sandbox because of the memory. The `reason` in `details` is `memory-limit` (the sandbox needed more than its limit) or `host-memory` (the host had no free memory). |
 | `oauth-needs-login` | The tokens of an OAuth login do not work any more. Sign in again. |
 | `org-policy` | The organisation policy is not valid or has expired, or it expires in less than 7 days. |
 | `event-sink` | An event sink failed for 5 minutes. |

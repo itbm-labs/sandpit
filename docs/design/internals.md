@@ -517,6 +517,21 @@ the runsc state in the same way.
   cgroup v1, of the same cgroup as the memory), else `proc` (the user and
   system times of the sandbox processes in `/proc`). See
   [Daemon settings, CPU use and stop](#daemon-settings-cpu-use-and-stop).
+- Memory limit: the kernel of the host kills the sandbox process of runsc
+  (SIGKILL) when the sandbox needs more than its limit, so the sandbox
+  cannot tell the reason. runsc then removes the cgroup, about 50 ms later.
+  Before its jail, the helper opens `memory.events` (cgroup v2), or
+  `memory.oom_control` and `memory.failcnt` (cgroup v1). It waits for the
+  end of the sandbox process with its pidfd, and reads the counters at once
+  (`watchOOM`). When `oom_kill` is larger than at the start, it writes
+  `stopped.json` in the runtime folder: the reason `memory-limit` when the
+  cgroup reached its own limit, else `host-memory`. It writes nothing when
+  the helper killed the sandbox itself. The daemon does not trust this file:
+  it reads at most 4 KiB and accepts only the reasons that it knows
+  (`backend.Status.StopReason`). The driver removes the file at a start and
+  at a stop. The manager sets `Sandbox.StopReason` and the error text, also
+  for a sandbox that stopped while the daemon was off, and sends one
+  `memory-limit` alert.
 - Memory: `OpStats` of the gVisor helper reports `MemoryBytes`. Before its
   jail, the helper opens the memory counter of the cgroup of the sandbox:
   `memory.current` on cgroup v2, `memory.usage_in_bytes` on cgroup v1. It

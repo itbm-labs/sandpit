@@ -79,6 +79,12 @@ type helper struct {
 	// cpu measures the CPU time of the sandbox for OpStats. The helper
 	// opens its files before the jail (see openCPUStat).
 	cpu *cpuStat
+	// oomDone gives the reason when the kernel killed the sandbox because
+	// of the memory, else "" (see watchOOM). It is nil when the helper
+	// cannot tell.
+	oomDone chan string
+	// killed is true after the helper killed the sandbox itself.
+	killed atomic.Bool
 
 	stack *netstack.Stack
 
@@ -207,6 +213,7 @@ func (h *helper) run() error {
 	} else {
 		h.log.Info("CPU measurement", "source", h.cpu.source, "of", h.cpu.where)
 	}
+	h.startOOMWatch()
 	// A helper of a root daemon has root on the host, so it needs Landlock.
 	abi, err := applyJail([]string{c.RuntimeDir}, !c.Plan.Rootless)
 	if err != nil {
@@ -242,6 +249,7 @@ func (h *helper) run() error {
 	<-h.runscDone
 	signal.Stop(sigs)
 	h.log.Info("guest stopped", "runsc", exitText(h.runscErr))
+	h.writeStopInfo()
 	cancel()
 	ln.Close()
 	h.mu.Lock()
@@ -578,6 +586,7 @@ func (h *helper) signalGuest(sig unix.Signal) bool {
 
 // kill stops runsc and its processes at once.
 func (h *helper) kill() {
+	h.killed.Store(true)
 	for _, fd := range []int{h.sandboxFD, h.goferFD, h.runscFD} {
 		if fd >= 0 {
 			_ = unix.PidfdSendSignal(fd, unix.SIGKILL, nil, 0)

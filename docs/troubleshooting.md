@@ -798,6 +798,44 @@ limits do not apply:
 The microVM backends apply the CPU and memory limits in the virtual
 machine, and need no cgroups.
 
+## A sandbox stops at its memory limit
+
+On the gVisor backend, a sandbox that needs more memory than its limit
+stops, with all its processes. `sandpit ls --all` then shows the state
+`stopped (memory limit)`, and a running `sandpit exec` or `sandpit attach`
+ends with this message:
+
+```text
+Error: sandbox NAME stopped before the command exited: the sandbox needed more than its memory limit of 4 GiB, so the kernel of the host stopped it; ...
+```
+
+The sandbox keeps its disk. The files outside the workspace stay.
+
+1. Start the sandbox again:
+
+   ```console
+   $ sandpit start NAME
+   ```
+
+2. Use less memory. For example, run fewer build jobs or fewer tests at the
+   same time.
+
+3. If the work needs more memory, make a new sandbox with a larger limit:
+
+   ```console
+   $ sandpit run --memory 8GiB claude
+   ```
+
+   To set the limit for all new sandboxes, change `resources.memory` in
+   [settings.yaml](configuration.md).
+
+The state `stopped (host memory)` has another cause: the sandbox was below
+its limit, but the host had no free memory. Close other programs or stop
+other sandboxes, then start the sandbox again.
+
+In a microVM, the kernel of the guest stops one process, and the sandbox
+continues to run. The process then ends with exit code 137.
+
 ## The kernel has no Landlock
 
 The helper of each sandbox restricts itself with Landlock and seccomp.

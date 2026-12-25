@@ -407,11 +407,7 @@ func (rt *runtime) helperLoop() {
 			return
 		}
 		if err == nil && st.State != backend.StateRunning {
-			msg := "the sandbox stopped"
-			if st.Message != "" {
-				msg += ": " + cleanText(st.Message, 256)
-			}
-			m.goBackground(func() { m.runtimeEnded(rt.e, rt, msg) })
+			m.goBackground(func() { m.runtimeEnded(rt.e, rt, st) })
 			return
 		}
 		select {
@@ -515,8 +511,8 @@ func (rt *runtime) helperStats(ctx context.Context) (helperproto.ControlResponse
 }
 
 // runtimeEnded marks a sandbox as stopped when its helper is gone and no
-// operation stopped it.
-func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
+// operation stopped it. ended is the status that tells this.
+func (m *manager) runtimeEnded(e *entry, rt *runtime, ended backend.Status) {
 	if err := lockEntry(m.ctx, e); err != nil {
 		return
 	}
@@ -543,10 +539,13 @@ func (m *manager) runtimeEnded(e *entry, rt *runtime, msg string) {
 	}
 	clear(e.execs)
 	m.mu.Unlock()
+	sb, _ := m.snapshot(e)
+	reason, msg := endedBy(sb, ended)
 	m.log.Info("sandbox stopped", "sandbox", rt.name, "reason", msg)
 	m.update(e, func(s *Sandbox) {
-		s.State, s.Error, s.StartedAt = StateStopped, msg, time.Time{}
+		s.State, s.Error, s.StopReason, s.StartedAt = StateStopped, msg, reason, time.Time{}
 	})
+	m.alertEnded(sb, reason, msg)
 	m.consumeBaseline(rt.id, rt)
 	m.kitStopped(e)
 	m.runHooks(hookStop, e)

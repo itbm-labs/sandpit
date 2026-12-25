@@ -55,6 +55,8 @@ type fakeDriver struct {
 	checks     atomic.Int32
 	// specs are the specs of the last Start for each sandbox.
 	specs map[string]backend.Spec
+	// stopReason is the StopReason of the status of a stopped sandbox.
+	stopReason string
 	// stopErrs is the number of Stop calls that fail and leave the sandbox
 	// running.
 	stopErrs int
@@ -189,6 +191,14 @@ func (d *fakeDriver) dropConns(id string) {
 	b.conns = nil
 }
 
+// crashFor is crash with a StopReason.
+func (d *fakeDriver) crashFor(id, reason string) {
+	d.mu.Lock()
+	d.stopReason = reason
+	d.mu.Unlock()
+	d.crash(id)
+}
+
 // crash stops a sandbox as if its helper died.
 func (d *fakeDriver) crash(id string) {
 	d.mu.Lock()
@@ -226,7 +236,7 @@ func (d *fakeDriver) Status(_ context.Context, id string) (backend.Status, error
 	defer d.mu.Unlock()
 	b := d.boxes[id]
 	if b == nil || !b.running {
-		return backend.Status{State: backend.StateStopped}, nil
+		return backend.Status{State: backend.StateStopped, StopReason: d.stopReason}, nil
 	}
 	return backend.Status{State: backend.StateRunning, HelperPID: 4242, StartedAt: b.startedAt}, nil
 }

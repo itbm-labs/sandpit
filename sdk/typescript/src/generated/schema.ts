@@ -2101,6 +2101,19 @@ export interface components {
             template: components["schemas"]["TemplateRef"];
             state: components["schemas"]["SandboxState"];
             error?: string;
+            /**
+             * @description Why a stopped sandbox stopped, when no user stopped it. `error`
+             *     has the text for the user. A later version can have more
+             *     reasons.
+             *
+             *     - `disk-limit`: the disk used more than its limit, and the
+             *       daemon stopped the sandbox.
+             *     - `memory-limit`: the sandbox needed more than its memory limit,
+             *       and the kernel of the host stopped it.
+             *     - `host-memory`: the host had no free memory, and its kernel
+             *       stopped the sandbox.
+             */
+            stop_reason?: string;
             resources: components["schemas"]["Resources"];
             /** @description The host folders in the sandbox. Each source is a real path, with no symbolic links. When the sandbox has a workspace, the first mount is the workspace. */
             mounts: components["schemas"]["Mount"][];

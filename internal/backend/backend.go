@@ -130,6 +130,14 @@ const (
 // still applies.
 const FeatureResourceLimits = "resource-limits"
 
+// Reasons of the end of a sandbox (Status.StopReason).
+const (
+	// StopReasonMemoryLimit: the sandbox needed more than its memory limit.
+	StopReasonMemoryLimit = "memory-limit"
+	// StopReasonHostMemory: the host had no free memory.
+	StopReasonHostMemory = "host-memory"
+)
+
 // Status is the run status of a sandbox.
 type Status struct {
 	State     State     `json:"state"`
@@ -137,6 +145,9 @@ type Status struct {
 	GuestPID  int       `json:"guest_pid,omitempty"`
 	StartedAt time.Time `json:"started_at,omitzero"`
 	Message   string    `json:"message,omitempty"`
+	// StopReason tells why a stopped sandbox ended when nobody stopped
+	// it. It is empty when the backend does not know.
+	StopReason string `json:"stop_reason,omitempty"`
 	// LimitsApplied tells if the CPU, memory and process limits apply to
 	// this run of a running sandbox. It is nil when the backend does not
 	// know, for example for a sandbox that an earlier daemon started.

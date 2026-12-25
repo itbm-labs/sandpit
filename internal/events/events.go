@@ -86,6 +86,10 @@ const (
 	AlertHardLink         = "hard-link"
 	AlertNetworkFolder    = "network-folder"
 	AlertDiskLimit        = "disk-limit"
+	// AlertMemoryLimit tells that the kernel of the host stopped a sandbox
+	// because of the memory: the sandbox needed more than its limit, or
+	// the host had no free memory.
+	AlertMemoryLimit = "memory-limit"
 	// AlertOAuthNeedsLogin tells that an OAuth login expired, and that the
 	// user must log in again.
 	AlertOAuthNeedsLogin = "oauth-needs-login"

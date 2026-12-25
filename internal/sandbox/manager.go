@@ -476,7 +476,7 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		}
 		return
 	}
-	state, msg, startedAt := sb.State, sb.Error, sb.StartedAt
+	state, msg, startedAt, reason := sb.State, sb.Error, sb.StartedAt, ""
 	reconnect, unguarded := false, false
 	switch {
 	case sb.State == StateCreating:
@@ -507,17 +507,24 @@ func (m *manager) recover(ctx context.Context, e *entry) {
 		// The sandbox stopped while no daemon watched its Git
 		// directories.
 		state, startedAt = StateStopped, time.Time{}
+		if st.StopReason != "" {
+			reason, msg = endedBy(sb, st)
+		}
 		unguarded = true
 	}
 	if state != sb.State || msg != sb.Error || !startedAt.Equal(sb.StartedAt) {
 		m.log.Info("sandbox state fixed after a restart", "sandbox", sb.Name, "old", sb.State, "state", state)
 		m.mu.Lock()
 		e.sb.State, e.sb.Error, e.sb.StartedAt = state, msg, startedAt
+		if state != StateStopped || reason != "" {
+			e.sb.StopReason = reason
+		}
 		m.mu.Unlock()
 		if err := m.save(e); err != nil {
 			m.log.Warn("cannot write the sandbox state", "sandbox", sb.Name, "err", err)
 		}
 	}
+	m.alertEnded(sb, reason, msg)
 	if unguarded {
 		// auto-restart@1 starts the sandbox again later (kit_restart.go).
 		// sb has the state of the state file.
@@ -711,6 +718,9 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 	}
 	oldState, oldErr := e.sb.State, e.sb.Error
 	f(e.sb)
+	if e.sb.State != StateStopped {
+		e.sb.StopReason = ""
+	}
 	changed := e.sb.State != oldState || e.sb.Error != oldErr
 	id, name, state, msg := e.sb.ID, e.sb.Name, e.sb.State, e.sb.Error
 	m.mu.Unlock()
@@ -725,8 +735,7 @@ func (m *manager) update(e *entry, f func(sb *Sandbox)) {
 // setState sets the state and the error of a sandbox.
 func (m *manager) setState(e *entry, s State, msg string) {
 	m.update(e, func(sb *Sandbox) {
-		sb.State = s
-		sb.Error = msg
+		sb.State, sb.Error, sb.StopReason = s, msg, ""
 	})
 }
 

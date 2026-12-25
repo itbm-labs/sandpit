@@ -519,6 +519,9 @@ func (d *driver) Start(ctx context.Context, spec *backend.Spec) error {
 	c.limitsApplied = &applied
 	d.mu.Unlock()
 	if err := d.waitReady(ctx, spec.ID, c); err != nil {
+		if readStopReason(run) == backend.StopReasonMemoryLimit {
+			err = fmt.Errorf("%w: the sandbox needs more than its memory limit of %d MiB to start", err, spec.Resources.MemoryBytes>>20)
+		}
 		d.kill(c.pid)
 		select {
 		case <-c.done:
@@ -802,7 +805,7 @@ func (d *driver) cleanupStopped(id, run string) {
 // removeRuntimeFiles removes the files of the last helper from the runtime
 // folder root.
 func removeRuntimeFiles(root *os.Root) {
-	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
+	for _, f := range []string{vmmconf.PIDFile, vmmconf.GuestPIDs, vmmconf.SocketFile, vmmconf.StopFile, vmmconf.GuestDir + "/" + vmmconf.AgentSocket} {
 		_ = root.Remove(f)
 	}
 }
@@ -848,10 +851,10 @@ func (d *driver) status(id string) (backend.Status, error) {
 	pidPath := filepath.Join(run, vmmconf.PIDFile)
 	pid, mtime, err := helperproc.ReadPIDFile(pidPath)
 	if err != nil {
-		return backend.Status{State: backend.StateStopped}, nil
+		return backend.Status{State: backend.StateStopped, StopReason: readStopReason(run)}, nil
 	}
 	if !d.alive(id, pid) {
-		return backend.Status{State: backend.StateStopped, Message: "the helper is not running"}, nil
+		return backend.Status{State: backend.StateStopped, Message: "the helper is not running", StopReason: readStopReason(run)}, nil
 	}
 	st := backend.Status{State: backend.StateRunning, HelperPID: pid, StartedAt: mtime}
 	if gpid, _, err := helperproc.ReadPIDFile(filepath.Join(run, vmmconf.GuestPIDs)); err == nil {
@@ -864,6 +867,26 @@ func (d *driver) status(id string) (backend.Status, error) {
 	}
 	d.mu.Unlock()
 	return st, nil
+}
+
+// readStopReason returns the reason of the end of the last run, from the file
+// that the helper wrote in the runtime folder run, or "".
+func readStopReason(run string) string {
+	data, _, err := helperproc.ReadFile(filepath.Join(run, vmmconf.StopFile), vmmconf.MaxStopFile)
+	if err != nil {
+		return ""
+	}
+	i, err := vmmconf.ParseStopInfo(data)
+	if err != nil {
+		return ""
+	}
+	switch i.Reason {
+	case vmmconf.StopMemoryLimit:
+		return backend.StopReasonMemoryLimit
+	case vmmconf.StopHostMemory:
+		return backend.StopReasonHostMemory
+	}
+	return ""
 }
 
 func (d *driver) DialHelper(ctx context.Context, id string) (net.Conn, error) {
