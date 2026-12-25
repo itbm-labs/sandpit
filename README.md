@@ -81,6 +81,8 @@ The current release is for Linux on x86-64 and Arm64. It has:
 - the [agents](docs/agents.md) Claude Code, Codex, Gemini CLI, Antigravity
   CLI, Copilot CLI, Cursor CLI, Grok Build, OpenCode, Pi, Goose, Factory
   Droid, Kiro CLI and Docker Agent, and a plain shell,
+- [local models](docs/local-models.md): Ollama, LM Studio, llama.cpp, vLLM
+  and other servers, with one option and one narrow network rule,
 - Docker Engine in each sandbox: the full Docker Engine in a microVM, and
   Docker with bridge networks and Compose service names on gVisor,
 - a pull-through registry mirror on the host, so that the Docker Engines
@@ -263,6 +265,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
 | [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, kits, the daemon, the gateway, remote daemons and the other parts of Sandpit. |
 | [Agents](docs/agents.md) | The built-in agents: their vendors, licences and logins, one prompt with no terminal, and old sessions. Add an agent of your own with one YAML file. |
+| [Local models](docs/local-models.md) | Use an agent with a model on your computer: Ollama, LM Studio, llama.cpp, vLLM, each other compatible server, and OpenRouter. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
 | [Editors](docs/editors.md) | Open a sandbox in VS Code or Cursor over SSH. |

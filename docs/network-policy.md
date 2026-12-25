@@ -164,6 +164,9 @@ them to the policy file.
 | `pi` | `pi.dev:443`, and the API hosts of its model providers |
 | `shell` | None |
 
+A sandbox with a [model server](local-models.md) has the rules of this
+server in the place of the rules of the model providers.
+
 The rules of `claude`, `codex` and `gemini` include the login and token
 hosts of their OAuth provider, so that an
 [OAuth login](credentials.md#oauth-logins) works. Codex sends its requests
@@ -1031,3 +1034,4 @@ gateway refuses the connection. See
 | Block a telemetry host | `sandpit policy deny network telemetry.example.com` |
 | A database on the host | `sandpit policy allow network host.sandpit.internal:5432 --sandbox NAME` |
 | Only the model API, nothing else | `default: deny-all` in the policy file |
+| A model server on the host | No rule. Use `sandpit run AGENT --provider NAME --model MODEL`, which adds the rules for this server (see [Local models](local-models.md#network-access)) |

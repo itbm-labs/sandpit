@@ -27,7 +27,9 @@ built-in agent.
 
 The model providers are Anthropic, OpenAI, Google, OpenRouter, Groq,
 Mistral, xAI and Amazon Bedrock. See
-[Built-in services](credentials.md#built-in-services).
+[Built-in services](credentials.md#built-in-services). Some agents can also
+use a model on your computer, for example with Ollama. See
+[Local models](local-models.md).
 
 To start an agent, set its secret and run it in your project:
 
@@ -40,7 +42,8 @@ $ sandpit run pi
   the gateway writes the real value into the requests to the hosts of the
   service.
 - Each agent runs its tools with no approval prompts, because the sandbox
-  is the isolation boundary.
+  is the isolation boundary. To keep the prompts, see
+  [Permission prompts](#permission-prompts).
 - Sandpit does not publish an image with an agent. The first use of an
   agent downloads the program from its vendor and builds the template on
   your computer. See
@@ -51,6 +54,47 @@ $ sandpit run pi
 - The sandbox allows the hosts of the agent in all policy presets. See
   [Agent rules](network-policy.md#agent-rules). The telemetry hosts of the
   vendors are not in these rules.
+
+### Permission prompts
+
+An agent asks before it changes a file or runs a command. In a sandbox,
+Sandpit turns these questions off. To keep them for one sandbox, use
+`--ask`:
+
+```console
+$ sandpit run claude --ask
+```
+
+To keep them in each new sandbox of an agent, add `agent_ask` to
+`settings.yaml`. The key `"*"` is for each agent that has no entry of its
+own:
+
+```yaml
+agent_ask:
+  codex: true
+```
+
+`--ask=false` turns the questions off for one sandbox.
+
+| Agent | With `--ask` |
+| --- | --- |
+| `claude`, `copilot`, `cursor`, `droid`, `gemini`, `antigravity`, `grok`, `kiro`, `docker-agent` | The agent starts with no permission flag, so it uses its own default. |
+| `codex` | Codex also uses its own sandbox in the sandbox. It asks before a command that needs the network, or that writes outside the workspace. |
+| `opencode` | The agent reads files with no question. It asks before each other tool. |
+| `goose` | Goose starts in the mode `approve`. |
+| `pi`, `shell` | They have no permission prompts, so `--ask` is an error. |
+
+Notes:
+
+- The questions do not replace the sandbox or the
+  [network policy](network-policy.md). They let you follow and stop the work
+  of the agent.
+- To change `--ask` for a sandbox that exists, stop the sandbox first. Then
+  run `sandpit run` with `--ask` or `--ask=false`.
+- `--ask` changes only the agent session. A command that
+  [runs one prompt](#run-one-prompt) has no terminal, so nobody can answer.
+  It keeps the permission flags.
+- An [environment file](environment-files.md) has the key `ask`.
 
 ### Run one prompt
 
@@ -162,7 +206,7 @@ Only `version` and `name` are necessary. An agent also needs a base:
 | `build` | How the daemon makes the template. See [Install the agent](#install-the-agent). |
 | `kits` | The kits of the agent, with the workload kit first. See [An agent from kits](#an-agent-from-kits). |
 | `command` | The start command, as a list. The item `{permission_flags}` is the place of the permission flags. Without it, the flags go to the end. |
-| `permission_flags` | The flags that let the agent work with no question. |
+| `permission_flags` | The flags that let the agent work with no question. With `--ask`, the start command does not have them. |
 | `prompt` | The command that runs the agent for one task and ends, as a list. The item `{prompt}` is the task. The tool `agent_run` of [`sandpit mcp serve`](mcp.md#serve-sandbox-tools-to-an-mcp-client) uses this command. |
 | `resume` | The arguments after the start command that open the last conversation. `sandpit agent show` prints them. |
 | `env` | Environment variables of the sandbox. |
@@ -170,6 +214,7 @@ Only `version` and `name` are necessary. An agent also needs a base:
 | `hosts` | The hosts that the sandbox can reach in all policy presets. See [Host patterns](network-policy.md#host-patterns). |
 | `files` | Text files in the home folder of the agent. See [Files and workspace trust](#files-and-workspace-trust). |
 | `workspace_trust` | The file that tells the agent that you trust the workspace. |
+| `model` | How the agent uses the model server of `--provider`. See [A model server for your own agent](#a-model-server-for-your-own-agent). |
 | `state` | The paths with the sessions and the logins of the agent, for example `~/.my-agent`. A [saved template](templates.md#save-a-sandbox-as-a-template) leaves them out. |
 | `mcp` | The file in which the agent reads its MCP servers. `path` is the file, `key` is the key of the servers, for example `mcpServers`, `url_key` is the key of the URL (default: `url`), and `type` is the value of the key `type`. Sandpit then adds the [MCP gateway](mcp.md) to the file. |
 
@@ -271,6 +316,35 @@ credential service.
 - For another service, make a
   [custom secret](credentials.md#custom-secrets) with
   `sandpit secret set-custom`. Write the host in `hosts`.
+
+### A model server for your own agent
+
+With the key `model`, your agent can use a [local model](local-models.md).
+Give the API that the agent speaks, and the environment variables that it
+reads:
+
+```yaml
+model:
+  api: openai-chat
+  env:
+    OPENAI_BASE_URL: "{base_url}"
+    OPENAI_API_KEY: "{api_key}"
+    MY_AGENT_MODEL: "{model}"
+```
+
+- `api` is `openai-chat` (`/chat/completions`), `openai-responses`
+  (`/responses`) or `anthropic` (`/v1/messages`). Sandpit refuses a server
+  that does not have the API.
+- `{base_url}`, `{model}`, `{api_key}` and `{context_window}` get the values
+  of the server. One variable must have `{base_url}`, and one variable must
+  have `{model}`. For an OpenAI API, `{base_url}` ends with `/v1`.
+- Sandpit gives the variables only to a sandbox that has a model server.
+
+Then run the agent with the options:
+
+```console
+$ sandpit run my-agent --provider ollama --model MODEL
+```
 
 ### An agent from kits
 

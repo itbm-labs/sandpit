@@ -655,6 +655,35 @@ changes a built-in agent. It can come from the internet.
 - An export of a sandbox does not have the agent file. The user of the target
   host decides what an agent gets there.
 
+## Model servers
+
+With `--provider`, or with the setting `agent_models`, a sandbox uses a
+[model server](local-models.md) that you select. These rules apply:
+
+- Only the user selects a server: with an option, in the settings, or in an
+  environment file. The plan of `sandpit env up` marks a server of the file,
+  because the server gets the prompts and the code. An agent file cannot
+  name a server. A token below the scope `admin` can select only the server
+  of the settings, OpenRouter, or none.
+- The sandbox gets rules for the host and the port of this server only. For
+  a server on the host, in the local network or at a private address, the
+  gateway reads each request and lets only the calls of an agent through. So
+  a sandbox cannot get, change or remove the models of the server.
+- A base URL cannot name a link-local address, such as the metadata service
+  of a cloud. A host name gets a rule for a private address only when it had
+  a private address at the create. So a public name cannot later open an
+  address of your network.
+- The daemon asks a server for its models before the create. It sends no
+  key, follows no redirect, and limits the size of the answer.
+- A key stays on the host. The sandbox gets the placeholder of a secret that
+  is bound to the host of the server. The gateway writes the key only into
+  an HTTPS request.
+
+A local model server has no protection between its clients: all sandboxes with
+a rule and all programs on the host share it. A hostile sandbox can send
+many requests and use the memory and the time of the server. It can also
+attack the server with a bad request. Keep the server up to date.
+
 ## Kits
 
 A kit adds capabilities to a sandbox, for example network rules, a
