@@ -9,6 +9,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
@@ -256,6 +257,39 @@ func TestBaseTemplateFallbackStored(t *testing.T) {
 	if o := be.mustOp(be.m.PullTemplate(bg, "slim")); o.Template.Digest != newest {
 		t.Errorf("the pull gave %s, want %s", o.Template.Digest, newest)
 	}
+}
+
+// The builder sandbox of a build runs from the full base image too, and the
+// next build uses it again with its cache.
+func TestBaseTemplateFallbackBuilder(t *testing.T) {
+	be := newBaseEnv(t, "full")
+	build := func(n int) *Sandbox {
+		t.Helper()
+		return be.create(CreateRequest{Builder: &BuilderRequest{Cache: "docker", Lease: testLease(n), LeaseTime: 30 * time.Second}})
+	}
+	first := build(1)
+	be.wantTemplate(first, be.ref("full"), "full")
+	// A build at the same time gets a temporary builder.
+	other := build(2)
+	if other.ID == first.ID || other.Builder.Cache != "" {
+		t.Errorf("the second builder %s %+v", other.ID, other.Builder)
+	}
+	be.endBuild(other, 2)
+	be.endBuild(first, 1)
+	if next := build(3); next.ID != first.ID {
+		t.Errorf("the next build got the builder %s, want %s", next.ID, first.ID)
+	} else {
+		be.endBuild(next, 3)
+	}
+
+	// The registry has the image now, and a sandbox got it: the next build
+	// starts a new builder, and the old one goes.
+	be.pushBase("docker", "first")
+	be.create(CreateRequest{Agent: "shell", Mode: ModeMountless, Name: "one"})
+	last := build(4)
+	be.wantTemplate(last, be.ref("docker"), "docker")
+	eventually(t, "the remove of the old builder", func() bool { return !be.has(first.ID) })
+	be.endBuild(last, 4)
 }
 
 // Only a missing base image selects the full one: not a base image of the
