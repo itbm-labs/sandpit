@@ -263,6 +263,7 @@ their job object, and Windows ends the job when the daemon ends.
   env-trust.json        accepted environment files and plan digests, mode 0600
   desktop.yaml          desktop app settings; the daemon does not read them
   tokens.json           API tokens: ID, name, scope and SHA-256 hash, no value, mode 0600
+  agents/<name>.yaml    agent files of the user (package agentdef), mode 0600
   mcp.yaml              MCP server definitions with no secret values, mode 0600
   kit-grants.json       kit grants (trust data), mode 0600
   secret-helpers.json   helper and key of each helper secret, no values, mode 0600
@@ -273,6 +274,8 @@ their job object, and Windows ends the job when the daemon ends.
   oauth-placeholders.json
                         placeholders of OAuth logins (no tokens), mode 0600
   org-policy.json       digest and serial of the last valid organisation bundle
+  agent-builds/<name>.log
+                        output of the last build of an agent file (at most 8 MiB)
 <data>/mirror/          cache of the registry mirror, by digest
 <data>/remote-tls/      ca.pem and server.pem of the TLS listener; no private key, mode 0700
 <data>/import/          staging folders of template and sandbox imports
@@ -1213,6 +1216,37 @@ and `sandpit template build --official`.
   `/etc/docker-agent/sandpit.yaml` with the toolset `mcp-gateway`, which
   reads `MCP_GATEWAY_URL` and `MCP_SENTINEL_TOKEN_NAME` when the agent
   runs. The file holds no token.
+
+## Agent files
+
+Package `agentdef` reads the agent files of the user, and its package
+documentation gives the format. `Definition.Adapter` makes an
+`agents.Agent`, so the rest of the daemon does not know where an agent comes
+from.
+
+- `Manager.resolveAgent` finds the agent of a create: the agent file wins
+  over the built-in agent. It reads the file for each create. The state of
+  the sandbox has a copy (`Sandbox.Definition`), and each start uses the
+  copy (`Sandbox.adapter`).
+- The files of the definition go to the guest in `guestproto.Config.Seeds`,
+  at each start. The guest writes a file that does not exist, as the user of
+  the agent, and it follows no symbolic link. An older guest ignores the
+  field.
+- With `build`, the template has the name
+  `sandpit.invalid/agent/<name>:<12 hex digits>`. The tag is the start of a
+  SHA-256 over the base image reference and the install lines. The create
+  that does not find the name in the store makes the template: a helper
+  sandbox of the kind `build` starts from the base image, runs each line with
+  `sh -ec`, and stops. A template save of its disk gives the template.
+- Two creates that need the same template make it one time
+  (`lockHelperKey`). The builder has a time limit of one hour, with the pull
+  of the base image. A cancel or a forced remove of the sandbox stops the
+  build.
+- The daemon removes the old templates of an agent file after a build, a
+  change and a removal. A template that a sandbox uses stays.
+- The daemon cannot build an official agent template. When the base of an
+  agent file is one, `AgentInfo.official_template` names it, and the CLI
+  builds it before the create.
 
 ## Review mode
 

@@ -262,7 +262,7 @@ See [docs/quickstart.md](docs/quickstart.md) for more.
 | [Install](docs/install.md) | Requirements, packages, build from source, the daemon service, macOS and Windows. |
 | [Quickstart](docs/quickstart.md) | Your first sandboxes, step by step. |
 | [Concepts](docs/concepts.md) | Sandboxes, agents, templates, workspaces, kits, the daemon, the gateway, remote daemons and the other parts of Sandpit. |
-| [Agents](docs/agents.md) | The built-in agents: their vendors, licences and logins, one prompt with no terminal, and old sessions. |
+| [Agents](docs/agents.md) | The built-in agents: their vendors, licences and logins, one prompt with no terminal, and old sessions. Add an agent of your own with one YAML file. |
 | [Desktop app](docs/desktop.md) | Install and use the desktop app: the screens, the tray icon, approvals, notifications and updates. |
 | [Terminal dashboard](docs/tui.md) | Use `sandpit tui`: the tabs, the keys and attach. |
 | [Editors](docs/editors.md) | Open a sandbox in VS Code or Cursor over SSH. |

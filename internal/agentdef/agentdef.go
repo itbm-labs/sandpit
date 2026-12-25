@@ -157,7 +157,8 @@ type Definition struct {
 // Build tells how the daemon makes the template of an agent.
 type Build struct {
 	// Base is the template reference of the base image. Empty means the
-	// base image of the daemon settings.
+	// template of the built-in agent of the definition, or the base image of
+	// the daemon settings when it has none.
 	Base string `json:"base,omitempty"`
 	// Install are shell lines that run in the base image, in this order.
 	Install []Install `json:"install"`

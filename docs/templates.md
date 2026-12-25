@@ -817,8 +817,12 @@ tells what they set.
 
 ### Other agents
 
-To run an agent that has no adapter, make a template with the agent and a
-command label, and use it with the `shell` agent:
+To run an agent that has no adapter, write an agent file: one YAML file with
+the install lines and the commands of the agent. You then make no image. See
+[Your own agents](agents.md#your-own-agents).
+
+You can also make a template with the agent and a command label, and use it
+with the `shell` agent:
 
 ```dockerfile
 FROM ghcr.io/itbm-labs/sandpit/base:1

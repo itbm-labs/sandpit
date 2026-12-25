@@ -45,13 +45,13 @@
       "additionalProperties": false,
       "properties": {
         "base": {
-          "description": "The base image. The default is the base image of the daemon settings.",
+          "description": "The base image. The default is the template of the built-in agent of this file, or the base image of the daemon settings when the file has no built-in agent.",
           "type": "string",
           "minLength": 1,
           "maxLength": 1024
         },
         "install": {
-          "description": "Shell lines that install the agent, in this order. A line runs with sh -c, as root.",
+          "description": "Shell lines that install the agent, in this order. A line runs with sh -ec as root. The first command that fails stops the build.",
           "type": "array",
           "minItems": 1,
           "maxItems": 64,

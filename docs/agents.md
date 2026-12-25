@@ -2,7 +2,9 @@
 
 An agent adapter tells Sandpit how to run a coding agent: the template, the
 start command, the credential services and the network hosts. This page
-gives the built-in agents, and what is special for each one.
+gives the built-in agents, tells how to add
+[an agent of your own](#your-own-agents), and gives what is special for each
+built-in agent.
 
 ## The built-in agents
 
@@ -94,6 +96,229 @@ For example:
 ```console
 $ sandpit exec -it pi-my-app -- pi --approve --continue
 ```
+
+## Your own agents
+
+An agent file adds an agent of your own. It is one YAML file, and you write
+no Go code. The file tells how to install and start the agent, and which
+credentials and hosts the agent needs. An agent file can also change a
+built-in agent.
+
+This file adds a command-line agent from npm:
+
+```yaml
+version: 1
+name: my-agent
+description: The agent of my team
+build:
+  install:
+    - npm install --global my-agent@1.2.3
+command: [my-agent]
+permission_flags: [--no-prompts]
+prompt: [my-agent, --print, "{prompt}"]
+services: [anthropic]
+hosts: ["api.anthropic.com:443"]
+```
+
+1. Add the file:
+
+   ```console
+   $ sandpit agent add ./my-agent.yaml
+   ```
+
+2. Go to the folder of your project, and start the agent:
+
+   ```console
+   $ sandpit run my-agent
+   ```
+
+The CLI, the terminal dashboard, the desktop app, the API and the SDKs show
+your agents together with the built-in agents.
+
+| Command | What it does |
+| --- | --- |
+| `sandpit agent ls` | Lists the agents. SOURCE tells which agents have an agent file. |
+| `sandpit agent show NAME` | Shows the commands, the template, the credentials and the hosts of an agent. With `--yaml`, it prints the agent file. |
+| `sandpit agent add SOURCE` | Adds an agent from a file, an `https://` address, or kits. |
+| `sandpit agent rm NAME` | Removes the agent file. A built-in agent is then as before. |
+
+The folder [examples/agents](../examples/agents/README.md) has two complete
+files: a new agent (Aider), and an agent that extends a built-in agent. The
+[JSON schema](schemas/agent.schema.json) gives completion and checks in your
+editor.
+
+### The keys of an agent file
+
+Only `version` and `name` are necessary. An agent also needs a base:
+`image`, `build`, `kits` or `extends`.
+
+| Key | Value |
+| --- | --- |
+| `version` | The version of the file format: `1`. |
+| `name` | The name of the agent for `sandpit run`: 1 to 32 lower-case letters, digits and single hyphens. The name of a built-in agent changes that agent. |
+| `description` | One line about the agent. |
+| `extends` | A built-in agent. It gives each value that the file does not set. |
+| `image` | The template of the sandbox: an image reference, `oci-layout:/path` or `docker-archive:/path.tar`. |
+| `build` | How the daemon makes the template. See [Install the agent](#install-the-agent). |
+| `kits` | The kits of the agent, with the workload kit first. See [An agent from kits](#an-agent-from-kits). |
+| `command` | The start command, as a list. The item `{permission_flags}` is the place of the permission flags. Without it, the flags go to the end. |
+| `permission_flags` | The flags that let the agent work with no question. |
+| `prompt` | The command that runs the agent for one task and ends, as a list. The item `{prompt}` is the task. The tool `agent_run` of [`sandpit mcp serve`](mcp.md#serve-sandbox-tools-to-an-mcp-client) uses this command. |
+| `resume` | The arguments after the start command that open the last conversation. `sandpit agent show` prints them. |
+| `env` | Environment variables of the sandbox. |
+| `services` | The [credential services](credentials.md#built-in-services) of the agent. |
+| `hosts` | The hosts that the sandbox can reach in all policy presets. See [Host patterns](network-policy.md#host-patterns). |
+| `files` | Text files in the home folder of the agent. See [Files and workspace trust](#files-and-workspace-trust). |
+| `workspace_trust` | The file that tells the agent that you trust the workspace. |
+| `state` | The paths with the sessions and the logins of the agent, for example `~/.my-agent`. A [saved template](templates.md#save-a-sandbox-as-a-template) leaves them out. |
+| `mcp` | The file in which the agent reads its MCP servers. `path` is the file, `key` is the key of the servers, for example `mcpServers`, `url_key` is the key of the URL (default: `url`), and `type` is the value of the key `type`. Sandpit then adds the [MCP gateway](mcp.md) to the file. |
+
+The CLI and the daemon check the file. An error gives the line and the
+column:
+
+```console
+$ sandpit agent add ./my-agent.yaml
+Error: the agent file ./my-agent.yaml is not valid:
+  ./my-agent.yaml:9:11: services[0]: unknown credential service "antropic": use one of anthropic, ...
+```
+
+### Install the agent
+
+With `build`, the daemon makes the template on your computer. It makes the
+template one time, before the first sandbox of the agent.
+
+| Key | Value |
+| --- | --- |
+| `build.install` | The shell lines, in their order. A line runs with `sh -ec` as root. To run a line as the user of the agent, write `{run: "LINE", user: agent}`. |
+| `build.base` | The base image. The default is the template of the built-in agent in `extends`. Without `extends`, it is the [base template](templates.md#contents-of-the-base-template), which has Node.js, Python, `uv` and Git. |
+| `build.hosts` | Hosts that only the build can reach. |
+
+- The lines run in a sandbox of their own. That sandbox has no workspace, no
+  credentials and no MCP gateway. It can reach `build.hosts` and the hosts
+  that your network policy allows. Sandpit removes it at the end.
+- The first command that fails stops the build. The error shows the last
+  lines of the output, and it gives the path of the log. The log is
+  `agent-builds/NAME.log` in the [state folder](configuration.md#files-and-folders).
+- Write a fixed version in each line, for example `my-agent@1.2.3`. The
+  daemon makes the template again only when a line or the base image
+  changes. It then removes the old template when no sandbox uses it.
+
+With `image`, you give a template that has the agent. To make one, see
+[Make a custom template](templates.md#make-a-custom-template).
+
+### Change a built-in agent
+
+Give the file the name of the built-in agent, and write only the values that
+you want to change. For example, this file changes the permission flags of
+Codex and adds a host:
+
+```yaml
+version: 1
+name: codex
+permission_flags: [--sandbox, danger-full-access, --ask-for-approval, on-request]
+hosts: ["{builtin}", "registry.example.com:443"]
+```
+
+- A value of the file replaces the built-in value.
+- `env` and `state` add to the built-in values.
+- In `services` and `hosts`, the item `{builtin}` stands for the built-in
+  values. Without it, the agent gets only the values of the file.
+
+To keep the built-in agent and add a variant, use another name with
+`extends`. See
+[claude-review.yaml](../examples/agents/claude-review.yaml).
+
+`image` in the file wins over the key `agents` of
+[settings.yaml](configuration.md#keys). `--template` of `sandpit run` wins
+over both.
+
+### Files and workspace trust
+
+An agent can ask questions at its first start, for example if you trust the
+folder. To answer them, give the settings files of the agent:
+
+```yaml
+files:
+  - path: ~/.my-agent/settings.json
+    text: |
+      {"theme": "dark", "telemetry": false}
+workspace_trust:
+  path: ~/.my-agent/trust.json
+  text: |
+    {"trusted": ["{workspace}"]}
+```
+
+- A path starts with `~/`, the home folder of the agent in the sandbox.
+- In `text`, `{workspace}` and `{home}` stand for the paths in the sandbox.
+- Sandpit does not change a file that exists. With `overwrite: true`, it
+  writes the file at each start of the sandbox.
+- `mode` gives the permission bits, for example `"0644"`. The default is
+  `"0600"`.
+
+### Credentials of your own agent
+
+Do not write a password or an API key in an agent file, and do not put one
+in the arguments of a kit. The file is not a secret, and `sandpit agent show`
+prints it. Sandpit refuses a value in `env` that looks like the key of a
+credential service.
+
+- For a [built-in service](credentials.md#built-in-services), write its name
+  in `services`, and set the key with `sandpit secret set`. The gateway puts
+  the real key into the requests to the hosts of the service.
+- For another service, make a
+  [custom secret](credentials.md#custom-secrets) with
+  `sandpit secret set-custom`. Write the host in `hosts`.
+
+### An agent from kits
+
+When the agent has a [kit](kits.md), give the reference of the kit. Sandpit
+makes the agent file for you:
+
+```console
+$ sandpit agent add ghcr.io/acme/agent-kit:1 --name acme
+```
+
+The command shows the permissions of the kit, and asks. It then stores a
+[grant](kits.md#permissions-grants-and-approvals), so that `sandpit run acme` does not ask
+again. In an agent file, `kits` does not work together with `command`,
+`permission_flags`, `prompt`, `resume`, `files`, `workspace_trust`, `state` or
+`mcp`, because the kits give these values.
+
+### An agent file from the internet
+
+An agent file cannot run a command on your computer, and it cannot read your
+files. But it gives an agent hosts and credentials. A bad file can thus send
+your code to a server, or use your API key for other work.
+
+`sandpit agent add` shows the commands, the credentials and the hosts of the
+file. For a file from an `https://` address or from the standard input, it
+then asks before the daemon keeps the file. Before you answer:
+
+- Check each host in `Hosts`. The agent can send data to these hosts.
+- Check that the agent needs each credential.
+- Check the install lines. They run in a sandbox, but the program that they
+  install gets your code.
+
+`--yes` accepts the file with no question.
+
+### Where Sandpit keeps the files
+
+The daemon keeps the file as `agents/NAME.yaml` in its
+[config folder](configuration.md#files-and-folders). `sandpit agent show NAME`
+prints the path. You can edit the file there. A change applies to the next
+new sandbox.
+
+A sandbox keeps the values that it was made with. When the file changed after
+that, `sandpit run` tells you so. To use the new values, remove the sandbox,
+and start the agent again:
+
+```console
+$ sandpit rm my-agent-my-project
+$ sandpit run my-agent
+```
+
+When you [move a sandbox](remote.md#move-a-sandbox-to-another-host) to another computer,
+add the agent file there first.
 
 ## Antigravity
 
@@ -257,16 +482,20 @@ $ sandpit run gemini
 
 ## Agents with no adapter
 
-You can run each command-line agent for Linux in a template of your own. See
-[Other agents](templates.md#other-agents). These agents have no adapter in
-this version:
+You can run each command-line agent for Linux. Write an agent file for it.
+See [Your own agents](#your-own-agents). These agents have no built-in
+adapter in this version:
 
+- **Aider.** Use the example
+  [aider.yaml](../examples/agents/aider.yaml). It is not a built-in agent,
+  because it needs Python 3.12 or earlier, and the base template has
+  Python 3.13. It installs about 100 pinned Python packages, and not one
+  archive with one checksum. Its last release is of February 2026.
+- **Qwen Code.** It has no default provider and no default model, so each
+  user must give an API address, a key and a model. To use it, install the
+  npm package `@qwen-code/qwen-code` in an agent file, and write the address
+  and the model in `env`.
 - **Amp.** The agent does its work in a session at the servers of Amp, and
   not only in the sandbox. Sandpit cannot test it with no Amp account. Amp
   also publishes some versions each day, so a pinned version is soon too
   old.
-- **Qwen Code.** It has no default provider and no default model, so each
-  user must give an API address, a key and a model.
-- **Aider.** It needs Python 3.12 or earlier, and the base template has
-  Python 3.13. It installs about 100 pinned Python packages, and not one
-  archive with one checksum. Its last release is of February 2026.

@@ -416,6 +416,8 @@ target. `--drop-mounts` leaves them out.
   the move removes them with the sandbox on the source. So the move shows
   their names and asks first. `--force` does not ask.
 - The MCP servers of the sandbox scope. Add them again on the target.
+- The [agent file](agents.md#your-own-agents) of an agent of your own. Add it
+  on the target before the move. `sandpit agent show NAME --yaml` prints it.
 - The host folders: the workspace of a direct or review sandbox and the
   extra mounts.
 - The locked rules of an [organisation policy](org-policy.md).
@@ -467,7 +469,7 @@ its code and a hint, and changes nothing:
 | `workspace_in_use` | A sandbox of the same agent on the target uses the workspace. |
 | `mount_missing` | The source of an extra mount is not on the target. Use `--drop-mounts`. |
 | `review_changes` | The sandbox has changes in review mode that you did not apply. |
-| `agent_unknown` | The target does not know the agent of the sandbox. |
+| `agent_unknown` | The target does not know the agent of the sandbox. For an agent of your own, add its agent file on the target. |
 | `backend_unavailable` | The backend does not work on the target. Use `--backend`. |
 | `format_unknown` | The target cannot read the form of the disk. |
 | `no_space` | The target does not have enough free disk space. |

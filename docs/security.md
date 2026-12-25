@@ -625,6 +625,36 @@ Risks that stay:
 - Each process of your user at Medium integrity can use the API, as on
   Linux and macOS.
 
+## Agent files
+
+An [agent file](agents.md#your-own-agents) adds an agent of the user, or
+changes a built-in agent. It can come from the internet.
+
+- The file cannot run a command on the host, and it cannot read a file of
+  the host. Its install lines, its commands and its files work only in a
+  sandbox.
+- The file gives the agent hosts and credential services. A bad file can
+  thus send the workspace to its own host. `sandpit agent add` shows the
+  commands, the install lines, the credentials and the hosts as escaped
+  text. It asks before the daemon keeps a file from a URL or from the
+  standard input.
+- The CLI downloads a file only from an `https` address, and it follows
+  only redirects to an `https` address. It stops after 256 KiB.
+- The install lines run in a builder sandbox with no workspace, no
+  credentials, no MCP gateway and no Docker Engine. `build.hosts` applies
+  only to this sandbox. The daemon removes the sandbox after the build.
+- The daemon refuses a file that gives a variable of a credential service a
+  value that looks like a key. The error does not repeat the value.
+- To add or remove an agent file, a token needs the `admin` scope. The files
+  are in `<config>/agents/`, with mode 0600 for a file that the daemon
+  writes.
+- A sandbox keeps the values that it was made with. A change of the file does
+  not give a sandbox that exists more hosts or credentials.
+- The rules of an agent file have the same rank as the rules of a built-in
+  agent. A deny rule of the user and the organisation policy win over them.
+- An export of a sandbox does not have the agent file. The user of the target
+  host decides what an agent gets there.
+
 ## Kits
 
 A kit adds capabilities to a sandbox, for example network rules, a

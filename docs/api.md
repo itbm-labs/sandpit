@@ -334,7 +334,8 @@ and mode exists, the operation returns it.
 
 - `agent` is `claude`, `codex`, `gemini`, `antigravity`, `copilot`,
   `cursor`, `droid`, `goose`, `grok`, `kiro`, `opencode`, `pi`,
-  `docker-agent` or `shell`. See [Agents](agents.md).
+  `docker-agent`, `shell`, or the name of an agent of your own. See
+  [Agents](agents.md). `GET /v1/agents` lists the agents.
 - `backend` is `auto`, `gvisor`, `libkrun`, `vz`, `openvmm` or `microvm`,
   or the name of a [driver plug-in](plugins.md). With no `backend`, the
   daemon uses the `backend` setting. `auto` selects the first backend that
@@ -411,9 +412,9 @@ The list accepts these query parameters:
   `cpu_usage_ns` and `memory_usage_bytes`. The answer is then slower: the
   daemon asks at most 8 helpers at the same time, and waits at most
   2 seconds for each.
-- `helpers=true` also shows the helper sandboxes that run local MCP
-  servers. The daemon makes and removes these sandboxes. They have the
-  field `helper`.
+- `helpers=true` also shows the helper sandboxes, which run local MCP
+  servers or make the template of an agent file. The daemon makes and
+  removes these sandboxes. They have the field `helper`.
 
 ```console
 $ curl --unix-socket "$SOCK" 'http://sandpitd/v1/sandboxes?label=io.sandpit.env.key=web&usage=true'
@@ -439,7 +440,8 @@ A sandbox object has these fields, and others:
 | `memory_usage_bytes` | The memory that a running sandbox uses on the host, in bytes. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there for a sandbox that does not run, or when the daemon cannot measure the memory. See below. |
 | `cpu_usage_ns` | The CPU time that a running sandbox used on the host since its start, in nanoseconds. `GET /v1/sandboxes/{id}` sets it, and the list with `usage=true`. The field is not there when the daemon cannot measure it. |
 | `kit` | Only for a sandbox with kits: `refs` (the kit references) and `phase` (`install` or `runtime`). `GET /v1/sandboxes/{id}/kit` gives the full kit state. |
-| `helper` | Only for a helper sandbox of a local MCP server: `kind` (`mcp`), `parent` (the sandbox that uses the server) and `server`. |
+| `helper` | Only for a helper sandbox: `kind` (`mcp` for a local MCP server, `build` for the template of an agent file), `parent` (the sandbox that uses it) and `server` (the name of the MCP server). |
+| `agent_changed` | True when the [agent file](agents.md#where-sandpit-keeps-the-files) of the agent changed after the create. The sandbox keeps the earlier values. Only `GET /v1/sandboxes/{id}` sets it. |
 
 The helper of the sandbox measures `memory_usage_bytes` and
 `cpu_usage_ns`. On libkrun, the memory is the resident memory (RSS) of the
@@ -1015,6 +1017,38 @@ An approval has a `kind`:
 - A deny blocks the request only and adds no rule, so its scope must be
   `once`.
 - To answer an approval, a token needs the `admin` scope.
+
+## Agents
+
+| Task | Request |
+| --- | --- |
+| List the built-in agents and your own agents | `GET /v1/agents` |
+| Get one agent | `GET /v1/agents/{name}` |
+| Add an agent file, or replace it | `POST /v1/agents` with `{"definition": "version: 1\nname: my-agent\n...", "replace": false}` |
+| Remove an agent file | `DELETE /v1/agents/{name}` |
+
+The `definition` is the text of an [agent file](agents.md#your-own-agents).
+`origin` tells where the file comes from, for example its URL. The daemon
+writes it into a comment at the start of the file.
+
+An agent has these fields, and others:
+
+| Field | Value |
+| --- | --- |
+| `source` | `builtin`, or `user` for an agent with an agent file. |
+| `overrides` | True when the agent file changes a built-in agent. |
+| `error` | Why the agent file is not valid. A create with the agent then fails. |
+| `template`, `template_ready` | The template of a new sandbox, and if the host has it. |
+| `official_template` | The official template that a client must build before the create. See [Agent templates on first use](templates.md#agent-templates-on-first-use). The daemon itself builds the template of an agent file with `build`. |
+| `command`, `prompt`, `resume`, `permission_flags`, `env`, `services`, `hosts` | The values that a new sandbox gets. |
+| `definition` | The text of the agent file. The list does not have it. |
+
+The daemon does not ask the user before it adds an agent file. A client that
+gets the file from another person must show the commands, the credentials and
+the hosts, and ask, as `sandpit agent add` does. The texts of an agent file
+are untrusted, so show them only as escaped text.
+
+An older daemon answers `404` to these requests.
 
 ## Templates and system
 
@@ -1666,6 +1700,7 @@ endpoints:
 | Get or change the defaults of new sandboxes | `DaemonSettings(ctx)`, `UpdateDaemonSettings(ctx, api.DaemonSettingsUpdate{...})` |
 | Stop the daemon | `ShutdownDaemon(ctx)` |
 | Import a template from a tar stream | `ImportTemplate(ctx, r, client.ImportTemplateOptions{Format: ..., Tag: ...})` |
+| List, get, add and remove agents | `ListAgents(ctx)`, `Agent(ctx, name)`, `AddAgent(ctx, api.AgentAdd{...})`, `RemoveAgent(ctx, name)` |
 | List, pull, inspect and remove kits | `ListKits(ctx)`, `PullKit(ctx, ref)`, `InspectKit(ctx, api.KitInspectRequest{...})`, `RemoveKit(ctx, id)` |
 | List, give and remove kit grants | `ListKitGrants(ctx)`, `PutKitGrant(ctx, api.KitGrantRequest{...})`, `DeleteKitGrant(ctx, id)` |
 | List and remove the volumes and host folders of kits | `ListVolumes(ctx, params)`, `RemoveVolume(ctx, name, params)`, `ListHostMounts(ctx, params)`, `RemoveHostMount(ctx, id)` |

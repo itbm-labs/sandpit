@@ -146,3 +146,33 @@ func TestExamples(t *testing.T) {
 		}
 	}
 }
+
+// The agent files in docs/agents.md are correct. A block with no version is a
+// part of a file, so the test adds the first keys.
+func TestDocExamples(t *testing.T) {
+	_, r := loadSchema(t)
+	b, err := os.ReadFile("../../docs/agents.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(b), "\n## Your own agents\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	n := 0
+	for i, part := range strings.Split(section, "```yaml\n")[1:] {
+		text, _, _ := strings.Cut(part, "```")
+		if !strings.HasPrefix(text, "version:") {
+			text = head + text
+		}
+		if _, err := Parse("agents.md", []byte(text)); err != nil {
+			t.Errorf("block %d: %v", i+1, err)
+			continue
+		}
+		if err := schemaCheck(t, r, text); err != nil {
+			t.Errorf("block %d: %v", i+1, err)
+		}
+		n++
+	}
+	if n < 3 {
+		t.Errorf("the page has %d correct agent files, want 3 or more", n)
+	}
+}
