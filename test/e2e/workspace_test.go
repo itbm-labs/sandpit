@@ -163,6 +163,31 @@ func TestWorkspaceOwnerAsRoot(t *testing.T) {
 	}
 }
 
+// TestWorkspaceFilesOfGuestRoot checks that the user can delete the files that
+// root in the sandbox made. With a rootless daemon on gVisor, they belong to a
+// subordinate ID until the sandbox stops.
+func TestWorkspaceFilesOfGuestRoot(t *testing.T) {
+	if IsRoot() {
+		t.Skip("the test needs a rootless daemon")
+	}
+	d := Shared(t)
+	ws := NewWorkspace(t)
+	sb := d.CreateShell(t, ws)
+	script := `set -e; cd "$1"; mkdir -p build/sub; echo o > build/sub/o; ln -s /etc/passwd build/link; chmod 700 build`
+	if r := d.Run(t, "exec", "--user", "root", sb.Name, "--", "sh", "-c", script, "sh", ws); r.Code != 0 {
+		t.Fatalf("make files as guest root: %s", r)
+	}
+	d.MustRun(t, "stop", "-t", "1", sb.Name)
+	for _, p := range []string{"build", "build/sub", "build/sub/o"} {
+		if u, g := fileOwner(t, filepath.Join(ws, p)); u != os.Getuid() || g != os.Getgid() {
+			t.Errorf("%s belongs to %d:%d after the stop, want %d:%d", p, u, g, os.Getuid(), os.Getgid())
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(ws, "build")); err != nil {
+		t.Errorf("the user cannot delete the files: %v", err)
+	}
+}
+
 func TestWorkspaceMountless(t *testing.T) {
 	d := Shared(t)
 	sb := d.CreateShell(t, "")
