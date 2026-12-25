@@ -857,13 +857,15 @@ func (s *Server) GetOperation(w http.ResponseWriter, _ *http.Request, id string)
 
 // ---- Files ----
 
-// GetFiles implements api.ServerInterface. It sends Files["<name>:<path>"].
+// GetFiles implements api.ServerInterface. It sends Files["<name>:<path>"]
+// of a running sandbox.
 func (s *Server) GetFiles(w http.ResponseWriter, _ *http.Request, id string, params api.GetFilesParams) {
 	s.mu.Lock()
 	sb := s.find(id)
 	var data []byte
-	ok := false
+	ok, runs := false, false
 	if sb != nil {
+		runs = sb.State == api.SandboxStateRunning
 		data, ok = s.Files[sb.Name+":"+params.Path]
 		if !ok {
 			data, ok = s.Files["*:"+params.Path]
@@ -872,6 +874,10 @@ func (s *Server) GetFiles(w http.ResponseWriter, _ *http.Request, id string, par
 	s.mu.Unlock()
 	if sb == nil {
 		notFound(w, "sandbox", id)
+		return
+	}
+	if !runs {
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("sandbox %s is not running", sb.Name), "sandpit start "+sb.Name)
 		return
 	}
 	if !ok {
@@ -899,6 +905,10 @@ func (s *Server) PutFiles(w http.ResponseWriter, r *http.Request, id string, par
 	sb := s.find(id)
 	if sb == nil {
 		notFound(w, "sandbox", id)
+		return
+	}
+	if sb.State != api.SandboxStateRunning {
+		writeError(w, http.StatusConflict, "conflict", fmt.Sprintf("sandbox %s is not running", sb.Name), "sandpit start "+sb.Name)
 		return
 	}
 	s.Puts = append(s.Puts, PutFiles{Sandbox: sb.Name, Path: params.Path, Tar: data})

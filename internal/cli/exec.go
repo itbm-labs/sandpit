@@ -159,13 +159,17 @@ func parseCpArg(s string) cpArg {
 }
 
 func (a *app) cpCmd() *cobra.Command {
-	var follow bool
+	var follow, noStart bool
 	cmd := &cobra.Command{
 		Use:   "cp [-L] SRC DST",
 		Short: "Copy files between a sandbox and the host",
 		Long: `Cp copies files and folders between a sandbox and the host, as docker cp
 does. One side is NAME:PATH. A relative PATH in the sandbox starts at the
 workdir of the sandbox.
+
+If the sandbox does not run, cp starts it first and tells you so on stderr.
+The sandbox then keeps running. With --no-start, cp fails for a sandbox that
+does not run.
 
   - SRC is a folder and DST is a folder that exists: cp copies SRC into DST.
   - SRC ends with "/.": cp copies the contents of SRC.
@@ -204,16 +208,45 @@ the folder.`,
 				if src.path, err = a.guestPath(ctx, c, src); err != nil {
 					return err
 				}
-				return a.copyOut(ctx, c, src, dst.path, follow)
+				return a.startAndCopy(ctx, c, src.sandbox, noStart, false, func() error {
+					return a.copyOut(ctx, c, src, dst.path, follow)
+				})
 			}
 			if dst.path, err = a.guestPath(ctx, c, dst); err != nil {
 				return err
 			}
-			return a.copyIn(ctx, c, src.path, dst, follow)
+			return a.startAndCopy(ctx, c, dst.sandbox, noStart, src.path == "-", func() error {
+				return a.copyIn(ctx, c, src.path, dst, follow)
+			})
 		},
 	}
 	cmd.Flags().BoolVarP(&follow, "follow-link", "L", false, "follow a symbolic link at SRC")
+	cmd.Flags().BoolVar(&noStart, "no-start", false, "fail when the sandbox is not running; do not start it")
 	return cmd
+}
+
+// startAndCopy runs copy, and starts the sandbox when it does not run. copy
+// runs first, so that a wrong path on the host does not start the sandbox. A
+// copy from stdin can run only once: it runs after the start.
+func (a *app) startAndCopy(ctx context.Context, c *client.Client, name string, noStart, once bool, copy func() error) error {
+	if noStart {
+		return copy()
+	}
+	if !once {
+		if err := copy(); !client.IsConflict(err) {
+			return err
+		}
+	}
+	sb, err := c.GetSandbox(ctx, name)
+	if err != nil {
+		return err
+	}
+	if sb.State != api.SandboxStateRunning {
+		if _, err := a.ensureRunning(ctx, c, sb); err != nil {
+			return err
+		}
+	}
+	return copy()
 }
 
 // guestPath makes a sandbox path absolute: a relative path starts at the

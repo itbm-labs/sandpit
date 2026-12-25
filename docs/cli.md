@@ -711,6 +711,10 @@ Cp copies files and folders between a sandbox and the host, as docker cp
 does. One side is NAME:PATH. A relative PATH in the sandbox starts at the
 workdir of the sandbox.
 
+If the sandbox does not run, cp starts it first and tells you so on stderr.
+The sandbox then keeps running. With --no-start, cp fails for a sandbox that
+does not run.
+
   - SRC is a folder and DST is a folder that exists: cp copies SRC into DST.
   - SRC ends with "/.": cp copies the contents of SRC.
   - DST does not exist: cp makes DST with the contents of SRC.
@@ -732,6 +736,7 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-L, --follow-link` | Follow a symbolic link at SRC. |
+| `--no-start` | Fail when the sandbox is not running; do not start it. |
 
 Examples:
 

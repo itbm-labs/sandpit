@@ -771,8 +771,9 @@ $ sandpit run claude --shadow node_modules --shadow .venv
 
 ## Copy files
 
-`sandpit cp` copies files and folders between the host and a running
-sandbox. The sandbox name and a colon come before a sandbox path:
+`sandpit cp` copies files and folders between the host and a sandbox. If the
+sandbox does not run, `cp` starts it first, and the sandbox then keeps
+running. The sandbox name and a colon come before a sandbox path:
 
 ```console
 $ sandpit cp claude-my-app:/home/agent/workspace/report.txt ./report.txt
