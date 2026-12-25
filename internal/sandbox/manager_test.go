@@ -468,8 +468,8 @@ func TestGuestConfig(t *testing.T) {
 		"HTTPS_PROXY":         netconf.ProxyURL,
 		"http_proxy":          netconf.ProxyURL,
 		"https_proxy":         netconf.ProxyURL,
-		"NO_PROXY":            netconf.NoProxy,
-		"no_proxy":            netconf.NoProxy,
+		"NO_PROXY":            netconf.NoProxyDocker,
+		"no_proxy":            netconf.NoProxyDocker,
 		"ANTHROPIC_API_KEY":   placeholder,
 		"DISABLE_AUTOUPDATER": "1",
 		// The built-in claude adapter sets this one.

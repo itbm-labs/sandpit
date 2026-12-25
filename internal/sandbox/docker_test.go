@@ -2,8 +2,11 @@ package sandbox
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +53,22 @@ func TestDockerSettingFixedAtCreate(t *testing.T) {
 		t.Fatal("a sandbox got Docker when the setting changed")
 	}
 	te.mustOp(te.m.Stop(bg, off.ID, time.Second))
+}
+
+// With Docker, NO_PROXY has the addresses of the Docker networks: a client in
+// the sandbox reaches a container directly, and the gateway cannot.
+func TestDockerNoProxy(t *testing.T) {
+	te := newTestEnv(t)
+	for _, on := range []bool{true, false} {
+		setDocker(te, on)
+		sb := te.create(CreateRequest{Agent: "shell", Workspace: workspaceDir(t, fmt.Sprint("docker-", on)), Start: true})
+		env := te.drv.spec(sb.ID).Guest.Env
+		for _, k := range []string{"NO_PROXY", "no_proxy"} {
+			if got := slices.Contains(strings.Split(env[k], ","), "172.16.0.0/12"); got != on {
+				t.Errorf("docker %v: %s=%s", on, k, env[k])
+			}
+		}
+	}
 }
 
 // The setting docker_container_ca applies at the next start of a sandbox

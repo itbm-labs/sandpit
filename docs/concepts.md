@@ -514,6 +514,12 @@ feature `docker-network`: containers on a bridge network cannot connect
 out, and containers with `--network=host` still work. See
 [Containers on a bridge network cannot connect out](troubleshooting.md#containers-on-a-bridge-network-cannot-connect-out).
 
+A program in the sandbox reaches a container at a published port on
+`localhost`, or directly at the address of the container. For this, the
+variable `NO_PROXY` of the sandbox has the range `172.16.0.0/12` of the
+Docker networks. The other connections of the sandbox to this range still
+go through the policy.
+
 The containers use the same network path as the sandbox. The policy log
 shows their connections as connections of the sandbox.
 

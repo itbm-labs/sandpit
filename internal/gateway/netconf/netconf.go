@@ -58,6 +58,13 @@ const (
 	// MCPName, so that clients connect to the mirror and to the MCP
 	// gateway directly and not through the forward proxy.
 	NoProxy = "localhost,127.0.0.1,::1,registry.sandpit.internal,mcp.sandpit.internal"
+	// NoProxyDocker is the value of NO_PROXY in a guest with Docker. It
+	// also has the private range of the first Docker networks, so that a
+	// client in the sandbox connects directly to the address of a
+	// container. The gateway cannot reach a container. A connection to
+	// another address of the range takes the transparent path, with the
+	// same policy.
+	NoProxyDocker = NoProxy + ",172.16.0.0/12"
 )
 
 // GuestPrefixLen is the prefix length of the guest address.

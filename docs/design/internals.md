@@ -551,7 +551,9 @@ The manager builds `guestproto.Config.Env`:
 - `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy`: `netconf.ProxyURL`.
 - `NO_PROXY`, `no_proxy`: `netconf.NoProxy`. It has the loopback names and
   `registry.sandpit.internal`, so that Docker Engine reaches the registry
-  mirror directly.
+  mirror directly. With Docker on, it is `netconf.NoProxyDocker`, which also
+  has `172.16.0.0/12`. A client in the sandbox then connects directly to the
+  address of a container, because the gateway cannot reach the container.
 - `BROWSER=/run/sandpit-browser/sandpit-browser`, only when the setting
   `oauth.browser_shim` is on. It comes before the adapter and the user
   environment, so the user environment can change it.

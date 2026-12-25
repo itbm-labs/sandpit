@@ -480,7 +480,7 @@ func (m *manager) buildSpec(ctx context.Context, sb *Sandbox, ag agentState, tpl
 			Workdir:        sb.Workdir,
 			AgentCommand:   cmd,
 			AgentAutostart: autostart,
-			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, m.mcpGuestEnv(sb)),
+			Env:            guestEnv(sb, ag, m.sec, m.custom, browser, docker, m.mcpGuestEnv(sb)),
 			GitName:        gitName,
 			GitEmail:       gitEmail,
 			Docker:         docker,
@@ -547,16 +547,21 @@ func (m *manager) agentIdentity(sb *Sandbox) (user, home string, uid, gid int) {
 // environment cannot change the MCP variables. BROWSER is
 // guestproto.BrowserShim when browser is true (the BROWSER shim of the
 // guest is on), so the adapter or the user can give another value. With
-// SSH agent forwarding, SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and
-// the user environment cannot change it. With a display, DISPLAY is
-// guestproto.DisplayName, and the user environment cannot change it.
-func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser bool, mcp map[string]string) map[string]string {
+// docker, NO_PROXY is netconf.NoProxyDocker. With SSH agent forwarding,
+// SSH_AUTH_SOCK is guestproto.SSHAgentSocket, and the user environment
+// cannot change it. With a display, DISPLAY is guestproto.DisplayName, and
+// the user environment cannot change it.
+func guestEnv(sb *Sandbox, ag agentState, store secrets.Store, custom credentials.CustomLookup, browser, docker bool, mcp map[string]string) map[string]string {
 	env := map[string]string{}
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
 		env[k] = netconf.ProxyURL
 	}
-	env["NO_PROXY"] = netconf.NoProxy
-	env["no_proxy"] = netconf.NoProxy
+	noProxy := netconf.NoProxy
+	if docker {
+		noProxy = netconf.NoProxyDocker
+	}
+	env["NO_PROXY"] = noProxy
+	env["no_proxy"] = noProxy
 	if sb.Creds != nil {
 		maps.Copy(env, sb.Creds.EnvWith(store, custom))
 	}
