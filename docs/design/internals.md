@@ -2890,6 +2890,11 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
     the exit of the program), the CLI undoes only the modes that are on. It
     drops the output that comes after that. It writes nothing after SIGHUP,
     because the terminal is gone.
+- A program can also change the form of the keys (the kitty keyboard
+  protocol and `modifyOtherKeys`). The Go client finds the detach keys in
+  each form (`pkg/client/detach.go`). It sends the start of a possible key
+  after 25 ms, so that the Escape key does not wait for the next key. The
+  TypeScript and Python SDKs find only the bytes of the detach keys.
 - The start of a sandbox starts the agent session with the arguments that
   the sandbox keeps (`agent_args` of the create). `sandpit run` starts a
   stopped sandbox with `start_agent=false`, and then starts the agent session
@@ -2899,7 +2904,9 @@ tests of the SDKs use the fake daemon `test/sdkfake`.
   (`agents.Resume`). First, the daemon asks the guest agent for the files of
   a conversation (`Resume.Files`), because some agents stop with an error
   when they have none (`agent.conversation`). With no conversation, the
-  agent starts a new one.
+  agent starts a new one. Then the daemon asks a second time for a
+  conversation that only a `prompt` can continue, so that the client can say
+  so (`prompt_conversation`).
 - A headless run (`prompt` or `headless`) is a normal exec with no TTY,
   beside the agent session. The command of a `prompt` comes from
   `agents.Agent.Prompt`, which `agent_run` of the MCP server uses too.

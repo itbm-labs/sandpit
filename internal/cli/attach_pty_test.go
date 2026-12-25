@@ -171,6 +171,17 @@ func TestAttachResetsTerminal(t *testing.T) {
 	}
 }
 
+// entryTerm closes end at the end of the read with no echo.
+type entryTerm struct {
+	Terminal
+	end chan struct{}
+}
+
+func (t entryTerm) ReadPassword() ([]byte, error) {
+	defer close(t.end)
+	return t.Terminal.ReadPassword()
+}
+
 // TestKeyEntryInterrupt checks that Ctrl-C at the entry of a key turns the
 // echo of the terminal on again: the shell after sandpit does not always do
 // it.
@@ -194,13 +205,24 @@ func TestKeyEntryInterrupt(t *testing.T) {
 			if err != nil {
 				t.Skipf("no pseudo-terminal: %v", err)
 			}
+			tm := entryTerm{newFileTerminal(tty, tty), make(chan struct{})}
 			defer func() {
+				// The read of the entry still waits for a line.
 				_, _ = ptmx.WriteString("\n")
+				<-tm.end
 				tty.Close()
 				ptmx.Close()
 			}()
-			before, err := term.GetState(int(tty.Fd()))
+			fd := int(tty.Fd())
+			before, err := term.MakeRaw(fd)
 			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := term.GetState(fd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := term.Restore(fd, before); err != nil {
 				t.Fatal(err)
 			}
 			out := &lockedBuffer{}
@@ -209,7 +231,7 @@ func TestKeyEntryInterrupt(t *testing.T) {
 			h.wd = h.workspace("app")
 			deps := h.deps()
 			deps.Stdin, deps.Stdout, deps.Stderr = tty, tty, tty
-			deps.Terminal = newFileTerminal(tty, tty)
+			deps.Terminal = tm
 			done := make(chan int, 1)
 			go func() {
 				a := newApp(deps)
@@ -224,11 +246,19 @@ func TestKeyEntryInterrupt(t *testing.T) {
 				}
 			}
 			waitUntil(t, "the prompt", func() bool { return strings.Contains(out.String(), tc.prompt) })
-			waitUntil(t, "the entry waits for signals", func() bool { return h.signal(tc.sig) })
+			// The entry first uses the raw mode, in which Ctrl-C is no
+			// signal, and then the mode of ReadPassword.
+			waitUntil(t, "the mode with no echo", func() bool {
+				now, err := term.GetState(fd)
+				return err == nil && !reflect.DeepEqual(now, before) && !reflect.DeepEqual(now, raw)
+			})
+			if !h.signal(tc.sig) {
+				t.Fatal("the entry does not wait for signals")
+			}
 			if code := <-done; code != tc.code {
 				t.Errorf("exit %d, want %d: %q", code, tc.code, out.String())
 			}
-			after, err := term.GetState(int(tty.Fd()))
+			after, err := term.GetState(fd)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -237,6 +267,79 @@ func TestKeyEntryInterrupt(t *testing.T) {
 			}
 			if n := len(h.srv.RequestsTo("POST", "/v1/sandboxes")); n != 0 {
 				t.Errorf("%d create requests", n)
+			}
+		})
+	}
+}
+
+// TestAttachEncodedKeys runs an attach on a terminal that knows the kitty
+// keyboard protocol, with a program that turns another form of the keys on, as
+// Claude Code does. The detach keys come in the new form, and the other keys
+// get to the program.
+func TestAttachEncodedKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name, on           string
+		ctrlC, ctrlP, stop string
+	}{
+		{"kitty", "\x1b[>1u", "\x1b[99;5u", "\x1b[112;5u", "\x1b[113;5u"},
+		{"kitty with event types", "\x1b[>3u", "\x1b[99;5:1u\x1b[99;5:3u", "\x1b[112;5:1u\x1b[112;5:3u", "\x1b[113;5:1u"},
+		{"modifyOtherKeys", "\x1b[>4;2m", "\x1b[27;5;99~", "\x1b[27;5;112~", "\x1b[27;5;113~"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ptmx, tty, err := pty.Open()
+			if err != nil {
+				t.Skipf("no pseudo-terminal: %v", err)
+			}
+			defer func() {
+				_, _ = ptmx.WriteString("\n")
+				tty.Close()
+				ptmx.Close()
+			}()
+			out := &lockedBuffer{}
+			go func() { _, _ = io.Copy(out, ptmx) }()
+			h := newHarness(t)
+			h.srv.AddSandbox(api.Sandbox{Name: "box", Agent: "claude"})
+			input := &lockedBuffer{}
+			h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
+				_, _ = io.WriteString(x.Stdout, "\x1b[?u")
+				go func() { _, _ = io.Copy(input, x.Stdin) }()
+				waitUntil(t, "the answer of the terminal", func() bool { return input.String() == "\x1b[?0u" })
+				_, _ = io.WriteString(x.Stdout, tc.on+"ready")
+				<-x.Ctx.Done()
+				return 0
+			}
+			deps := h.deps()
+			deps.Stdin, deps.Stdout, deps.Stderr = tty, tty, tty
+			deps.Terminal = newFileTerminal(tty, tty)
+			done := make(chan int, 1)
+			go func() {
+				a := newApp(deps)
+				root := a.rootCmd()
+				root.SetArgs([]string{"attach", "box"})
+				done <- a.report(root.Execute())
+			}()
+			press := func(keys string) {
+				t.Helper()
+				if _, err := ptmx.WriteString(keys); err != nil {
+					t.Fatal(err)
+				}
+			}
+			waitUntil(t, "the question of the program", func() bool { return strings.Contains(out.String(), "\x1b[?u") })
+			press("\x1b[?0u")
+			waitUntil(t, "the output of the program", func() bool { return strings.Contains(out.String(), "ready") })
+			press(tc.ctrlC)
+			waitUntil(t, "Ctrl-C", func() bool { return strings.HasSuffix(input.String(), tc.ctrlC) })
+			press(tc.ctrlP)
+			press(tc.stop)
+			if code := <-done; code != 0 {
+				t.Errorf("exit %d", code)
+			}
+			if !strings.HasSuffix(input.String(), tc.ctrlC) {
+				t.Errorf("the program got the detach keys: %q", input.String())
+			}
+			waitUntil(t, "the message", func() bool { return strings.Contains(out.String(), "Detached from box.") })
+			if modes := openModes(out.String()); len(modes) != 0 {
+				t.Errorf("the terminal keeps the modes %v", modes)
 			}
 		})
 	}
