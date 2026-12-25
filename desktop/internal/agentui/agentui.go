@@ -134,10 +134,15 @@ func (c *Controller) handle(ev api.Event) {
 	case "notification":
 		c.show(name, ev.Data)
 	case "agent.state":
-		// A wait ends with any other state. The end of a task still shows
-		// when the agent then becomes idle by itself.
-		state, _ := ev.Data["state"].(string)
-		if old, ok := c.shown[name]; ok && string(old) != state && (old.Waiting() || state != string(agentstate.Idle)) {
+		// A wait ends with a state that is not a wait: the agent can tell
+		// the type of its wait later. The end of a task still shows when
+		// the agent then becomes idle by itself.
+		s, _ := ev.Data["state"].(string)
+		state := agentstate.State(s)
+		old, ok := c.shown[name]
+		switch {
+		case !ok || old == state || old.Waiting() && state.Waiting():
+		case old.Waiting() || state != agentstate.Idle:
 			c.remove(name)
 		}
 	case "sandbox.state":

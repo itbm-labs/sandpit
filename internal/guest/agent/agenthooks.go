@@ -96,6 +96,12 @@ func waitingHookCommand(event string) string {
 	return fmt.Sprintf("if [ -e %s ]; then %s hook %s; fi; exit 0", guestproto.AgentStateWaiting, guestproto.AgentStateCommand, event)
 }
 
+// hookTimeout is the time in seconds after which an agent program stops a
+// hook. The agent program then shows an error to the user, so the time is
+// long: on a host with much load, the start of the command needs some
+// seconds. The command itself does not wait longer than stateCmdWait.
+const hookTimeout = 30
+
 type jsonObject = map[string]any
 
 // claudeHooks returns the hooks in the format of Claude Code, which Codex
@@ -107,7 +113,7 @@ func claudeHooks(events []string, matchers map[string]string, extra jsonObject) 
 		if strings.HasPrefix(e, "PostToolUse") {
 			cmd = waitingHookCommand(e)
 		}
-		h := jsonObject{"type": "command", "command": cmd, "timeout": 5}
+		h := jsonObject{"type": "command", "command": cmd, "timeout": hookTimeout}
 		for k, v := range extra {
 			if strings.HasPrefix(e, "PostToolUse") {
 				h[k] = v
@@ -143,7 +149,7 @@ func hookAgents() []hookAgent {
 		if e == "AfterTool" {
 			cmd = waitingHookCommand(e)
 		}
-		gemini[e] = []any{jsonObject{"hooks": []any{jsonObject{"name": hookFileName, "type": "command", "command": cmd, "timeout": 5000}}}}
+		gemini[e] = []any{jsonObject{"hooks": []any{jsonObject{"name": hookFileName, "type": "command", "command": cmd, "timeout": hookTimeout * 1000}}}}
 	}
 
 	copilot := jsonObject{}
@@ -152,7 +158,7 @@ func hookAgents() []hookAgent {
 		if e == "PostToolUse" {
 			cmd = waitingHookCommand(e)
 		}
-		copilot[e] = []any{jsonObject{"type": "command", "bash": cmd, "timeoutSec": 5}}
+		copilot[e] = []any{jsonObject{"type": "command", "bash": cmd, "timeoutSec": hookTimeout}}
 	}
 
 	var kiro []any
@@ -162,7 +168,7 @@ func hookAgents() []hookAgent {
 			cmd = waitingHookCommand(e)
 		}
 		kiro = append(kiro, jsonObject{
-			"name": hookFileName + "-" + strings.ToLower(e), "trigger": e, "timeout": 5,
+			"name": hookFileName + "-" + strings.ToLower(e), "trigger": e, "timeout": hookTimeout,
 			"action": jsonObject{"type": "command", "command": cmd},
 		})
 	}

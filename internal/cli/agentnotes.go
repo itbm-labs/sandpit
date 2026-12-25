@@ -205,8 +205,11 @@ func (n *agentNotes) event(ev api.Event) {
 	switch ev.Type {
 	case "agent.state":
 		// The agent goes on, so its next notification is a new one. An
-		// agent that becomes idle after its task says nothing new.
-		if s, _ := ev.Data["state"].(string); s != string(agentstate.Idle) {
+		// agent that becomes idle after its task says nothing new. An
+		// agent that tells the type of its wait later still waits.
+		s, _ := ev.Data["state"].(string)
+		previous, _ := ev.Data["previous"].(string)
+		if s != string(agentstate.Idle) && !(agentstate.State(s).Waiting() && agentstate.State(previous).Waiting()) {
 			n.told = false
 		}
 	case "notification":

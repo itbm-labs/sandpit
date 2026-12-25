@@ -235,6 +235,9 @@ func (n *Notifier) look(ctx context.Context, name string, b *box, now time.Time)
 	}
 	first := !b.seen
 	b.seen = true
+	if b.shown.State.Waiting() && st.State.Waiting() && sameNumber(b.shown, st) {
+		b.shown = st // the agent told the type of the wait later
+	}
 	if b.shown.Seq != 0 && !same(b.shown, st) && (b.shown.State.Waiting() || st.State != agentstate.Idle) {
 		// The user came back. The end of a task still shows when the
 		// agent then becomes idle by itself.
@@ -253,8 +256,11 @@ func (n *Notifier) look(ctx context.Context, name string, b *box, now time.Time)
 }
 
 // same tells if a and b are the same occurrence of a state.
-func same(a, b agentstate.Status) bool {
-	return a.State == b.State && a.Seq == b.Seq && a.Since.Sub(b.Since).Abs() < sameState
+func same(a, b agentstate.Status) bool { return a.State == b.State && sameNumber(a, b) }
+
+// sameNumber is same for a state that can have another type now.
+func sameNumber(a, b agentstate.Status) bool {
+	return a.Seq == b.Seq && a.Since.Sub(b.Since).Abs() < sameState
 }
 
 // isNew tells if st came after last. The numbers start again when the

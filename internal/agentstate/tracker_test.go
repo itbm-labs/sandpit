@@ -128,6 +128,59 @@ func TestTrackerNextQuestion(t *testing.T) {
 	}
 }
 
+// TestTrackerUnsureWait: Claude Code tells first only that it waits, and
+// some seconds later that it waits for a permission.
+func TestTrackerUnsureWait(t *testing.T) {
+	s := newSim(t, false).event(EventStart).event(EventPrompt)
+	s.report(Report{Event: EventPermission, Key: "a1"}).report(Report{Event: EventTool, Key: "a1"})
+	s.report(Report{Event: EventQuestion, Message: "Needs your choice", Late: true, Unsure: true})
+	s.want(WaitingInput, SourceHook, false).message("Needs your choice")
+	first := s.tr.Status()
+	s.wait(6 * time.Second).report(Report{Event: EventPermission, Message: "Claude needs your permission", Late: true})
+	s.want(WaitingPermission, SourceHook, false).message("Needs your choice")
+	if got := s.tr.Status(); got.Seq != first.Seq || !got.Since.Equal(first.Since) {
+		t.Errorf("the correction made a new wait: %+v, want the number and the time of %+v", got, first)
+	}
+	// The report has no key, so the end of each tool call ends the wait.
+	s.report(Report{Event: EventTool, Key: "c3"}).want(Working, SourceHook, false)
+}
+
+// TestTrackerQueue: the user gives the agent more tasks while it works.
+// Claude Code tells the start of a task when the user writes it, and not
+// when it begins.
+func TestTrackerQueue(t *testing.T) {
+	s := newSim(t, false).event(EventStart).event(EventPrompt).works(time.Second).event(EventPrompt)
+	working := s.tr.Status()
+	s.works(time.Second).report(Report{Event: EventStop, Message: "One."}).want(Working, SourceHook, false)
+	s.works(time.Minute).want(Working, SourceHook, false)
+	if got := s.tr.Status(); got != working {
+		t.Errorf("the state is %+v, want %+v", got, working)
+	}
+	s.report(Report{Event: EventStop, Message: "Two."}).want(Finished, SourceHook, false).message("Two.")
+
+	// The agent did both tasks in one turn.
+	s.event(EventPrompt).event(EventPrompt).works(time.Second)
+	s.report(Report{Event: EventStop, Message: "Both."}).want(Working, SourceHook, false)
+	s.wait(3*time.Second).want(Finished, SourceHook, false).message("Both.")
+	s.wait(time.Hour).want(Finished, SourceHook, false)
+
+	// The program ends directly after the turn.
+	for _, end := range []func(){
+		func() { s.event(EventEnd) },
+		func() { s.event(EventIdle) },
+		func() { s.tr.Exit(0, s.now) },
+	} {
+		s.event(EventPrompt).event(EventPrompt).report(Report{Event: EventStop, Message: "Last."})
+		end()
+		s.want(Finished, SourceHook, false).message("Last.")
+	}
+
+	// A question in the next task.
+	s = newSim(t, false).event(EventStart).event(EventPrompt).event(EventPrompt).event(EventStop)
+	s.report(Report{Event: EventQuestion, Message: "Which one?"}).want(WaitingInput, SourceHook, false)
+	s.event(EventAnswer).event(EventStop).want(Finished, SourceHook, false)
+}
+
 // TestTrackerParallelTools: the end of another tool call does not end the
 // wait.
 func TestTrackerParallelTools(t *testing.T) {

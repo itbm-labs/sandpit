@@ -197,6 +197,16 @@ type slowReader struct{}
 
 func (slowReader) Read([]byte) (int, error) { select {} }
 
+// letterReader gives the letter a without an end.
+type letterReader struct{}
+
+func (letterReader) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = 'a'
+	}
+	return len(p), nil
+}
+
 func TestHookPayloadLimits(t *testing.T) {
 	start := time.Now()
 	if b := readHookPayload(slowReader{}, 50*time.Millisecond); b != nil {
@@ -205,7 +215,12 @@ func TestHookPayloadLimits(t *testing.T) {
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("the read took %v", d)
 	}
-	big := io.LimitReader(zeroReader{}, agentstate.MaxHookPayload+100)
+	// The agent program writes the JSON and leaves the input open.
+	open := io.MultiReader(strings.NewReader(`{"tool_name":"Bash"}`), slowReader{})
+	if b := readHookPayload(open, 30*time.Second); string(b) != `{"tool_name":"Bash"}` {
+		t.Errorf("got %q from an open input", b)
+	}
+	big := io.MultiReader(strings.NewReader(`{"a":"`), io.LimitReader(letterReader{}, agentstate.MaxHookPayload), strings.NewReader(`"}`))
 	if b := readHookPayload(big, 30*time.Second); b != nil {
 		t.Errorf("got %d bytes of a payload that is too large", len(b))
 	}

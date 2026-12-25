@@ -61,8 +61,12 @@ type Report struct {
 	// EventTool. The end of another tool call does not end a wait.
 	Key string `json:"key,omitempty"`
 	// Late tells that the agent program sent the event some seconds after
-	// the wait started. A late event never changes the type of a wait.
+	// the wait started. A late event does not change the type of a wait
+	// that is sure.
 	Late bool `json:"late,omitempty"`
+	// Unsure tells that the agent program waits, but did not tell the type
+	// of the wait. A late EventPermission can correct it.
+	Unsure bool `json:"unsure,omitempty"`
 	// At is the monotonic time of the guest when the hook started, in
 	// nanoseconds. The guest agent ignores a report that is older than
 	// the last one. 0 means that the time is not known.
@@ -209,8 +213,15 @@ func parseNotification(p hookPayload) (Report, bool) {
 	switch p.NotificationType {
 	case "permission_prompt", "ToolPermission":
 		r.Event = EventPermission
-	case "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input", "quota_auto_resume_stale":
+	case "elicitation_dialog", "elicitation_url_dialog", "quota_auto_resume_stale":
 		r.Event = EventQuestion
+	case "agent_needs_input":
+		// Claude Code sends it for its other dialogs. Some of them ask for
+		// a permission, and it has no PermissionRequest hook for them.
+		r.Event, r.Unsure = EventQuestion, true
+		if s, sure := classify(r.Message); sure && s == WaitingPermission {
+			r.Event, r.Unsure = EventPermission, false
+		}
 	case "elicitation_complete", "elicitation_response":
 		return Report{Event: EventAnswer}, true
 	case "idle_prompt":

@@ -29,6 +29,10 @@ const (
 	// interruptMax is the longest time between Esc or Ctrl-C and the end
 	// of the task.
 	interruptMax = 30 * time.Second
+	// queueTime: the user gave the agent another task while it worked. When
+	// the agent does nothing for this time after the end of a task, it has
+	// no more tasks.
+	queueTime = 2500 * time.Millisecond
 	// activeTime: when the agent writes the whole time for this time, it
 	// works, also when it told that it finished.
 	activeTime = 5 * time.Second
@@ -78,6 +82,10 @@ type Tracker struct {
 	lastAt int64
 	// waitKey is the tool call that the agent waits for.
 	waitKey string
+	// unsure is set while the type of the wait is not sure.
+	unsure bool
+	// queued is set when the agent got another task while it worked.
+	queued bool
 
 	// fallback is the state that comes back when the agent shows no
 	// activity until fallbackAfter passed. The current state is then a
@@ -163,6 +171,12 @@ func (t *Tracker) Report(r Report, now time.Time) {
 	if hidden {
 		st = t.fallback.State
 	}
+	queued := t.queued
+	switch r.Event {
+	case EventTool, EventAnswer, EventPermission, EventQuestion:
+	default:
+		t.queued = r.Event == EventPrompt && (queued || st.Waiting() || st == Working && !t.st.Guess)
+	}
 	switch r.Event {
 	case EventStart:
 		t.set(Idle, SourceHook, false, "", now)
@@ -187,6 +201,10 @@ func (t *Tracker) Report(r Report, now time.Time) {
 			t.st, t.fallback, t.answered = *t.fallback, nil, false
 		}
 		if r.Late && t.st.State.Waiting() {
+			if t.unsure && r.Event == EventPermission {
+				// The same wait: the user needs no second notification.
+				t.st.State, t.unsure = WaitingPermission, false
+			}
 			return
 		}
 		if t.st.State == WaitingPermission && s == WaitingInput && r.Message == "" {
@@ -195,11 +213,16 @@ func (t *Tracker) Report(r Report, now time.Time) {
 		if (t.st.State == Finished || t.st.State == Failed) && r.Message == "" && now.Sub(t.st.Since) < promptTime {
 			return
 		}
-		if !r.Late {
-			t.waitKey = r.Key
-		}
+		t.waitKey, t.unsure = r.Key, r.Unsure
 		t.set(s, SourceHook, false, r.Message, now)
 	case EventStop:
+		if queued && t.st.State == Working {
+			// The agent can start the next task at once, with no report.
+			back := Status{State: Finished, Source: SourceHook, Message: r.Message}
+			t.set(Working, SourceHook, false, "", now)
+			t.fallback, t.fallbackFrom, t.fallbackAfter, t.fallbackEnd = &back, now, queueTime, time.Time{}
+			return
+		}
 		t.st.Message = ""
 		t.again(Finished, now)
 		t.set(Finished, SourceHook, false, r.Message, now)
@@ -210,14 +233,35 @@ func (t *Tracker) Report(r Report, now time.Time) {
 	case EventInterrupt:
 		t.set(Idle, SourceHook, false, "", now)
 	case EventIdle:
+		t.stop(now)
 		if t.st.State != Finished && t.st.State != Failed {
 			t.set(Idle, SourceHook, false, "", now)
 		}
 	case EventEnd:
+		t.stop(now)
 		if t.st.State != Finished && t.st.State != Failed {
 			t.set(Idle, SourceHook, false, "", now)
 		}
 	}
+}
+
+// stop ends the wait for more work of an agent that told the end of its
+// task.
+func (t *Tracker) stop(now time.Time) {
+	if t.fallback != nil && (t.fallback.State == Finished || t.fallback.State == Failed) {
+		t.goBack(now)
+	}
+}
+
+// goBack makes the fallback the state.
+func (t *Tracker) goBack(now time.Time) {
+	back := *t.fallback
+	t.fallback, t.answered = nil, false
+	if back.Seq == 0 {
+		t.set(back.State, back.Source, back.Guess, back.Message, now)
+		return
+	}
+	t.st = back
 }
 
 // again makes a new occurrence of the state s when the agent finished a
@@ -392,6 +436,7 @@ func (t *Tracker) Exit(code int, now time.Time) {
 	if t.ended {
 		return
 	}
+	t.stop(now)
 	t.ended = true
 	quit := !t.lastInterrupt.IsZero() && now.Sub(t.lastInterrupt) < quitTime
 	if code == 0 || t.shell || quit {
@@ -460,17 +505,12 @@ func (t *Tracker) Tick(now time.Time) {
 		t.setNote(n, now)
 	case t.fallback != nil:
 		was, back := t.st, *t.fallback
-		expired := !t.fallbackEnd.IsZero() && now.After(t.fallbackEnd)
-		t.fallback, t.answered = nil, false
-		if expired {
+		if !t.fallbackEnd.IsZero() && now.After(t.fallbackEnd) {
+			t.fallback, t.answered = nil, false
 			return
 		}
-		if back.Seq == 0 {
-			t.set(back.State, back.Source, back.Guess, back.Message, now)
-			return
-		}
-		t.st = back
-		if !t.hooks && !back.State.Waiting() {
+		t.goBack(now)
+		if back.Seq != 0 && !t.hooks && !back.State.Waiting() {
 			// A slow program can start its output later.
 			t.silenced = &was
 		}

@@ -196,6 +196,22 @@ func TestOneNotificationForEachWait(t *testing.T) {
 	})
 }
 
+// The agent tells some seconds later that it waits for a permission: this is
+// the same wait.
+func TestWaitGetsItsType(t *testing.T) {
+	run(t, func(w *world) {
+		since := time.Now()
+		w.state("box", 1, agentstate.WaitingInput, "Needs your choice")
+		w.wait(6 * time.Second)
+		w.want([]string{"box waits for your answer: Needs your choice"}, "agent.box")
+		w.stateSince("box", 1, agentstate.WaitingPermission, "Needs your choice", since)
+		w.wait(time.Minute)
+		w.want(nil, "agent.box")
+		w.state("box", 2, agentstate.Working, "")
+		w.want(nil)
+	})
+}
+
 // An agent that goes on by itself disturbs nobody.
 func TestShortWait(t *testing.T) {
 	run(t, func(w *world) {

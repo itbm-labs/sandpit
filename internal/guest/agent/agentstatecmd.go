@@ -25,8 +25,9 @@ import (
 // A script of the user can run it as "sandpit-agent-state STATE [MESSAGE]".
 
 // stateCmdWait is the longest time of the command, because an agent program
-// waits for most hooks.
-const stateCmdWait = 2 * time.Second
+// waits for most hooks. It is much longer than the command needs, except on
+// a host with much load.
+const stateCmdWait = 10 * time.Second
 
 // stateCmdName is the program name of the command.
 var stateCmdName = filepath.Base(guestproto.AgentStateCommand)
@@ -129,13 +130,14 @@ func runStateCmd(o stateCmdOptions, args []string) int {
 }
 
 // readHookPayload reads the JSON of a hook. An agent program can leave the
-// input open, so the time is limited. A payload that is too large or late
-// gives nil: the event alone still tells the state.
+// input open, so readHookPayload stops at the end of the JSON value, and the
+// time is limited. A payload that is too large or late gives nil: the event
+// alone still tells the state.
 func readHookPayload(r io.Reader, wait time.Duration) []byte {
 	ch := make(chan []byte, 1)
 	go func() {
-		b, err := io.ReadAll(io.LimitReader(r, agentstate.MaxHookPayload+1))
-		if err != nil || len(b) > agentstate.MaxHookPayload {
+		var b json.RawMessage
+		if err := json.NewDecoder(io.LimitReader(r, agentstate.MaxHookPayload)).Decode(&b); err != nil {
 			b = nil
 			// The agent program can fail when nobody reads its data.
 			_, _ = io.Copy(io.Discard, r)

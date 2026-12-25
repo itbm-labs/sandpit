@@ -75,6 +75,7 @@ func TestShow(t *testing.T) {
 	// The user answered.
 	c.handle(state("box", "waiting-permission"))
 	c.handle(state("other", "working"))
+	c.handle(state("box", "waiting-input"))
 	if _, shown := n.count(); shown != 1 {
 		t.Errorf("%d notifications show, want 1", shown)
 	}

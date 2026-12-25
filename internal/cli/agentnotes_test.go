@@ -71,6 +71,15 @@ func TestAgentNoteOnce(t *testing.T) {
 	if out.String() != "" {
 		t.Errorf("the desktop told it, and the terminal got %q", out.String())
 	}
+	// The agent tells the type of the same wait later.
+	later := stateEvent(api.AgentStateWaitingPermission)
+	later.Data["previous"] = "waiting-input"
+	n.event(later)
+	n.say(t, "\x1b]9;Claude needs your permission\a")
+	time.Sleep(60 * time.Millisecond)
+	if out.String() != "" {
+		t.Errorf("the terminal got a second notification %q", out.String())
+	}
 
 	// The agent goes on, and asks again. Now only the terminal tells it.
 	n.event(stateEvent(api.AgentStateWorking))

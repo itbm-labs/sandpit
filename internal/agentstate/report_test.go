@@ -52,6 +52,8 @@ func TestParseHook(t *testing.T) {
 		{"other tool", "PreToolUse", `{"tool_name":"Bash"}`, "", "", false},
 		{"late permission", "Notification", `{"notification_type":"permission_prompt","message":"Claude needs your permission"}`, EventPermission, "Claude needs your permission", true},
 		{"permission of Gemini", "Notification", `{"notification_type":"ToolPermission","message":"Tool wants to run"}`, EventPermission, "Tool wants to run", true},
+		{"dialog", "Notification", `{"notification_type":"agent_needs_input","message":"Auto mode can't check actions and needs your choice"}`, EventQuestion, "Auto mode can't check actions and needs your choice", true},
+		{"dialog for a permission", "Notification", `{"notification_type":"agent_needs_input","message":"A message needs your approval"}`, EventPermission, "A message needs your approval", true},
 		{"idle", "Notification", `{"notification_type":"idle_prompt","message":"Claude is waiting for your input"}`, EventIdle, "", false},
 		{"other notification", "Notification", `{"notification_type":"auth_success"}`, "", "", false},
 		{"notification with no type", "Notification", `{"message":"Hi"}`, "", "", false},
