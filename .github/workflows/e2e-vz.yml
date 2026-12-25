@@ -28,13 +28,15 @@ name: E2E (vz)
 
 on:
   push:
-    branches: [main, claude/macos-vz-ci]
+    branches: [main]
     paths:
       - "go.mod"
       - "cmd/**"
       - "internal/**"
       - "!internal/**/*_linux*.go"
       - "!internal/**/*_windows*.go"
+      # The guest programs run on Linux on each host.
+      - "internal/guest/**"
       - "packaging/guest/**"
       - "packaging/macos/**"
       - "test/e2e/**"
