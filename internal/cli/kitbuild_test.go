@@ -573,7 +573,6 @@ func TestKitFolderInCreate(t *testing.T) {
 		want string
 	}{
 		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--kit", ",x=1"}, "bad --kit value 2"},
-		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--template", "ghcr.io/itbm-labs/sandpit/base:1"}, "--template does not work with --kit"},
 		{[]string{"create", "shell", "--name", "k3", "--no-start", "--kit", "./hello", "--kit-open-url-budget", "-1"}, "--kit-open-url-budget"},
 		{[]string{"recreate", "k1", "--kit", "./hello", "--kit-open-url-budget", "-1"}, "--kit-open-url-budget"},
 		{[]string{"kit", "inspect", "./hello", ",x=1"}, "bad kit value 2"},

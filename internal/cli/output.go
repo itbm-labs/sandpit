@@ -212,6 +212,14 @@ func join(p *[]string) string { return strings.Join(strs(p), ",") }
 
 func ptr[T any](v T) *T { return &v }
 
+// textPtr returns a pointer to s, or nil for "".
+func textPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
 // val returns the value of an optional field, or the zero value.
 func val[T any](p *T) T {
 	if p == nil {

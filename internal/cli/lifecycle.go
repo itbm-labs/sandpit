@@ -1244,6 +1244,9 @@ func (a *app) printSandboxDetails(sb *api.Sandbox, m *api.SandboxMcp) {
 			refs = append(refs, kitCell(r))
 		}
 		t.row("Kits:", strings.Join(refs, ", "))
+		if val(k.AgentBase) {
+			t.row("Kits add to:", "the agent "+clean(sb.Agent)+" ("+clean(orNone(str(k.AgentTemplate)))+")")
+		}
 		if k.Phase != nil && *k.Phase != "" {
 			t.row("Kit phase:", kitCell(string(*k.Phase)))
 		}

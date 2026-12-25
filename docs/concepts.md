@@ -513,8 +513,9 @@ A kit is an OCI image that describes a sandbox, or a part of a sandbox.
 The descriptor of a kit follows the Docker Sandbox Kit Specification.
 
 - A **workload kit** gives the image of the sandbox: its files, its
-  environment and its command. Each kit sandbox has one workload kit.
-- A **mixin kit** adds files and capability requests to the workload kit.
+  environment and its command.
+- A **mixin kit** adds files and capability requests to the workload kit,
+  or to a built-in agent such as `claude`.
 - A kit asks for **capabilities**, for example network rules, credentials,
   ports, volumes or host folders. The daemon applies only the capability
   types that it supports.
@@ -529,8 +530,8 @@ The descriptor of a kit follows the Docker Sandbox Kit Specification.
   the `prompt` verb in a kit sandbox.
 
 `sandpit run --kit REF` and `sandpit create --kit REF` make a sandbox from
-kits. A sandbox with kits has no template: the image comes from the
-workload kit. The kits are fixed when you make the sandbox.
+kits. The image comes from the workload kit. With no workload kit, it comes
+from the template of the agent. The kits are fixed when you make the sandbox.
 `sandpit recreate NAME` makes the sandbox again with other kits or with
 new versions of the kits. See [Kits](kits.md).
 

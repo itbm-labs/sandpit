@@ -389,15 +389,16 @@ and mode exists, the operation returns it.
 - `agent_config` gives the sandbox a read-only copy of the user's own
   instructions, skills and commands for the agent, or leaves them out. The
   default is the setting `agent_config`. It needs the `admin` scope. A
-  sandbox with kits, and an agent with no such files (`shell`), give
-  `400 invalid_argument`. See
+  sandbox with a workload kit, and an agent with no such files (`shell`),
+  give `400 invalid_argument`. See
   [Share your configuration of an agent](agents.md#share-your-configuration-of-an-agent).
 - `allow_sensitive_folders` accepts a home folder, or a folder with keys or
   logins. It needs the `admin` scope. See
   [Sensitive folders](workspaces.md#sensitive-folders).
 - `kits` lists at most 32 kits, the workload kit first. Each item has
-  `ref` and `args`, the arguments of the kit. A sandbox with kits cannot
-  have a `template`. `reject_capabilities` lists the optional capability
+  `ref` and `args`, the arguments of the kit. With no workload kit, the
+  kits add to the template of the agent, or to `template`. A sandbox with a
+  workload kit cannot have a `template`. `reject_capabilities` lists the optional capability
   types to turn off, for example `clipboard@1`. `kit_options` gives host
   values for some capability types, for example `ssh_agent_socket`. A
   kit option that is a host path needs the `admin` scope. See

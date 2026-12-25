@@ -690,6 +690,11 @@ credential, a host port or a Docker Engine. See [Kits](kits.md).
 - The daemon applies only the capability types that it supports. It
   refuses `usb-device@1` and `kvm@1` by name, with the reason
   `kit_capability_unsupported`.
+- Mixin kits on a built-in agent add to the template of the agent. The
+  network rules of the kits add to the preset, and a kit rule never opens a
+  host that the organisation policy denies. The image of the kits runs in
+  the same sandbox as the agent, so a kit can read the files and use the
+  login of the agent there. Trust such a kit as you trust the agent.
 - The selected requests of the kits give a permission surface: the hosts,
   the credentials, the ports, the host paths and the other services. A
   create with an entry that no grant covers waits for a kit approval.

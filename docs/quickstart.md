@@ -436,8 +436,11 @@ references of your own kits.
 
 - Other processes on the host can read the command line. Do not give a
   secret as an argument of a kit.
-- `--template` does not work with `--kit`. The image comes from the
-  workload kit.
+- To add mixin kits to a built-in agent, give no workload kit:
+  `sandpit run claude --kit REF`. See
+  [Add kits to an agent](kits.md#add-kits-to-an-agent).
+- `--template` does not work with a workload kit, because the image comes
+  from the workload kit.
 - To make kit sandboxes with no question, store a grant first with
   `sandpit kit grant REF...`. This needs the `admin` scope.
 - The kits are fixed when you make the sandbox. To use other kits, run

@@ -815,6 +815,21 @@ func TestCreateKits(t *testing.T) {
 	}
 	h.srv.Unlock()
 
+	// The template of the agent works with mixin kits.
+	h.mustRun(0, "create", "claude", "--name", "box3", "--template", "acme/tpl:1", "--kit", "acme/tools:1")
+	req = api.SandboxCreate{}
+	h.body("POST", "/v1/sandboxes", &req)
+	if req.Template == nil || *req.Template != "acme/tpl:1" || req.Kits == nil {
+		t.Errorf("request %+v", req)
+	}
+	// Inspect and grant send the agent of mixin kits.
+	h.run("kit", "inspect", "--agent", "claude", "acme/tools:1")
+	var ins api.KitInspectRequest
+	h.body("POST", "/v1/kits/inspect", &ins)
+	if ins.Agent == nil || *ins.Agent != "claude" {
+		t.Errorf("inspect request %+v", ins)
+	}
+
 	// With no kit option flag, the request has no kit options.
 	h.mustRun(0, "create", "claude", "--name", "box2", "--kit", "acme/kit:1")
 	req = api.SandboxCreate{}
@@ -835,7 +850,6 @@ func TestCreateKitUsage(t *testing.T) {
 	}{
 		{[]string{"--reject-capability", "volume@1"}, "need --kit"},
 		{[]string{"--kit-open-url-budget", "3"}, "need --kit"},
-		{[]string{"--template", "acme/tpl:1", "--kit", "acme/kit:1"}, "--template does not work with --kit"},
 		{[]string{"--kit", "acme/kit:1", "--kit-open-url-budget", "10001"}, "from 0 to 10000"},
 		{[]string{"--kit", "acme/kit:1", "--kit-open-url-budget", "-1"}, "from 0 to 10000"},
 		{[]string{"--kit", "acme/kit:1", "--kit-skills-host-mode", "rw"}, "unknown --kit-skills-host-mode"},

@@ -22,10 +22,11 @@ Sandbox Kit Specification v3. This version of Sandpit uses version
 There are two kinds of kit:
 
 - A **workload kit** gives the image of the sandbox: its root file system,
-  its environment and its command. Each kit sandbox has one workload kit,
-  and it is the first kit of the list.
+  its environment and its command. A set of kits has at most one workload
+  kit, and it is the first kit of the list.
 - A **mixin kit** adds to the workload kit, for example files or
-  capability requests.
+  capability requests. A mixin kit can also add to a built-in agent, such
+  as `claude`. See [Add kits to an agent](#add-kits-to-an-agent).
 
 A kit asks for **capabilities**. Each capability request has a type, for
 example `network-policy@2` or `credential@1`. The daemon applies only the
@@ -64,7 +65,7 @@ secret as an argument value on the command line.
 
 `sandpit run AGENT --kit REF` makes the sandbox and attaches to it. With no
 AGENT, `sandpit run --kit REF` uses the sandbox of the folder that has
-these kits. `--template` does not work with `--kit`, and
+these kits. `--template` does not work with a workload kit, and
 `--reject-capability` and the `--kit-*` flags need `--kit`. A relative
 path in an `oci-layout:` reference starts at the current folder.
 
@@ -97,10 +98,11 @@ op, err := c.CreateSandbox(ctx, api.SandboxCreate{
 
 A kit reference is a registry reference, or `oci-layout:/path[:tag]` for
 an OCI layout on the daemon host. An `oci-layout:` reference needs the
-`admin` scope. A sandbox with kits cannot also have a template: the image
-comes from the workload kit.
+`admin` scope. A sandbox with a workload kit cannot also have a template:
+the image comes from the workload kit.
 
-The permissions of a kit sandbox come only from the kit descriptors. The
+The permissions of a sandbox with a workload kit come only from the kit
+descriptors. The
 daemon does not use the `io.sandpit.agent.*` labels of a kit image, so a
 kit image cannot add network rules or credential services. The sandbox
 gets the default rules and services of its agent.
@@ -133,6 +135,61 @@ create with the name of a kit sandbox and other kits, other arguments,
 other `reject_capabilities` or other `kit_options` fails with the code
 `conflict`. To change the kits, recreate the sandbox (see
 [Recreate](#make-a-sandbox-again-recreate)).
+
+## Add kits to an agent
+
+You can add mixin kits to a built-in agent. Do not give a workload kit. The
+agent takes its place:
+
+```sh
+sandpit run claude --kit ./lint-kit --kit ghcr.io/acme/tools-kit:2
+```
+
+The sandbox uses the template of the agent, and the files of the kits come
+on top of it. To use other tools of your own, also give `--template`. That
+template must not come from a workload kit.
+
+The kits add to the agent, and take nothing away:
+
+- The agent keeps its login, its command, its default network rules and its
+  setup. `kit.start` hooks of the kits run before the agent starts.
+- The network rules of a kit add to the network preset of the sandbox. In a
+  sandbox with a workload kit, the rules of the kits replace the preset.
+- A skill of a kit (`agent-skill@1`) goes in the skills folder of the agent,
+  for example `~/.claude/skills`.
+- The template of the agent keeps its Docker Engine. A kit with `dockerd@1`
+  or `privileged@1` gives the options of the engine.
+
+The permissions work as for each other kit. Sandpit shows them one time,
+and stores the answer as a grant with the digest of each kit. When a new
+version of a kit asks for more, Sandpit asks again. See
+[Permissions](#permissions-grants-and-approvals).
+
+The agent has a name in the set of kits: `sandpit.invalid/agent/NAME:base`.
+The lock file and the API of the kit state show it. You cannot give this
+reference to `--kit`. The composition sees the agent as a kit that provides
+`NAME` with the version of the agent. So a mixin kit that requires `claude`
+works with `sandpit run claude`.
+
+To see the permissions, or to store a grant before the create, give the
+agent:
+
+```sh
+sandpit kit inspect --agent claude ghcr.io/acme/tools-kit:2
+sandpit kit grant --agent claude ghcr.io/acme/tools-kit:2
+```
+
+A project can name the kits in its `sandpit.yaml`. See
+[Kits of an entry](environment-files.md#kits-of-an-entry).
+
+Limits:
+
+- Each kit is an image with a full descriptor, for the same architecture as
+  the template of the agent.
+- The composition finds a file that two kits have. It does not compare the
+  files of a kit with the files of the agent template: the kit wins.
+- `sandpit recreate NAME --kit REF` can change the mixin kits. It cannot
+  change from an agent to a workload kit, or back. Make a new sandbox.
 
 ## Build a kit from a folder
 
