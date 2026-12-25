@@ -673,6 +673,7 @@ These are the sensitive items:
 | --- | --- |
 | `io.sandpit.env.file` | The absolute path of the file. |
 | `io.sandpit.env.key` | The key of the entry. |
+| `io.sandpit.env.vars` | The version of `env`: 4 hex digits of its digest. |
 | `io.sandpit.env.setup` | How many setup lines ran, for an entry with setup lines. |
 
 `sandpit inspect --format json NAME` shows them. `env up` and `env down`
@@ -712,19 +713,21 @@ Warning: web: drift: shadows is none in the sandbox, and node_modules in the fil
 
 These fields can drift: `name` (for a sandbox found by its labels),
 `agent`, `mode`, `workspace`, `template`, `kits`, `devcontainer`, `backend`,
-`resources.cpus`, `resources.memory`, `resources.disk`, `mounts`, `shadows`,
-`agent_args`, `ssh_agent.enabled`, `ssh_agent.keys`, `ssh_agent.confirm`,
-`display`, `model` and `ask`. The backend `microvm` matches each microVM
+`env`, `resources.cpus`, `resources.memory`, `resources.disk`, `mounts`,
+`shadows`, `agent_args`, `ssh_agent.enabled`, `ssh_agent.keys`,
+`ssh_agent.confirm`, `display`, `model` and `ask`. The backend `microvm` matches each microVM
 backend, and `auto` matches all backends. Extra mounts of the sandbox are not
 drift. `model` and `ask` drift only when the file has the key. For a pattern
 in `shadows`, `env up` compares only the paths that the sandbox has. It does
 not look for new files that match the pattern.
 
-The API does not show `env`, so `env up` does not find a change of it. The
-prefix of a custom secret is not compared either. The places of a custom
-secret are compared only when the file has `in`. For `kits`, `env up` compares
-the references, not the `args` and not the content of a kit folder.
-Recreate the sandbox to apply such a change.
+The API does not show `env`. `env up` compares its version in the label
+`io.sandpit.env.vars`, so the warning about a change of it names no
+variable and no value. A sandbox of an earlier version has no such label, so
+there `env up` does not find the change. The prefix of a custom secret is not
+compared. The places of a custom secret are compared only when the file has
+`in`. For `kits`, `env up` compares the references, not the `args` and not the
+content of a kit folder. Recreate the sandbox to apply such a change.
 
 With `--recreate`, `env up` asks for each sandbox with drift. Then it
 removes the sandbox and creates it again, and runs the setup lines. The

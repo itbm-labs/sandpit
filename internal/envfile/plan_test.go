@@ -411,6 +411,54 @@ sandboxes:
 	}
 }
 
+// TestPlanDriftEnv checks that a changed env is drift, with no variable and
+// no value in the text, and that a sandbox with no label of its env has no
+// such drift.
+func TestPlanDriftEnv(t *testing.T) {
+	e := newTestEnv(t)
+	load := func(env string) *File {
+		return e.load(t, "version: 1\nsandboxes:\n  web:\n    agent: claude\n"+env)
+	}
+	f := load("    env: {A: one, B: two}\n")
+	req, err := f.request(f.Lookup("web"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (*req.Labels)[LabelVars]; len(got) != 4 {
+		t.Errorf("label %q", got)
+	}
+	sb := api.Sandbox{Name: "claude-web", Agent: "claude", Workspace: ptr(e.dir), Mode: api.Direct, Labels: req.Labels}
+	e.srv.AddSandbox(sb)
+	for _, tt := range []struct {
+		env   string
+		drift bool
+	}{
+		{"    env: {B: two, A: one}\n", false},
+		{"    env: {A: one, B: secret-three}\n", true},
+		{"    env: {A: one}\n", true},
+		{"", true},
+	} {
+		it := e.plan(t, load(tt.env)).Item("web")
+		if got := len(it.Drift) == 1 && it.Drift[0].Field == "env"; got != tt.drift || !tt.drift && len(it.Drift) > 0 {
+			t.Errorf("%q: drift %+v", tt.env, it.Drift)
+		}
+		for _, d := range it.Drift {
+			if s := d.String(); strings.Contains(s, "three") || strings.Contains(s, "one") {
+				t.Errorf("the drift shows a value: %s", s)
+			}
+		}
+	}
+
+	// A sandbox of an earlier version.
+	e = newTestEnv(t)
+	f = load("    env: {A: one}\n")
+	sb.Workspace, sb.Labels = ptr(e.dir), labels(f, "web")
+	e.srv.AddSandbox(sb)
+	if it := e.plan(t, f).Item("web"); len(it.Drift) != 0 {
+		t.Errorf("no label: drift %+v", it.Drift)
+	}
+}
+
 func TestSameShadows(t *testing.T) {
 	const ws = "/home/me/app"
 	for _, tc := range []struct {

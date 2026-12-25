@@ -461,6 +461,12 @@ func planItem(ctx context.Context, c *client.Client, f *File, s *Spec, real []st
 			it.Drift = append(it.Drift, Drift{Field: "devcontainer", File: "version " + DevcontainerLabel(s.Dev), Sandbox: strings.TrimSpace("version " + defaultString(cleanText(have, 32), "none"))})
 		}
 	}
+	if sb.Labels != nil {
+		// A sandbox of an earlier version has no label.
+		if have := (*sb.Labels)[LabelVars]; have != "" && have != varsLabel(s.Env) {
+			it.Drift = append(it.Drift, Drift{Field: "env", File: "version " + varsLabel(s.Env), Sandbox: "version " + cleanText(have, 32)})
+		}
+	}
 	if updates {
 		it.planSetup()
 	}
@@ -565,6 +571,19 @@ func resolvePath(dir, p string) string {
 	return filepath.Join(dir, p)
 }
 
+// varsLabel returns the value of LabelVars for the variables env. The
+// daemon does not show the variables of a sandbox, so the label has only 16
+// bits of their digest: enough to see a change, and too few to confirm a
+// guess of a value.
+func varsLabel(env map[string]string) string {
+	b, _ := json.Marshal(env) // sorts the names
+	if len(env) == 0 {
+		b = nil
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:2])
+}
+
 // printableLabel tells if s is a valid label value for the daemon.
 func printableLabel(s string) bool {
 	if len(s) > maxLabelValue || !utf8.ValidString(s) {
@@ -586,7 +605,7 @@ func (f *File) request(s *Spec) (api.SandboxCreate, error) {
 	if !printableLabel(f.Path) {
 		return req, &Error{File: f.Path, Msg: fmt.Sprintf("the path of the file must be printable text of at most %d bytes, because it becomes the label %s", maxLabelValue, LabelFile)}
 	}
-	req.Labels = &map[string]string{LabelFile: f.Path, LabelKey: s.Key}
+	req.Labels = &map[string]string{LabelFile: f.Path, LabelKey: s.Key, LabelVars: varsLabel(s.Env)}
 	if s.Name != "" {
 		req.Name = ptr(s.Name)
 	}

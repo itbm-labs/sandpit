@@ -184,6 +184,8 @@ const (
 	LabelFile = "io.sandpit.env.file"
 	// LabelKey holds the key of the entry in the file.
 	LabelKey = "io.sandpit.env.key"
+	// LabelVars holds the version of the env of the entry (varsLabel).
+	LabelVars = "io.sandpit.env.vars"
 )
 
 // File is a loaded environment file.
