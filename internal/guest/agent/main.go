@@ -14,6 +14,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -115,6 +116,9 @@ type agent struct {
 	kit kitRuntime
 	// limited holds the features that work only in part in this guest.
 	limited limitedSet
+	// state is the state of the agent session (agentstate.go), or nil.
+	// A boot step sets it.
+	state atomic.Pointer[stateWatch]
 	// display is the display supervisor (display.go), or nil. displayMu
 	// guards it.
 	displayMu sync.Mutex
@@ -321,6 +325,7 @@ func (a *agent) boot() {
 	a.step("start the BROWSER shim", a.startBrowser)
 	a.step("make the xdg-open helper of open-url", a.bootKitOpenURL)
 	a.step("make the clipboard helpers of clipboard", a.bootKitClipboard)
+	a.step("prepare the state of the agent", a.bootAgentState)
 	a.step("make the kit folder", a.bootKitDir)
 	a.step("write the agent files", a.writeAgentFiles)
 	a.step("start the display", a.bootDisplay)
@@ -549,6 +554,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.reviewGet(req, st)
 	case guestproto.OpBrowserAccept:
 		a.browserAccept(req, st)
+	case guestproto.OpAgentState:
+		a.agentState(st)
 	case guestproto.OpAgentFiles:
 		a.agentFiles(req, st)
 	case guestproto.OpLayerExport:

@@ -41,6 +41,9 @@
 //   - OpBrowserAccept: as OpSSHAgentAccept, for the BROWSER shim (see
 //     browser.go). The guest writes one BrowserOpen frame, and the daemon
 //     answers with one BrowserResult frame.
+//   - OpAgentState: after an OK Response frame, the guest writes an
+//     AgentState frame for each change of the state of the agent session
+//     (see agentstate.go). The daemon keeps one such call open.
 //   - OpAgentFiles: the guest writes the agent files of Request.Files and
 //     answers with one Response frame.
 //   - OpLayerExport: only an export VM serves it (see layer.go). After an
@@ -283,6 +286,11 @@ type Config struct {
 	// Display turns on the virtual display of the sandbox (see
 	// display.go). Nil means no display.
 	Display *DisplayConfig `json:"display,omitempty"`
+	// AgentState turns on OpAgentState (see agentstate.go).
+	AgentState bool `json:"agent_state,omitempty"`
+	// AgentHooks makes the guest agent write the hook files of the agent
+	// programs for OpAgentState.
+	AgentHooks bool `json:"agent_hooks,omitempty"`
 }
 
 // Request is the first frame of a stream.

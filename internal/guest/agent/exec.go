@@ -117,9 +117,13 @@ func (m *execManager) start(req guestproto.Request) guestproto.Response {
 	}
 	m.seq++
 	s := newSession(req.ExecID, spec.tty, m.seq, m.a.log, m.a.reaper)
+	if isAgent {
+		s.watch = m.a.beginAgentState(&spec)
+	}
 	if err := s.spawn(spec); err != nil {
 		return errResp("start %s: %v", spec.argv[0], err)
 	}
+	s.watch.started(s.pid)
 	m.execs[req.ExecID] = s
 	m.pruneLocked()
 	m.a.log.printf("exec %s started: %s as %s, pid %d, tty %v", req.ExecID, filepath.Base(spec.argv[0]), spec.user, s.pid, spec.tty)
@@ -198,6 +202,7 @@ func (m *execManager) attach(id string, st net.Conn) {
 	if err := guestproto.WriteJSON(st, resp); err != nil {
 		return
 	}
+	s.watch.resized() // the program can write its screen for the client
 	sub := s.subscribe()
 	inDone := make(chan struct{})
 	inStop := make(chan struct{})
@@ -226,6 +231,10 @@ func (m *execManager) attach(id string, st net.Conn) {
 // stops new execs. It returns a channel for each exec that is closed when
 // it exits, and the process groups that got the signal.
 func (m *execManager) terminate() ([]<-chan struct{}, map[int]bool) {
+	if w := m.a.state.Load(); w != nil {
+		// The agent does not fail: the sandbox stops.
+		w.close()
+	}
 	m.mu.Lock()
 	m.closing = true
 	list := make([]*session, 0, len(m.execs))
@@ -412,6 +421,9 @@ type session struct {
 	seq    uint64
 	log    *logger
 	reaper *reaper
+	// watch finds the state of the agent session (agentstate.go). It is
+	// nil for another session.
+	watch *sessionWatch
 
 	mu       sync.Mutex
 	pid      int
@@ -611,6 +623,7 @@ func (s *session) pump(f *os.File, typ byte) {
 
 func (s *session) emit(typ byte, p []byte) {
 	c := outChunk{typ: typ, data: append([]byte(nil), p...)}
+	s.watch.output(p)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.ring.write(typ, p)
@@ -627,6 +640,7 @@ func (s *session) onExit(ws syscall.WaitStatus) {
 	close(s.exited)
 	s.mu.Unlock()
 	s.log.printf("exec %s (pid %d) exited with code %d", s.id, pid, code)
+	s.watch.exited(code)
 
 	drained := make(chan struct{})
 	go func() {
@@ -827,6 +841,7 @@ func (s *session) resize(rows, cols int) error {
 	if !s.tty {
 		return nil
 	}
+	s.watch.resized()
 	return setWinsize(s.ptmx, rows, cols)
 }
 
@@ -849,6 +864,7 @@ func (s *session) readInput(st net.Conn, sub *subscriber, stop <-chan struct{}) 
 		}
 		switch typ {
 		case guestproto.FrameStdin:
+			s.watch.typed(data)
 			s.writeStdin(data, stop)
 		case guestproto.FrameCloseStdin:
 			s.closeStdin(stop)
