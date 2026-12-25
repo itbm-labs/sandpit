@@ -173,7 +173,7 @@ The SSH agent check shows the socket that the daemon forwards to sandboxes,
 where the daemon found it, and the public keys of the agent. Give a
 fingerprint or a comment of a key to run or create with --ssh-key. The
 daemon does not read SSH_AUTH_SOCK. When the shell uses another agent,
-the hint tells you to set ssh_agent.socket in settings.yaml.
+the hint has the command that sets ssh_agent.socket.
 
 On a remote host (--host), the host checks are for the server, so doctor
 runs only the checks of the connection: the daemon, the versions of the
@@ -277,17 +277,20 @@ func (a *app) checkRunsc() check {
 		var nse *runscpath.NoSidecarError
 		switch {
 		case explicit != "":
-			c.Hint = "Correct runsc.path in settings.yaml, or remove it to use runsc from PATH, " + runscpath.LibDir + " or /usr/local/bin."
+			c.Hint = "Correct the setting: " + setRunscPath + ". To use runsc from PATH, " + runscpath.LibDir + " or /usr/local/bin, remove it: sandpit settings unset runsc.path"
 		case errors.As(err, &nse):
-			c.Hint = "Install the complete gVisor release (runsc and " + runscpath.SidecarDir + ") in one folder, or set runsc.path in settings.yaml."
+			c.Hint = "Install the complete gVisor release (runsc and " + runscpath.SidecarDir + ") in one folder, or select another runsc: " + setRunscPath
 		default:
 			c.Message = "gVisor (runsc) is not in PATH, " + runscpath.LibDir + " or /usr/local/bin"
-			c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or set runsc.path in settings.yaml."
+			c.Hint = "Install gVisor (https://gvisor.dev/docs/user_guide/install/), or give the path of runsc: " + setRunscPath
 		}
 		return c
 	}
 	return a.runscVersion(c, path)
 }
+
+// setRunscPath is the command that selects the runsc binary.
+const setRunscPath = "sandpit settings set runsc.path /PATH/TO/runsc"
 
 // settingsRunsc returns runsc.path from settings.yaml, if it is set.
 func (a *app) settingsRunsc() (string, bool) {
@@ -316,7 +319,7 @@ func (a *app) runscVersion(c check, path string) check {
 			msg += ": " + l
 		}
 		c.Status, c.Message = checkFail, "runsc at "+path+" does not run: "+msg
-		c.Hint = "Install the complete gVisor release again, or set runsc.path in settings.yaml."
+		c.Hint = "Install the complete gVisor release again, or select another runsc: " + setRunscPath
 		return c
 	}
 	c.Status, c.Message = checkOK, path+" ("+l+")"
@@ -504,7 +507,7 @@ func checkDefaultBackend(info *api.SystemInfo) (check, bool) {
 		return check{}, false
 	}
 	return check{Name: "default backend", Status: checkFail, Message: "the daemon has no backend " + clean(def) + " on this host",
-		Hint: "Set backend: auto in settings.yaml, or give a backend of the daemon to run and create with --backend."}, true
+		Hint: "Run: sandpit settings set backend auto. Or give a backend of the daemon to run and create with --backend."}, true
 }
 
 // checkMicroVMFiles returns the check of the files of an available libkrun
@@ -591,7 +594,7 @@ func checkOpenVMM(b api.BackendInfo) []check {
 		if ac != "on" {
 			jail.Status = checkInfo
 			jail.Message = "a restricted token and a job object restrict the helper of each sandbox. The AppContainer is off, so the helper has the file access of this user."
-			jail.Hint = "Set microvm.windows_appcontainer: true in settings.yaml when the openvmm backend works with it. Restart the daemon to apply the setting."
+			jail.Hint = "When the openvmm backend works with it, run: sandpit settings set microvm.windows_appcontainer true. The change applies at the next start of a sandbox."
 		}
 		out = append(out, jail)
 	}
@@ -827,7 +830,7 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 			case b.Name == backendOpenVMM:
 				bc.Hint = "Correct the problems. The daemon has no other backend on Windows."
 			case isMicroVM(b):
-				bc.Hint = "Correct the problems, or set backend: auto in settings.yaml to use another backend."
+				bc.Hint = "Correct the problems, or use another backend: sandpit settings set backend auto"
 			}
 		default:
 			bc.Status, bc.Message = checkInfo, "not available: "+str(b.Reason)
@@ -1087,10 +1090,10 @@ func checkMirror(m *api.MirrorInfo) check {
 		c.Hint = "Sandboxes pull images from the registries themselves. Look for the cause in the daemon log (sandpit daemon logs), then restart the daemon."
 	case !m.Enabled:
 		c.Status, c.Message = checkInfo, "off; "+mirrorCache(m)
-		c.Hint = "Set mirror.enabled: true in settings.yaml. New sandboxes then pull images through the mirror."
+		c.Hint = "Turn it on: sandpit settings set mirror.enabled true. A sandbox then pulls images through the mirror after its next start."
 	case m.MaxBytes <= 0:
 		c.Status, c.Message = checkInfo, "on at "+m.Url+"; no cache"
-		c.Hint = "The mirror gets each image from the registry again. Set mirror.max_size in settings.yaml to keep a cache."
+		c.Hint = "The mirror gets each image from the registry again. To keep a cache, run: sandpit settings set mirror.max_size 20GiB"
 	default:
 		c.Status, c.Message = checkOK, "on at "+m.Url+"; "+mirrorCache(m)
 	}

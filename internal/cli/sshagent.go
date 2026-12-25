@@ -175,6 +175,15 @@ func (a *app) discoverSSH(configured string) (sshagent.Socket, error) {
 	return sshagent.Discover(configured)
 }
 
+// setSSHSocket is the command that selects the socket of the SSH agent. An
+// empty path gives a command with an example path.
+func setSSHSocket(path string) string {
+	if path == "" {
+		path = "/PATH/TO/SOCKET"
+	}
+	return "sandpit settings set ssh_agent.socket " + shellWord(oneLine(path))
+}
+
 // settingsSSHSocket returns ssh_agent.socket from settings.yaml, or "".
 func (a *app) settingsSSHSocket() string {
 	p, err := a.d.Paths()
@@ -280,7 +289,7 @@ func (a *app) checkSSHAgent(ctx context.Context, daemon *api.SSHAgentInfo) check
 	shell := a.d.Getenv("SSH_AUTH_SOCK")
 	useShell := ""
 	if shell != "" {
-		useShell = " To forward the agent of this shell, set ssh_agent.socket in settings.yaml to " + oneLine(shell) + "."
+		useShell = " To forward the agent of this shell, run: " + setSSHSocket(shell)
 	}
 	switch {
 	case info.Available:
@@ -303,10 +312,10 @@ func (a *app) checkSSHAgent(ctx context.Context, daemon *api.SSHAgentInfo) check
 	case info.Socket != "":
 		// The socket passed the checks, but the agent does not answer.
 		c.Status, c.Message = checkWarn, oneLine(info.Error)
-		c.Hint = "Make sure that the SSH agent runs, or set ssh_agent.socket in settings.yaml to the socket of another agent."
+		c.Hint = "Make sure that the SSH agent runs, or select the socket of another agent: " + setSSHSocket("")
 	case configured != "":
 		c.Status, c.Message = checkWarn, oneLine(info.Error)
-		c.Hint = "Correct ssh_agent.socket in settings.yaml, or remove it to use the known sockets of SSH agents."
+		c.Hint = "Correct the setting ssh_agent.socket. Or remove it to use the known sockets of SSH agents: sandpit settings unset ssh_agent.socket."
 		if shell != "" && !a.sameSocket(shell, configured) {
 			c.Hint += useShell
 		}
@@ -326,7 +335,7 @@ func (a *app) sshNotFound(c check, info sshagent.Info, shell, useShell string) c
 		// XDG_RUNTIME_DIR.
 		c.Status = checkWarn
 		c.Message = "the daemon finds no usable SSH agent (" + oneLine(info.Error) + "), but doctor finds " + oneLine(sock.Path) + " from " + sshSourceText(sock.Source)
-		c.Hint = "The daemon and this shell see different folders. Set ssh_agent.socket in settings.yaml to " + oneLine(sock.Path) + "."
+		c.Hint = "The daemon and this shell see different folders. Run: " + setSSHSocket(sock.Path)
 		return c
 	}
 	var failed []string
@@ -341,7 +350,7 @@ func (a *app) sshNotFound(c check, info sshagent.Info, shell, useShell string) c
 	if len(failed) > 0 {
 		c.Status = checkWarn
 		c.Message = oneLine("found no usable SSH agent socket: " + strings.Join(failed, "; "))
-		c.Hint = "Correct the socket, or set ssh_agent.socket in settings.yaml to the socket of another agent." + useShell
+		c.Hint = "Correct the socket, or select the socket of another agent: " + setSSHSocket("") + "." + useShell
 		return c
 	}
 	c.Status = checkInfo
@@ -349,7 +358,7 @@ func (a *app) sshNotFound(c check, info sshagent.Info, shell, useShell string) c
 	if shell != "" {
 		c.Hint = "The daemon does not read SSH_AUTH_SOCK." + useShell
 	} else {
-		c.Hint = "Start an SSH agent, or set ssh_agent.socket in settings.yaml to the socket of your agent."
+		c.Hint = "Start an SSH agent, or give the socket of your agent: " + setSSHSocket("")
 	}
 	return c
 }

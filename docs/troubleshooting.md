@@ -573,7 +573,7 @@ of this file.
    ```
 
 2. Set the secret if it is missing, for example with
-   `sandpit secret set anthropic`. If the state is `rejected`, the server
+   `sandpit secret set anthropic`. If the state is `refused`, the server
    refused the value. Make a new key at the service, and set the secret
    again. To check a value, use `sandpit secret verify anthropic`. See
    [Check a secret](credentials.md#check-a-secret).
