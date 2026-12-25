@@ -275,7 +275,9 @@ The command does these steps:
    to see the patch. When your local branch has commits that the remote does not
    have, the pull request gets these commits too. A warning tells you. The
    comparison uses the state of the remote at your last `git fetch`.
-3. After your yes, it pushes the branch with your Git credentials.
+3. After your yes, it pushes the branch with your Git credentials. When you give
+   `--base`, it checks first that the remote has this branch. If not, it pushes
+   nothing.
 4. It opens the pull request with [`gh`](https://cli.github.com), when `gh` is
    installed and has a login for the host. Else, it prints the URL of the page
    for a new pull request on GitHub, GitLab or Bitbucket.
@@ -294,7 +296,7 @@ These options are useful:
 | --- | --- |
 | `--title`, `--body`, `--body-file` | Set the text of the pull request. The default comes from the commits. |
 | `--message` | Sets the message of the commit with the files that are not in a commit. |
-| `--base` | Sets the branch that gets the changes. |
+| `--base` | Sets the branch that gets the changes. The remote must have this branch. |
 | `--draft` | Opens the pull request as a draft. |
 | `--remote` | Selects the Git remote for the push, for example your fork. The URL of the remote must be HTTPS, SSH or an absolute path. |
 | `--committed` | Leaves out the files that are not in a commit. |

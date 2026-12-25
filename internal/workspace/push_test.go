@@ -89,6 +89,15 @@ func TestPush(t *testing.T) {
 	if got := git(t, bare, "rev-parse", "refs/heads/sandpit/x"); got != head+"\n" && got != head {
 		t.Errorf("remote branch %q, want %s", got, head)
 	}
+	git(t, bare, "update-ref", "refs/keep/refs/heads/next", head)
+	for branch, want := range map[string]bool{"sandpit/x": true, "x": false, "next": false} {
+		if has, err := s.HasRemoteBranch(ctx, bare, branch, &out); err != nil || has != want {
+			t.Errorf("the remote has the branch %s: %v, want %v: %v", branch, has, want, err)
+		}
+	}
+	if _, err := s.HasRemoteBranch(ctx, bare+"-gone", "x", &out); err == nil {
+		t.Error("a remote that does not exist gave an answer")
+	}
 	if _, err := os.Stat(mark); err == nil {
 		t.Error("the push ran a command of the repository")
 	}

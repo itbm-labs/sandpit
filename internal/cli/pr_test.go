@@ -49,6 +49,7 @@ func newPREnv(t *testing.T) *prEnv {
 	writeFileT(t, filepath.Join(e.repo, "a.txt"), "a\n", 0o644)
 	e.git(e.repo, "add", "-A")
 	e.git(e.repo, "commit", "-q", "-m", "first")
+	e.git(e.repo, "push", "-q", e.bare, "main", "main:next")
 	e.base = e.git(e.repo, "rev-parse", "HEAD")
 	e.git(e.repo, "checkout", "-q", "-b", "sandpit/box")
 	writeFileT(t, filepath.Join(e.repo, "b.txt"), "b\n", 0o644)
@@ -128,6 +129,38 @@ func TestPRWithGH(t *testing.T) {
 	if strings.Contains(e.calls(), "pr create") {
 		t.Error("pr made a second pull request")
 	}
+}
+
+// A base branch that the remote does not have stops the command before the
+// push. When the remote gives no answer, the push tells the cause.
+func TestPRBaseNotOnRemote(t *testing.T) {
+	e := newPREnv(t)
+	e.gh("[]")
+	e.mustRun(125, "pr", "box", "--yes", "--base", "develop")
+	wantTexts(t, "pr", e.errs(), "the remote origin has no branch develop", "Nothing was pushed", "--base")
+	if e.pushed() != "" || e.calls() != "" {
+		t.Errorf("pushed %q, gh calls %q", e.pushed(), e.calls())
+	}
+	// The pull request goes to the remote upstream.
+	e.git(e.repo, "remote", "add", "upstream", "https://github.com/up/app.git")
+	up := filepath.Join(filepath.Dir(e.bare), "up.git")
+	e.git(e.repo, "init", "-q", "--bare", up)
+	e.git(e.repo, "push", "-q", up, "main:trunk")
+	e.git(e.repo, "config", "--global", "url."+up+".insteadOf", "https://github.com/up/app.git")
+	e.mustRun(125, "pr", "box", "--yes", "--base", "next")
+	wantTexts(t, "pr", e.errs(), "the remote upstream has no branch next")
+	if e.pushed() != "" {
+		t.Error("the branch was pushed")
+	}
+	e.mustRun(0, "pr", "box", "--yes", "--base", "trunk")
+	if e.pushed() != e.tip {
+		t.Error("the branch was not pushed")
+	}
+	if err := os.RemoveAll(up); err != nil {
+		t.Fatal(err)
+	}
+	e.mustRun(0, "pr", "box", "--yes", "--base", "trunk")
+	wantTexts(t, "pr", e.errs(), "cannot check that the remote upstream has the branch trunk")
 }
 
 func TestPRQuestion(t *testing.T) {
