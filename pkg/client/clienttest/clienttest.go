@@ -167,7 +167,9 @@ type Server struct {
 	eventSubs    map[chan struct{}]struct{}
 	// showStreams is the result of NotificationStreams.
 	showStreams int
-	idSeq       int
+	// history holds the conversations of AddHistory.
+	history []fakeConversation
+	idSeq   int
 
 	srv *http.Server
 	ln  net.Listener

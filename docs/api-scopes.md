@@ -25,6 +25,11 @@ port on a loopback address only.
 | `getEvents` | GET | `/v1/events` | `read` |
 | `getExec` | GET | `/v1/execs/{id}` | `read` |
 | `attachExec` | GET | `/v1/execs/{id}/attach` | `run` |
+| `listHistory` | GET | `/v1/history` | `run` |
+| `removeHistory` | DELETE | `/v1/history/{id}` | `run` |
+| `getHistoryFiles` | GET | `/v1/history/{id}/files` | `run` |
+| `restoreHistory` | POST | `/v1/history/{id}/restore` | `run` |
+| `getHistoryTranscript` | GET | `/v1/history/{id}/transcript` | `run` |
 | `listKits` | GET | `/v1/kits` | `read` |
 | `listKitGrants` | GET | `/v1/kits/grants` | `read` |
 | `putKitGrant` | PUT | `/v1/kits/grants` | `admin` |

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"maps"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -76,6 +77,15 @@ func TestHistoryAtStopAndRemove(t *testing.T) {
 	list = te.m.History(history.Filter{Agent: "claude", Workspace: sb.Workspace})
 	if len(list) != 1 || list[0].Info.Messages != 2 {
 		t.Fatalf("history after a forced remove = %+v", list)
+	}
+	link := filepath.Join(filepath.Dir(ws), "link")
+	if err := os.Symlink(ws, link); err == nil {
+		if n := len(te.m.History(history.Filter{Workspace: link})); n != 1 {
+			t.Errorf("%d conversations for a link to the workspace", n)
+		}
+	}
+	if n := len(te.m.History(history.Filter{Workspace: filepath.Dir(ws)})); n != 0 {
+		t.Errorf("%d conversations for another folder", n)
 	}
 	id := list[0].ID
 	write, err := te.m.HistoryTranscript(id)

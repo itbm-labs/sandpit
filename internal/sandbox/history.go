@@ -5,10 +5,13 @@ import (
 	"errors"
 	"io"
 	"path"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/history"
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // The conversations of the agents on the host (package history).
@@ -113,6 +116,27 @@ func (m *manager) saveHistory(ctx context.Context, e *entry) string {
 		m.log.Info("kept the conversations of a sandbox", "sandbox", sb.Name, "changed", res.Entries)
 	}
 	return ""
+}
+
+func (m *manager) history(f history.Filter) []history.Entry {
+	ws := f.Workspace
+	f.Workspace = ""
+	list := m.hist.List(f)
+	if ws == "" {
+		return list
+	}
+	clean := filepath.Clean(ws)
+	real, _ := realpath.Eval(clean)
+	same := map[string]bool{clean: true}
+	return slices.DeleteFunc(list, func(e history.Entry) bool {
+		ok, known := same[e.Workspace]
+		if !known && e.Workspace != "" && real != "" {
+			r, err := realpath.Eval(e.Workspace)
+			ok = err == nil && r == real
+			same[e.Workspace] = ok
+		}
+		return !ok
+	})
 }
 
 func (m *manager) historyEntry(id string) (history.Entry, *Error) {
@@ -227,8 +251,8 @@ func (m *manager) guestHas(ctx context.Context, key, p string) (bool, error) {
 }
 
 // History returns the conversations that the daemon keeps, the last one
-// first.
-func (m *Manager) History(f history.Filter) []history.Entry { return m.impl.hist.List(f) }
+// first. A link to the workspace of a conversation selects it too.
+func (m *Manager) History(f history.Filter) []history.Entry { return m.impl.history(f) }
 
 // RemoveHistory removes a conversation from the host. id is the ID, or its
 // start.

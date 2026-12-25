@@ -91,6 +91,7 @@ tags:
   - name: remote
   - name: mcp
   - name: org
+  - name: history
 security:
   - {}
   - token: []
@@ -2323,6 +2324,116 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/DriverPluginList"}
         default: {$ref: "#/components/responses/Error"}
+  /v1/history:
+    get:
+      tags: [history]
+      operationId: listHistory
+      x-sandpit-scope: run
+      summary: List the conversations of the agents that the daemon keeps.
+      description: |
+        The daemon copies the conversations of an agent to the host before
+        a sandbox stops and before a forced remove. The list has the last
+        conversation first. The titles come from the sandboxes, so they are
+        untrusted text. A title can have the text of the user, so this
+        needs the scope `run`.
+      parameters:
+        - name: workspace
+          in: query
+          description: Show only the conversations of sandboxes for this absolute workspace path.
+          schema: {type: string}
+        - name: agent
+          in: query
+          description: Show only the conversations of this agent.
+          schema: {type: string}
+        - name: sandbox
+          in: query
+          description: Show only the conversations of the sandbox with this ID or name. The sandbox can be removed already.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The conversations.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/HistoryList"}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/history/{id}:
+    parameters:
+      - $ref: "#/components/parameters/HistoryID"
+    delete:
+      tags: [history]
+      operationId: removeHistory
+      x-sandpit-scope: run
+      summary: Remove a conversation from the host.
+      description: The conversation stays in its sandbox. The next stop of the sandbox copies it again.
+      responses:
+        "204":
+          description: The conversation is removed.
+        default: {$ref: "#/components/responses/Error"}
+  /v1/history/{id}/transcript:
+    parameters:
+      - $ref: "#/components/parameters/HistoryID"
+    get:
+      tags: [history]
+      operationId: getHistoryTranscript
+      x-sandpit-scope: run
+      summary: Get a conversation as Markdown.
+      description: |
+        The text comes from a sandbox, so it is untrusted, and it can have
+        secrets that the agent read. The daemon removes the control
+        characters. An agent whose format the daemon does not know gives
+        `not_implemented`: see `transcript` of the conversation.
+      responses:
+        "200":
+          description: The conversation, as UTF-8 text.
+          content:
+            text/markdown; charset=utf-8:
+              schema: {type: string}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/history/{id}/files:
+    parameters:
+      - $ref: "#/components/parameters/HistoryID"
+    get:
+      tags: [history]
+      operationId: getHistoryFiles
+      x-sandpit-scope: run
+      summary: Get the files of a conversation as a tar stream.
+      description: |
+        The names are the paths of the files in the home folder of the
+        agent user. The stream has only regular files. The content of the
+        files is untrusted.
+      responses:
+        "200":
+          description: A tar stream.
+          content:
+            application/x-tar:
+              schema: {type: string, format: binary}
+        default: {$ref: "#/components/responses/Error"}
+  /v1/history/{id}/restore:
+    parameters:
+      - $ref: "#/components/parameters/HistoryID"
+    post:
+      tags: [history]
+      operationId: restoreHistory
+      x-sandpit-scope: run
+      summary: Copy a conversation to a sandbox.
+      description: |
+        The agent of the sandbox can then continue the conversation. The
+        text of a conversation is untrusted: it can hold instructions of an
+        attacker for the agent. So copy a conversation only when the user
+        asks for it.
+
+        The sandbox must run. A sandbox with another agent, and a sandbox
+        that has the conversation already, give `conflict`. A sandbox with
+        kits gives `invalid_argument`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/HistoryRestore"}
+      responses:
+        "204":
+          description: The sandbox has the conversation.
+        default: {$ref: "#/components/responses/Error"}
 components:
   securitySchemes:
     token:
@@ -2333,6 +2444,12 @@ components:
         request with no token. The remote socket and the TLS listener need
         a token on each request.
   parameters:
+    HistoryID:
+      name: id
+      in: path
+      required: true
+      description: The ID of a conversation, or its start when only one ID starts with it (at least 4 characters).
+      schema: {type: string}
     SandboxID:
       name: id
       in: path
@@ -4750,3 +4867,43 @@ components:
         items:
           type: array
           items: {$ref: "#/components/schemas/DriverPlugin"}
+    HistoryEntry:
+      type: object
+      description: |
+        A conversation of an agent that the daemon keeps on the host. The
+        title, the time of the start and the number of the messages come
+        from the sandbox, so they are untrusted.
+      required: [id, agent, session, sandbox_id, sandbox, updated_at, saved_at, size_bytes, can_continue, transcript]
+      properties:
+        id: {type: string}
+        agent: {type: string}
+        session: {type: string, description: The ID that the agent gave to the conversation.}
+        workspace: {type: string, description: The workspace path of the sandbox on the host.}
+        sandbox_id: {type: string}
+        sandbox: {type: string, description: The name of the sandbox. The sandbox can be removed already.}
+        title: {type: string, maxLength: 200, description: "The title that the agent gave, or the first line of the first message. Sandpit removed the control characters."}
+        messages: {type: integer, description: The number of the messages of the user and of the agent.}
+        started_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time, description: The last change in the sandbox.}
+        saved_at: {type: string, format: date-time, description: The time when the daemon got the last change. The limit `history.max_age` counts from here.}
+        size_bytes: {type: integer, format: int64}
+        can_continue:
+          type: boolean
+          description: |
+            True when the command of the agent that continues the last
+            conversation can open this one. It is false for a conversation
+            of another folder of the sandbox, and for one that Claude Code
+            made with no terminal.
+        transcript: {type: boolean, description: True when `getHistoryTranscript` can show the conversation.}
+    HistoryList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/HistoryEntry"}
+    HistoryRestore:
+      type: object
+      required: [sandbox]
+      properties:
+        sandbox: {type: string, description: The ID or the name of the sandbox that gets the conversation.}
