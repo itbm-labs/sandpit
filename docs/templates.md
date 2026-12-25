@@ -608,10 +608,10 @@ base template then needs only the time and the disk space of its own layer.
 
 ```console
 $ sandpit template ls
-ID            REFERENCE                                 AGENT   VERSION  SIZE       SHARED     PULLED       IN USE
-3f9a1c2b7d4e  sandpit.invalid/codex:3f9a1c2b7d4e        codex   0.172.0  925.0 MiB  712.0 MiB  1 hour ago   no
-a81c55e0f2d9  sandpit.invalid/claude-code:a81c55e0f2d9  claude  2.1.332  932.0 MiB  712.0 MiB  2 hours ago  yes
-total         -                                         -       -        1.1 GiB    712.0 MiB  -            -
+ID             REFERENCE                                  AGENT    VERSION   SIZE        SHARED      PULLED        IN USE
+3f9a1c2b7d4e   sandpit.invalid/codex:3f9a1c2b7d4e         codex    0.172.0   925.0 MiB   712.0 MiB   1 hour ago    no
+a81c55e0f2d9   sandpit.invalid/claude-code:a81c55e0f2d9   claude   2.1.332   932.0 MiB   712.0 MiB   2 hours ago   yes
+total          -                                          -        -         1.1 GiB     712.0 MiB   -             -
 ```
 
 - `SIZE` is all the disk space of the template: the downloaded layers, the
@@ -822,7 +822,7 @@ Saving sandbox claude-my-app as my-claude:1...
 save: stopping the sandbox
 save: exporting the changes of the sandbox
 save: starting the sandbox
-Saved my-claude:1 (template 4b1d9e0c7a2f, sha256:4b1d9e0c7a2f…, 212.4 MiB).
+Saved my-claude:1 (template 4b1d9e0c7a2f, sha256:4b1d9e0c7a2f…, 932.4 MiB, of which other templates share 712.0 MiB).
 $ sandpit run claude --template my-claude:1
 ```
 
