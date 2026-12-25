@@ -112,6 +112,9 @@ type store struct {
 	// a pull. It is locked before blobMu, and never while blobMu is held.
 	leftoverMu sync.Mutex
 
+	// calls has the goroutines of the shared pulls and disk builds.
+	calls sync.WaitGroup
+
 	// mu protects the fields below and the index files.
 	mu       sync.Mutex
 	recs     map[string]*record // by digest

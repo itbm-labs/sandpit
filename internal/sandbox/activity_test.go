@@ -3,6 +3,7 @@ package sandbox
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -422,27 +423,37 @@ func TestAutoRemove(t *testing.T) {
 			te.mi.use(e)()
 		}},
 	} {
-		sb = create(tc.name)
-		stop, done := make(chan struct{}), make(chan struct{})
-		go func() {
-			defer close(done)
-			for {
-				select {
-				case <-stop:
-					return
-				case <-time.After(5 * time.Millisecond):
-					tc.work(sb)
+		for try := 1; ; try++ {
+			sb = create(fmt.Sprintf("%s-%d", tc.name, try))
+			stop, done := make(chan struct{}), make(chan struct{})
+			var gap time.Duration // the longest time with no work
+			go func() {
+				defer close(done)
+				for last := time.Now(); ; {
+					select {
+					case <-stop:
+						gap = max(gap, time.Since(last))
+						return
+					case <-time.After(5 * time.Millisecond):
+						tc.work(sb)
+						gap, last = max(gap, time.Since(last)), time.Now()
+					}
 				}
+			}()
+			time.Sleep(50 * time.Millisecond)
+			endAgent(sb)
+			time.Sleep(300 * time.Millisecond)
+			got, err := te.m.Get(bg, sb.ID)
+			close(stop)
+			<-done
+			if err == nil && got.State == StateRunning {
+				break
 			}
-		}()
-		time.Sleep(50 * time.Millisecond)
-		endAgent(sb)
-		time.Sleep(300 * time.Millisecond)
-		if got, err := te.m.Get(bg, sb.ID); err != nil || got.State != StateRunning {
-			t.Errorf("%s: the daemon stopped a sandbox in use: %v", tc.name, err)
+			// A computer under load can stop the work for a longer time.
+			if gap < te.useInterval || try == 20 {
+				t.Fatalf("%s: the daemon stopped a sandbox in use, with %s between two works: %v", tc.name, gap, err)
+			}
 		}
-		close(stop)
-		<-done
 		eventually(t, "the remove after the end of the work", func() bool { return gone(sb) })
 	}
 

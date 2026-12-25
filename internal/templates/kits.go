@@ -366,7 +366,7 @@ func (s *store) pullKit(ctx context.Context, ref string, progress func(string)) 
 		c = &call{done: make(chan struct{}), cancel: cancel, waiters: map[int]func(string){}}
 		id, _ = c.join(progress)
 		s.inflight[key] = c
-		go s.runKit(pctx, r, key, c)
+		s.calls.Go(func() { s.runKit(pctx, r, key, c) })
 	}
 	s.mu.Unlock()
 

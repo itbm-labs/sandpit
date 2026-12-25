@@ -433,6 +433,9 @@ func TestFSReplayRunningProgram(t *testing.T) {
 	prog := filepath.Join(ws, "prog")
 	writeTestFile(t, prog, string(data), 0o755)
 	cmd := exec.Command(prog, "30")
+	// One program can have the code of all the commands, and find the command
+	// from its name.
+	cmd.Args[0] = "sleep"
 	if err := cmd.Start(); err != nil {
 		t.Skipf("cannot start a copy of sleep: %v", err)
 	}

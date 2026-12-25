@@ -1268,7 +1268,13 @@ func (te *testEnv) open(o Options) {
 		te.t.Fatal(err)
 	}
 	te.m, te.mi = m, m.impl
-	te.t.Cleanup(func() { m.Close() })
+	te.t.Cleanup(func() {
+		m.Close()
+		// A create that was cancelled can leave a pull that still ends.
+		ctx, cancel := context.WithTimeout(bg, 10*time.Second)
+		defer cancel()
+		_ = te.tpl.Wait(ctx)
+	})
 }
 
 // reopen closes the manager and opens a new one on the same folders and

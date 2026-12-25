@@ -321,6 +321,11 @@ func Open(dir string, u Unpacker) (*Store, error) { return open(dir, u) }
 // works, and its next change writes the index again.
 func (s *Store) OpenErr() error { return s.impl.openErr }
 
+// Wait waits for the end of the pulls and the disk builds that run, or for the
+// end of ctx. A pull whose callers all left can still write to the store for a
+// short time. Start no pull while Wait runs.
+func (s *Store) Wait(ctx context.Context) error { return s.impl.wait(ctx) }
+
 // SetInUse sets the function that tells if a sandbox uses a digest. Pull
 // uses it when a reference moves to a new digest: Pull removes the old
 // template if it has no other reference and no sandbox uses it. Else the
