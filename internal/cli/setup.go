@@ -484,9 +484,10 @@ func (s *setupRun) where() string {
 	}
 }
 
-// upperFirst writes the first letter of an English text in upper case.
+// upperFirst writes the first letter of an English text in upper case, but
+// not the first letter of the name gVisor.
 func upperFirst(s string) string {
-	if s == "" {
+	if s == "" || strings.HasPrefix(s, "gVisor") {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]

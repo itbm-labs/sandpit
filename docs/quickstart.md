@@ -17,7 +17,8 @@ same.
 ## Before you start
 
 1. Install Sandpit. There is no release yet, so build it from source on
-   Linux. See [Install from source](install.md#install-from-source).
+   Linux. [Your first run](guides/first-run.md) shows each step, with a small
+   example that needs no API key.
 2. Prepare your computer:
 
    ```console

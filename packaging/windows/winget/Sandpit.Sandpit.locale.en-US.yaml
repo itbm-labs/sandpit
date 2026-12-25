@@ -14,8 +14,9 @@ License: Apache-2.0
 LicenseUrl: https://github.com/itbm-labs/sandpit/blob/main/LICENSE
 ShortDescription: Sandboxes for coding agents.
 Description: |-
-  Sandpit runs coding agents in isolated microVM sandboxes with a
-  deny-by-default network policy. Real credentials stay on the host. The
+  Sandpit runs coding agents in isolated microVM sandboxes. The default
+  network policy allows only known hosts, such as model APIs, package
+  registries and code hosts. Real credentials stay on the host. The
   package has the sandpit command, the daemon, the desktop app and the
   openvmm backend on the Windows Hypervisor Platform.
 Moniker: sandpit

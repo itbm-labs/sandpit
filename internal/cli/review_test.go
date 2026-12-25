@@ -1171,6 +1171,11 @@ func TestRunReviewHint(t *testing.T) {
 	if strings.Contains(h.errs(), "sandpit apply") {
 		t.Errorf("-q: stderr = %q", h.errs())
 	}
+	setChanges(h, reviewChanges()[:1]...)
+	h.mustRun(0, "attach", "box")
+	if want := "Sandbox box has 1 change that is not on the host. See it with: sandpit diff box. Apply it with: sandpit apply box\n"; !strings.Contains(h.errs(), want) {
+		t.Errorf("one change: stderr = %q", h.errs())
+	}
 	setChanges(h)
 	h.mustRun(0, "attach", "box")
 	if strings.Contains(h.errs(), "sandpit apply") {

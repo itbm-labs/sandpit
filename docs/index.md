@@ -7,12 +7,14 @@ part in their order.
 
 ## Get started
 
-1. [Install Sandpit](install.md): the requirements, the packages, the build
+1. [Your first run](guides/first-run.md): from the source code to the first
+   change that you apply, with no API key.
+2. [Quickstart](quickstart.md): the daily work with an agent, step by step.
+3. [Install Sandpit](install.md): the requirements, the packages, the build
    from source and the daemon service.
-2. [Quickstart](quickstart.md): your first sandboxes, step by step.
-3. [Concepts](concepts.md): the parts of Sandpit, and how they work
+4. [Concepts](concepts.md): the parts of Sandpit, and how they work
    together.
-4. [Questions and answers](faq.md): what new users ask, for example about
+5. [Questions and answers](faq.md): what new users ask, for example about
    accounts, isolation, keys, agents and the disk.
 
 Move to Sandpit:
@@ -112,6 +114,8 @@ Run Sandpit for a team:
 - [Local API](api.md): the REST API, the event stream and the Go SDK.
 - [API token scopes](api-scopes.md): the scope that each endpoint needs.
 - [SDKs for TypeScript and Python](sdks.md): install and use the SDKs.
+- [Status](status.md): what works, which tests exist, and what the first
+  release will have.
 - [Changelog](../CHANGELOG.md) and [roadmap](../ROADMAP.md).
 
 ## Security

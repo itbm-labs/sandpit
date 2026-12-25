@@ -46,6 +46,10 @@ func (a *app) argCompletions() map[string]cobra.CompletionFunc {
 		"env down":           a.completeEnvKeys,
 		"env up":             a.completeEnvKeys,
 		"fix-ownership":      completeFolders,
+		"history export":     firstArg(a.completeHistory),
+		"history restore":    a.completeHistoryRestore,
+		"history rm":         a.completeHistory,
+		"history show":       firstArg(a.completeHistory),
 		"host rm":            a.completeSavedHosts,
 		"host use":           firstArg(a.completeHosts),
 		"kit build":          firstArg(completeFolders),
@@ -397,6 +401,29 @@ func (a *app) completeTokens(cmd *cobra.Command, args []string, word string) ([]
 // isRemoteMCP tells if an MCP server is a remote server, which can have a
 // login.
 func isRemoteMCP(s api.McpServer) bool { return s.Url != nil && *s.Url != "" }
+
+// completeHistory completes with the IDs of the conversations in the history.
+// The description has the sandbox and the title.
+func (a *app) completeHistory(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
+	return a.completeNames(func(ctx context.Context, _ *cobra.Command, c *client.Client, l *nameList) error {
+		list, err := c.ListHistory(ctx, &api.ListHistoryParams{})
+		for _, e := range list {
+			l.add(e.Id, e.Sandbox+" "+str(e.Title))
+		}
+		return err
+	})(cmd, args, word)
+}
+
+// completeHistoryRestore completes a conversation, then a sandbox.
+func (a *app) completeHistoryRestore(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
+	switch len(args) {
+	case 0:
+		return a.completeHistory(cmd, args, word)
+	case 1:
+		return a.completeSandboxes(cmd, nil, word)
+	}
+	return nil, cobra.ShellCompDirectiveNoFileComp
+}
 
 // completeMCP completes the MCP server definitions in the scope of
 // --sandbox, else the global definitions.

@@ -1440,7 +1440,11 @@ func (a *app) reviewHint(ctx context.Context, c *client.Client, name string) {
 	case err != nil:
 		a.infof("Sandbox %s is in review mode. See its changes with: sandpit diff %s. Apply them with: sandpit apply %s", n, n, n)
 	case len(d.Changes) > 0:
-		a.infof("Sandbox %s has %s that are not on the host. See them with: sandpit diff %s. Apply them with: sandpit apply %s",
-			n, plural(len(d.Changes), "change"), n, n)
+		are, them := "are", itThem(len(d.Changes))
+		if len(d.Changes) == 1 {
+			are = "is"
+		}
+		a.infof("Sandbox %s has %s that %s not on the host. See %s with: sandpit diff %s. Apply %s with: sandpit apply %s",
+			n, plural(len(d.Changes), "change"), are, them, n, them, n)
 	}
 }

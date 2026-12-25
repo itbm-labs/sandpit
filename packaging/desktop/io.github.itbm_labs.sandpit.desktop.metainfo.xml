@@ -10,8 +10,9 @@
   <description>
     <p>
       Sandpit runs coding agents such as Claude Code, Codex and Gemini CLI
-      in isolated sandboxes. Each sandbox has a network policy that denies
-      all traffic by default. Real credentials stay on the host.
+      in isolated sandboxes. The default network policy allows only known
+      hosts, such as model APIs, package registries and code hosts. Real
+      credentials stay on the host.
     </p>
     <p>
       The desktop app is a client of the Sandpit daemon. It shows the
