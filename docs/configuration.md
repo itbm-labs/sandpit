@@ -94,6 +94,12 @@ network:
   upstream_proxy: http://proxy.example.com:3128
 agents:
   claude: registry.example.com/team/claude-code:1
+agent_models:
+  opencode:
+    provider: ollama
+    name: coder:30b
+agent_ask:
+  claude: true
 ssh_agent:
   socket: ""
 file_events:
