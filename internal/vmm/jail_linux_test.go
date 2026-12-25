@@ -32,7 +32,11 @@ func TestMain(m *testing.M) {
 	if len(os.Args) == 2 && (os.Args[1] == refreshCommand || os.Args[1] == keepCommand) {
 		os.Exit(Main(os.Args[1:]))
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if fakeKrunDir != "" {
+		os.RemoveAll(fakeKrunDir)
+	}
+	os.Exit(code)
 }
 
 // jailChild applies the jail and reports what still works, as JSON.

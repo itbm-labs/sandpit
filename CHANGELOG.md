@@ -146,6 +146,10 @@ Clients and administration:
 - The terminal dashboard (`sandpit tui`), which also creates sandboxes, shows
   and applies the changes of review mode, publishes ports and shows the MCP
   servers.
+- In the desktop app: the screens **Tasks**, **Usage** and **History**, and the
+  tabs **Checkpoints** and **Logs** of a sandbox. The app also undoes an apply,
+  opens pull requests, and gives a new sandbox package caches. See
+  [The desktop app](docs/desktop.md).
 - `sandpit system profile`, which records a profile of the daemon for a bug
   report.
 - The REST API, with an OpenAPI file and SDKs for Go, TypeScript and

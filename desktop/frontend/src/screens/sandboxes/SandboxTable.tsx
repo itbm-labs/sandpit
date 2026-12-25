@@ -20,7 +20,7 @@ import { isDone, type JobItem, jobName, jobPercent, phaseTitle, phaseWord, progr
 import { href, pathFor } from "../../lib/router.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
 import { cleanText, Limits } from "../../lib/text.ts";
-import { columnsFor, type ListView, nextSort, setListView, type SortKey } from "./list.ts";
+import { columnsFor, dropColumns, type ListView, maxDrop, nextSort, setListView, type SortKey } from "./list.ts";
 import { type Action, canDo, editorTitle, hostFolder, Offline, startOrStop } from "./model.ts";
 import "./sandboxes.css";
 
@@ -87,12 +87,31 @@ function useWidth(ref: RefObject<HTMLElement | null>): number {
   return width;
 }
 
+/**
+ * useDrop returns the number of the less important columns that must go away
+ * at a width, because the rest is still too wide, for example with a larger
+ * font or long names. A new width starts again with all columns.
+ */
+function useDrop(ref: RefObject<HTMLElement | null>, width: number, rows: readonly unknown[]): number {
+  const [fit, setFit] = useState({ width, drop: 0 });
+  const drop = fit.width === width ? fit.drop : 0;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el && drop < maxDrop && el.scrollWidth > el.clientWidth) {
+      setFit({ width, drop: drop + 1 });
+    }
+    // Other rows can need more room.
+  }, [ref, width, drop, rows]);
+  return drop;
+}
+
 export function SandboxTable(props: SandboxTableProps) {
   const { rows, jobs, onJob, loaded, busy, onAction, view, filtered, onClearFilter, selected, onSelect, onSelectAll, ssh = false, offline = false } = props;
   const alone = jobs.filter((j) => !j.sandbox || !rows.some((r) => r.sandbox.id === j.sandbox));
   const count = rows.filter((r) => selected.has(r.sandbox.id)).length;
   const wrap = useRef<HTMLDivElement>(null);
-  const columns = columnsFor(useWidth(wrap));
+  const width = useWidth(wrap);
+  const columns = dropColumns(columnsFor(width), useDrop(wrap, width, rows));
   return (
     <div className="table-wrap sandboxes" ref={wrap}>
       <table className="table" data-testid="sandboxes-table">

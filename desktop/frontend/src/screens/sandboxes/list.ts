@@ -33,6 +33,18 @@ export function columnsFor(width: number): SortKey[] {
   });
 }
 
+/** The columns that can go away, the least important first. */
+const optional: ReadonlyArray<readonly SortKey[]> = [["backend"], ["cpu", "memory"], ["folder"]];
+
+/** maxDrop is the largest useful count for dropColumns. */
+export const maxDrop = optional.length;
+
+/** dropColumns removes the count least important columns or pairs of columns. */
+export function dropColumns(columns: readonly SortKey[], count: number): SortKey[] {
+  const gone = optional.slice(0, count).flat();
+  return columns.filter((c) => !gone.includes(c));
+}
+
 /** StateFilter selects the sandboxes by their state. */
 export type StateFilter = "all" | "waiting" | "running" | "stopped" | "error";
 

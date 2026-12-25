@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { JobItem } from "../../lib/jobs.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
-import { applyView, bulkTargets, columnsFor, countStates, defaultView, isFiltered, jobMatches, type ListView, nextSort, toggleRange } from "./list.ts";
+import { applyView, bulkTargets, columnsFor, countStates, defaultView, dropColumns, isFiltered, jobMatches, type ListView, maxDrop, nextSort, toggleRange } from "./list.ts";
 
 function row(name: string, over: Record<string, unknown> = {}, cpu?: number): SandboxRow {
   return {
@@ -84,6 +84,14 @@ describe("the view of the sandbox list", () => {
     expect(columnsFor(900)).toEqual(["name", "agent", "folder", "state", "cpu", "memory"]);
     expect(columnsFor(700)).toEqual(["name", "agent", "folder", "state"]);
     expect(columnsFor(540)).toEqual(["name", "agent", "state"]);
+  });
+
+  it("removes more columns when the rest is too wide", () => {
+    const all = columnsFor(Infinity);
+    expect(dropColumns(all, 0)).toEqual(all);
+    expect(dropColumns(all, 1)).toEqual(["name", "agent", "folder", "state", "cpu", "memory"]);
+    expect(dropColumns(all, 2)).toEqual(["name", "agent", "folder", "state"]);
+    expect(dropColumns(all, maxDrop)).toEqual(["name", "agent", "state"]);
   });
 
   it("knows if it can hide a sandbox", () => {

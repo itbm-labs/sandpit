@@ -297,6 +297,6 @@ test("the actions of each row are in the window at each width", async ({ page })
       await expect(claude.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
     }
     // Nothing is behind the edge of the table.
-    expect(await page.locator(".table-wrap").evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await expect.poll(() => page.locator(".table-wrap").evaluate((el) => el.scrollWidth - el.clientWidth), { message: `at ${width}` }).toBe(0);
   }
 });
