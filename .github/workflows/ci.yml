@@ -530,9 +530,9 @@ jobs:
           Get-ChildItem bin
 
       # The tests of all packages. The step shows the failures of the tests
-      # of windows-failures.txt, and does not fail for them. The Arm64
-      # runner starts Git and other programs slowly: there, the tests of the
-      # sandbox manager alone take 17 to 20 minutes.
+      # of windows-failures.txt, and does not fail for them. Git and
+      # other programs start slowly on Windows: there, the tests of the sandbox
+      # manager alone take 17 to 20 minutes.
       - name: Unit tests
         timeout-minutes: 45
         env:
