@@ -25,6 +25,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/templates"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/vmm/vmmconf"
+	officialtemplates "github.com/itbm-labs/sandpit/templates"
 )
 
 // Guest values.
@@ -499,7 +500,7 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 	if strings.HasPrefix(sb.Template.Ref, personalRepo) {
 		// The daemon makes this image from the settings of the user, which
 		// can be different now.
-		return nil, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again.",
+		return nil, newError(CodeConflict, m.templateGoneHint(sb),
 			"the image with the personal setup of sandbox %s is not on the host", sb.Name)
 	}
 	progress(fetchText(sb.Template.Ref))
@@ -509,10 +510,38 @@ func (m *manager) templateForStart(ctx context.Context, e *entry, sb *Sandbox, p
 	}
 	t := got.tpl
 	if sb.Template.Digest != "" && t.Digest != sb.Template.Digest {
-		return nil, newError(CodeConflict, "Remove the sandbox (sandpit rm "+sb.Name+") and make it again.",
+		return nil, newError(CodeConflict, m.templateGoneHint(sb),
 			"the template %s of sandbox %s is not on the host, and the reference now names another image", sb.Template.Ref, sb.Name)
 	}
 	return t, nil
+}
+
+// templateGoneHint is the advice for a sandbox whose template is not on the
+// host any more. The sandbox cannot start, and it can have the only copy of
+// the work of its agent. So the advice first tells how to get the template back
+// and which command reads the work of a stopped sandbox, and then tells about a
+// remove. A pr of a clone and a fork need a start, and a checkpoint goes away
+// with the sandbox, so they do not help here.
+func (m *manager) templateGoneHint(sb *Sandbox) string {
+	hint := ""
+	ref := sb.Template.Ref
+	_, _, local := officialtemplates.ParseRef(ref)
+	for _, p := range []string{personalRepo, "oci-layout:", "docker-archive:"} {
+		local = local || strings.HasPrefix(ref, p)
+	}
+	if !local && sb.Template.Digest != "" && !strings.Contains(ref, "@") {
+		hint = "If the registry still has the image of the sandbox, get it, and then start the sandbox again: sandpit template pull " + ref + "@" + sb.Template.Digest + ". "
+	}
+	switch _, reads := m.drivers[sb.Backend].(backend.ReviewReader); {
+	case sb.Mode == ModeReview && reads:
+		hint += "To save the changes of review mode, run: sandpit apply " + sb.Name + ". "
+	case sb.Mode == ModeReview:
+		hint += "Sandpit cannot read the changes of review mode before the sandbox starts, so keep the sandbox when you need them. "
+	case sb.Mode == ModeClone && sb.Clone != nil && sb.Clone.Head != "" && !sb.Clone.CheckedAt.IsZero():
+		hint += "To see the commits that Sandpit got at the last stop, run: sandpit diff " + sb.Name + ". "
+	}
+	return hint + "A remove of the sandbox deletes the work that is only in it. " +
+		"If you do not need this work, remove the sandbox (sandpit rm " + sb.Name + ") and make it again."
 }
 
 // folderBackHint is the start of the advice for a workspace that moved or
