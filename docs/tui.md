@@ -270,7 +270,9 @@ labels.
 ### Pull a template
 
 1. In the Templates tab, press `p`.
-2. Type the image reference, for example `ghcr.io/itbm-labs/sandpit/base:1`.
+2. Type the image reference, for example `registry.example.com/team/tools:2`,
+   or the name of a [base template](templates.md#base-templates), for example
+   `docker`.
 3. Press `Enter`.
 
 Above the list, the tab shows the progress of each pull. When the pull is

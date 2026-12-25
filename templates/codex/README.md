@@ -1,7 +1,7 @@
 # Sandpit template for Codex CLI
 
 The official template `codex` adds the OpenAI Codex CLI to the
-[base template](../base/README.md). The `codex` agent of Sandpit uses this
+[base template](../base/README.md) `slim`. The `codex` agent of Sandpit uses this
 template. Sandpit does not publish the image. The Sandpit binaries contain
 this folder, and the first `sandpit run codex` makes the template on your
 computer. See

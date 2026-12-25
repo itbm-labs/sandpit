@@ -31,34 +31,25 @@ version for an existing sandbox, remove the sandbox and make a new one. See
 
 ## Official templates
 
-The base template `ghcr.io/itbm-labs/sandpit/base:1` is on `ghcr.io/itbm-labs/sandpit`. The
+The project publishes three base templates on `ghcr.io/itbm-labs/sandpit`. The
 agent templates are not published. Each agent template is a Dockerfile in
-the `templates/` folder of the repository, and it starts from the base
+the `templates/` folder of the repository, and it starts from a base
 template. The Sandpit binaries contain these files, and the daemon makes an
 agent template on your computer the first time that you use the agent.
 See [Agent templates on first use](#agent-templates-on-first-use).
 
 | Template | Contents | Agent | Published |
 | --- | --- | --- | --- |
-| `ghcr.io/itbm-labs/sandpit/base:1` | Debian stable, Docker Engine with Buildx and Compose, Git, GitHub CLI, make, jq, ripgrep, curl, the C compiler. Node.js LTS, Python 3 with uv, Go, PHP with Composer, Ruby with Bundler, Java with Maven, Rust. PostgreSQL, MariaDB, Valkey (a fork of Redis), SQLite. Playwright with Chromium. The non-root user `agent` with `sudo`. See [Contents of the base template](#contents-of-the-base-template). | `shell` | Yes |
-| `claude-code` | The base template and Claude Code. | `claude` | No |
-| `codex` | The base template and the OpenAI Codex CLI. | `codex` | No |
-| `gemini` | The base template and Gemini CLI. | `gemini` | No |
-| `copilot` | The base template and GitHub Copilot CLI. | `copilot` | No |
-| `opencode` | The base template and OpenCode. | `opencode` | No |
-| `kiro` | The base template and Kiro CLI. | `kiro` | No |
-| `docker-agent` | The base template and Docker Agent. | `docker-agent` | No |
-
-The base template:
-
-- The tag `1` is the template version. It moves to each new build.
-- Each build also has a tag with its date, for example `1-20261130`.
-- CI builds the base template again each week, so that it gets security
-  fixes.
-- The image is for `linux/amd64` and `linux/arm64`.
-- The image has a keyless cosign (Sigstore) signature.
-- For `linux/amd64`, the image is 1.47 GB compressed (the download) and
-  5.72 GB unpacked.
+| `ghcr.io/itbm-labs/sandpit/base:1-slim` | The tools that each agent needs. See [Base templates](#base-templates). | `shell` | Yes |
+| `ghcr.io/itbm-labs/sandpit/base:1-docker` | `base:1-slim` and Docker Engine. | - | Yes |
+| `ghcr.io/itbm-labs/sandpit/base:1` | `base:1-docker`, more languages, databases, a browser and a display. | - | Yes |
+| `claude-code` | A base template and Claude Code. | `claude` | No |
+| `codex` | A base template and the OpenAI Codex CLI. | `codex` | No |
+| `gemini` | A base template and Gemini CLI. | `gemini` | No |
+| `copilot` | A base template and GitHub Copilot CLI. | `copilot` | No |
+| `opencode` | A base template and OpenCode. | `opencode` | No |
+| `kiro` | A base template and Kiro CLI. | `kiro` | No |
+| `docker-agent` | A base template and Docker Agent. | `docker-agent` | No |
 
 The agent templates:
 
@@ -76,20 +67,117 @@ The agent templates:
   `release-assets.githubusercontent.com`. The Sandpit project does not
   redistribute Docker Agent.
 
+### Base templates
+
+Each base template has all that the ones before it have:
+
+| Name | Image | Use it for | Download | On the disk |
+| --- | --- | --- | --- | --- |
+| `slim` | `base:1-slim` | Most work. This is the default. | 152 MB | 0.6 GB |
+| `docker` | `base:1-docker` | Work that runs containers or builds images. | 256 MB | 1 GB |
+| `full` | `base:1` | Work that needs Go, PHP, Ruby, Java, Rust, a database server, a browser or a [display](display.md). | Less than 1.5 GB | 5.7 GB |
+
+The sizes are for `linux/amd64`. The agent is not in these numbers. For
+example, Claude Code adds a download of 186 MB.
+
+To select a base template for a new sandbox, use its name with `--template`:
+
+```console
+$ sandpit run claude --template docker
+```
+
+- The name works for each official agent and for the `shell` agent. The
+  sandbox gets the agent on that base template.
+- To change the default for all agents, set `templates.base_image`. See
+  [Use another base template](#use-another-base-template).
+- To change the default for one agent, set the template of the agent in
+  `~/.config/sandpit/settings.yaml`:
+
+  ```yaml
+  agents:
+    claude: docker
+  ```
+
+- A sandbox keeps its template. To add Docker to a sandbox that exists, see
+  [Docker in a sandbox of the slim template](#docker-in-a-sandbox-of-the-slim-template).
+- `sandpit run --display` uses `full` when you do not select a base
+  template, because only `full` has the programs of a display.
+- The names `slim`, `docker` and `full` always mean the base templates. For
+  an image on Docker Hub with such a name, give its tag, for example
+  `docker:latest`.
+
+About the images:
+
+- The tags `1-slim`, `1-docker` and `1` contain the template version. They
+  move to each new build.
+- Each build also has tags with its date, for example `1-20261224-slim`.
+- CI builds the base templates again each week, so that they get security
+  fixes.
+- The images are for `linux/amd64` and `linux/arm64`.
+- The images have a keyless cosign (Sigstore) signature.
+- The images share their lower layers. A registry mirror stores these
+  layers one time.
+- The layers have zstd compression. To use the images outside Sandpit, you
+  need Docker Engine 23 or later, Podman, or containerd 1.5 or later.
+
+A release of Sandpit pins the digests of the base templates that the project
+tested with it. The daemon downloads exactly these images, also when the tag
+moved. See
+[Security updates of the base template](#security-updates-of-the-base-template).
+
+A build of Sandpit with no pins uses the tags. When the registry has only
+`base:1`, for example an older mirror, such a build uses `base:1` in the
+place of `1-slim` and `1-docker`. The daemon writes this to its log.
+
+### Docker in a sandbox of the slim template
+
+The `slim` template has no Docker Engine. The `docker` command in such a
+sandbox tells you, and the agent, how to get it. You have two ways:
+
+- Make a new sandbox with the `docker` template:
+
+  ```console
+  $ sandpit run claude --template docker
+  ```
+
+- Add Docker Engine to the sandbox that you have. Run this command in the
+  sandbox. It downloads about 100 MB from `download.docker.com` and
+  `deb.debian.org`:
+
+  ```console
+  $ sudo sandpit-add-docker
+  ```
+
+  From the host, the command is
+  `sandpit exec -u root my-sandbox -- sandpit-add-docker`. When the command
+  asks for a restart, run `sandpit stop my-sandbox` and
+  `sandpit start my-sandbox` on the host. Docker Engine stays on the disk of
+  the sandbox until you remove the sandbox.
+
+See also [Docker in the sandbox](concepts.md#docker-in-the-sandbox).
+
 ### Contents of the base template
 
-The base template has these tools. `templates/base/README.md` gives the
+The base templates have these tools. `templates/base/README.md` gives the
 versions, the build arguments and the environment variables.
 
-| Group | Tools |
-| --- | --- |
-| System | Debian 13 "trixie" (slim), Docker Engine with Buildx and Compose, Git, GitHub CLI, `make`, `jq`, `ripgrep`, `curl`, the OpenSSH client, `build-essential`, `pkg-config` |
-| Languages | Node.js LTS with npm, Python 3 with pip, venv and uv, Go, PHP 8.4 with Composer, Ruby 3.3 with Bundler, OpenJDK 21 with Maven, Rust (stable) with rustup, Cargo, Clippy and rustfmt |
-| Databases | PostgreSQL 17, MariaDB 11.8, Valkey 8.1 (the BSD-licensed fork of Redis) and SQLite 3, with their clients |
-| Browser | Playwright 1.65 with Chromium (Chrome for Testing), and the system libraries and fonts of Chromium |
+| Template | Group | Tools |
+| --- | --- | --- |
+| `slim` | System | Debian 13 "trixie" (slim), Git, GitHub CLI, `make`, `jq`, `ripgrep`, `curl`, the OpenSSH client. The non-root user `agent` with `sudo` |
+| `slim` | Languages | Node.js LTS with npm, Python 3 with pip, venv and uv |
+| `docker` | Containers | Docker Engine with Buildx and Compose |
+| `full` | Languages | Go, PHP 8.4 with Composer, Ruby 3.3 with Bundler, OpenJDK 21 with Maven, Rust (stable) with rustup, Cargo, Clippy and rustfmt. `build-essential` and `pkg-config` |
+| `full` | Databases | PostgreSQL 17, MariaDB 11.8, Valkey 8.1 (the BSD-licensed fork of Redis) and SQLite 3, with their clients |
+| `full` | Browser | Playwright 1.65 with Chromium (Chrome for Testing), and the system libraries and fonts of Chromium |
+| `full` | Display | TigerVNC `Xvnc`, `xauth`, `xdotool` and fonts |
 
-The database servers do not start with the sandbox. To use a server, start
-it in the sandbox:
+You can install other tools in a sandbox, for example with
+`sudo apt-get install`. To have the tools in each new sandbox, make a
+[custom template](#make-a-custom-template) or
+[save a sandbox as a template](#save-a-sandbox-as-a-template).
+
+In the `full` template, the database servers do not start with the sandbox.
+To use a server, start it in the sandbox:
 
 ```console
 $ sudo service postgresql start
@@ -103,7 +191,7 @@ $ psql -c 'SELECT version()'
   privileges. It logs in through the Unix socket with no password.
 - The data stays on the sandbox disk until you remove the sandbox.
 
-Playwright keeps its browsers in `/opt/ms-playwright`
+In the `full` template, Playwright keeps its browsers in `/opt/ms-playwright`
 (`PLAYWRIGHT_BROWSERS_PATH`). All users can write to this folder. A project
 that pins another Playwright version can add its own browser with
 `npx playwright install chromium`, with no root. This download needs the
@@ -112,16 +200,22 @@ network policy of the sandbox.
 
 ### Build the base template
 
-CI builds and publishes the base template. To build it yourself, use
-`docker buildx build` on `templates/base`. The build needs these hosts on
-port 443:
+CI builds and publishes the base templates. One Dockerfile makes them all.
+To build one yourself, use `docker buildx build` on `templates/base` with
+the target `slim`, `docker` or `full`:
+
+```console
+$ docker buildx build --target docker -t registry.example.com/team/base:1-docker templates/base
+```
+
+The build needs these hosts on port 443:
 
 | Use | Hosts |
 | --- | --- |
 | Base images | Docker Hub (`debian:trixie-slim`, `docker/dockerfile:1`), `ghcr.io` and `pkg-containers.githubusercontent.com` (the uv image) |
-| Debian packages | `deb.debian.org`, `download.docker.com`, `cli.github.com` |
-| Languages | `nodejs.org`, `go.dev`, `dl.google.com`, `getcomposer.org`, `static.rust-lang.org` |
-| Playwright | `registry.npmjs.org`, `cdn.playwright.dev`, `storage.googleapis.com` |
+| Debian packages | `deb.debian.org` (also on port 80), `cli.github.com`; for `docker` and `full`, `download.docker.com` |
+| Languages | `nodejs.org`; for `full`, `go.dev`, `dl.google.com`, `getcomposer.org`, `static.rust-lang.org` |
+| Playwright | For `full`: `registry.npmjs.org`, `cdn.playwright.dev`, `storage.googleapis.com` |
 
 The build checks the SHA-256 of each download. Playwright does not check
 its browser downloads, so `templates/base/playwright-browsers.sha256` pins
@@ -129,11 +223,13 @@ the SHA-256 of each browser archive.
 
 ### Verify the base template
 
-Sandpit does not check the signature when it pulls a template. To check it
-yourself, use [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
+The release workflow of Sandpit checks the signatures of the base templates
+before it pins their digests. Sandpit does not check a signature when it
+pulls a template. To check it yourself, use
+[cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```console
-$ cosign verify ghcr.io/itbm-labs/sandpit/base:1 \
+$ cosign verify ghcr.io/itbm-labs/sandpit/base:1-slim \
     --certificate-identity-regexp '^https://github.com/itbm-labs/sandpit/\.github/workflows/templates\.yml@' \
     --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
@@ -149,7 +245,7 @@ the progress, and then makes the sandbox:
 ```console
 $ sandpit create claude
 Creating sandbox claude-my-app for the agent claude...
-create: looking for the base image ghcr.io/itbm-labs/sandpit/base:1
+create: looking for the base image ghcr.io/itbm-labs/sandpit/base:1-slim
 create: downloading @anthropic-ai/claude-code-linux-x64 2.1.332 (177.5 MiB)
 ...
 create: starting the sandbox
@@ -188,6 +284,16 @@ The template needs disk for its own files and for the base template. The
 daemon keeps the downloads of the base template only one time for all the
 agent templates.
 
+To make the template on another [base template](#base-templates), add
+`--base`:
+
+```console
+$ sandpit template build --official claude-code --base docker
+```
+
+A sandbox with `--template docker` then uses this template. The daemon does
+not download the agent again.
+
 When two sandboxes need the same template at the same time, the daemon
 makes it one time.
 
@@ -199,7 +305,7 @@ them:
 
 | Template | Hosts |
 | --- | --- |
-| All | The registry of the base template. For `ghcr.io/itbm-labs/sandpit/base:1`: `ghcr.io`, `pkg-containers.githubusercontent.com` |
+| All | The registry of the base template. For `ghcr.io/itbm-labs/sandpit/base`: `ghcr.io`, `pkg-containers.githubusercontent.com` |
 | `claude-code`, `codex`, `gemini`, `copilot`, `opencode` | `registry.npmjs.org` |
 | `kiro` | `prod.download.cli.kiro.dev` |
 | `docker-agent` | `github.com`, `release-assets.githubusercontent.com`. For a version that is not the pinned version, also `api.github.com`. |
@@ -216,37 +322,45 @@ the official templates that your daemon made.
 
 - The tag is a hash of the inputs: the files of the template folder (not
   the README), `templates/docker-bake.hcl`, the contents of the agent
-  layer, and the reference of the base template.
+  layer, and the reference and the pinned digests of the base template.
+  So each base template gives the agent template another name.
 - A Sandpit version that changes an input gives a new name, and so does
   another version of the agent. The next use of the agent then makes the
   new template. An existing sandbox keeps its template.
 - The registry host `sandpit.invalid` never resolves, so no registry can
   give an image with an official name. Only your computer makes it. The
   daemon never pulls an official name.
-- The daemon can make only the templates of its own version and of the base
-  template in its settings, with the pinned version of the agent or a
-  version that it recorded. For another official name that the host does not
-  have, `POST /v1/sandboxes` fails at once with `not_found`, and the hint
-  names the command that gets the template.
+- The daemon can make only the templates of its own version, with the pinned
+  version of the agent or a version that it recorded. The base template is
+  `slim`, `docker`, `full` or the one in its settings. For another official
+  name that the host does not have, `POST /v1/sandboxes` fails at once with
+  `not_found`, and the hint names the command that gets the template.
 - Remove an old official template with `sandpit template rm` when no
   sandbox uses it.
 
 ### Security updates of the base template
 
-CI builds the base template again each week. The name of an official agent
-template does not change when the base template changes. To get the new
-base template in an agent template, make the template again:
+CI builds the base templates again each week. A release of Sandpit pins the
+builds that the project tested, so an upgrade of Sandpit also gives you
+newer base templates. The next use of each agent then makes its template
+again.
+
+To get the newest weekly build before the next release, make the template
+again:
 
 ```console
 $ sandpit template build --official claude-code
 ```
 
-The daemon looks for a new base template, and downloads only the layers
-that changed. It does not download the agent again, and does not look for a
-new version of the agent. The new image gets the
-name of the official template, and the old image loses it. New sandboxes
-use the new image. To give the new image to an existing sandbox, remove the
-sandbox and make it again.
+The daemon looks for the newest build of the base template, not for the
+pinned one, and downloads only the layers that changed. It does not download
+the agent again, and does not look for a new version of the agent. The new
+image gets the name of the official template, and the old image loses it.
+New sandboxes use the new image. To give the new image to an existing
+sandbox, remove the sandbox and make it again.
+
+The `shell` agent uses the base template itself, and keeps the one that the
+host has. To get the newest build, run `sandpit template pull slim`.
 
 ### Use another base template
 
@@ -256,14 +370,20 @@ sandbox of `sandpit template build`, and of the `shell` agent:
 
 ```yaml
 templates:
-  base_image: registry.example.com/mirror/sandpit-base:1
+  base_image: docker
 ```
 
-- The image must be a registry reference.
+- The value is the name of a [base template](#base-templates) (`slim`,
+  `docker` or `full`), or a registry reference of an image of your own, for
+  example `registry.example.com/mirror/sandpit-base:1-docker`. The default is
+  `slim`.
 - The image must have the user `agent`, `/bin/bash` and the GNU C library
   (glibc). Codex, Gemini CLI and GitHub Copilot CLI also need Node.js.
-- For `sandpit template build`, the image must have Docker Engine with
-  Buildx, because the builder sandbox runs from it.
+- For `sandpit template build`, an image of your own must have Docker Engine
+  with Buildx, because the builder sandbox runs from it. With `slim`, the
+  builder sandbox uses `docker`.
+- With `--template slim`, `--template docker` or `--template full`, one
+  sandbox uses that base template and not the one of the settings.
 - Another base template gives other names to the official agent templates,
   so the next use of each agent makes its template again.
 - Packagers can change the default at build time. See
@@ -316,9 +436,10 @@ template each time, set it as the default of the agent. See
 [Use a custom template as the default of an agent](#use-a-custom-template-as-the-default-of-an-agent).
 
 For larger changes, copy the Dockerfile from `templates/NAME/` and change
-it. Start it from the base template, `FROM ghcr.io/itbm-labs/sandpit/base:1`, not
-from an official agent template name: the name changes with each Sandpit
-version, and the builder sandbox does not have the image.
+it. Start it from a base template, for example
+`FROM ghcr.io/itbm-labs/sandpit/base:1-slim`, not from an official agent
+template name: the name changes with each Sandpit version, and the builder
+sandbox does not have the image.
 
 ## Agent versions
 
@@ -463,7 +584,8 @@ the pinned version.
 | Task | Command |
 | --- | --- |
 | List the templates on the host | `sandpit template ls` |
-| Pull a template | `sandpit template pull ghcr.io/itbm-labs/sandpit/base:1` |
+| Pull a template | `sandpit template pull registry.example.com/team/tools:2` |
+| Pull the newest build of a base template | `sandpit template pull docker` |
 | Make an official agent template | `sandpit template build --official claude-code` |
 | Select another version of an agent | `sandpit agent update claude` (see [Agent versions](#agent-versions)) |
 | Save a sandbox as a template | `sandpit template save my-sandbox my-template:1` |
@@ -482,6 +604,7 @@ template that has a tag stays until you remove it with `sandpit template rm`.
 
 | Reference | Source |
 | --- | --- |
+| `slim`, `docker` or `full` | The [base template](#base-templates) with this name. |
 | `registry.example.com/team/tools:2` | A registry. The default registry is `docker.io`, and the default tag is `latest`. |
 | `oci-layout:/path/to/layout[:tag]` | An OCI image layout folder. |
 | `docker-archive:/path/to/image.tar` | A tar file from `docker save`. |
@@ -524,10 +647,10 @@ The microVM backends keep one base disk for each template image, in
 
 ## Make a custom template
 
-1. Write a Dockerfile that starts from the base template:
+1. Write a Dockerfile that starts from a [base template](#base-templates):
 
    ```dockerfile
-   FROM ghcr.io/itbm-labs/sandpit/base:1
+   FROM ghcr.io/itbm-labs/sandpit/base:1-slim
 
    USER root
    RUN apt-get update \
@@ -565,8 +688,8 @@ host needs no Docker:
 $ sandpit template build -t claude-pg:1 .
 ```
 
-- The builder sandbox starts from the base template and uses your network
-  policy. The policy must allow the registries of the `FROM` images.
+- The builder sandbox starts from the base template `docker` and uses your
+  network policy. The policy must allow the registries of the `FROM` images.
 - The command removes the builder sandbox at the end. Use `--keep` to keep
   it and look for errors.
 - The command copies the image archive out of the builder sandbox to the
@@ -591,9 +714,9 @@ To make a template from the changes on the disk of a sandbox, use
 
 ### Rules for a custom template
 
-- Start from `ghcr.io/itbm-labs/sandpit/base:1`, or make sure that the image has a
-  non-root user `agent` and `sudo`. `sandpit-init` makes the `agent` user if
-  the image has none.
+- Start from a [base template](#base-templates), or make sure that the image
+  has a non-root user `agent` and `sudo`. `sandpit-init` makes the `agent`
+  user if the image has none.
 - Install tools system-wide, for example in `/usr/local`. At start,
   `sandpit-init` gives the `agent` user the UID of your host user.
 - Do not start services in the image. `sandpit-init` is PID 1. It starts
@@ -620,8 +743,16 @@ agents:
     template: registry.example.com/team/claude-pg:1
 ```
 
-An agent has a template or a [version](#agent-versions) in the settings, not
-both.
+An agent has a template of its own or a [version](#agent-versions) in the
+settings, not both. The name of a [base template](#base-templates) is not a
+template of its own, so it can stand next to a version:
+
+```yaml
+agents:
+  claude:
+    template: docker
+    version: latest
+```
 
 Then tell the daemon to read the settings again:
 
@@ -659,7 +790,7 @@ ready. It shows the progress on stderr.
   `sandbox NAME is running` and the hint `Stop it first, or use --stop.`
 - `TEMPLATE` is a registry reference with a tag, for example
   `my-claude:1`, or with no tag. It cannot have a digest, and it cannot
-  be the name of an official template or of the base template. When
+  be the name of an official template or of a base template. When
   another template has the name, the name moves to the new template, as for
   a pull.
 - The new template keeps the labels of the template of the sandbox, so it
@@ -904,6 +1035,7 @@ template of an agent. A label with a value that is not valid has no effect.
 | `io.sandpit.agent.rules` | A JSON array of [host patterns](network-policy.md#host-patterns) | Hosts that the sandbox allows by default. It replaces the rules of the adapter. |
 | `io.sandpit.agent.env` | A JSON object of strings | Environment variables of the agent. They are added to the variables of the adapter. |
 | `io.sandpit.template.version` | A string, for example `"1"` | The version of the template format. |
+| `io.sandpit.template.base` | `slim`, `docker` or `full` | The [base template](#base-templates) that the image starts from. The base templates set it, and the images that start from them inherit it. `sandpit run` uses it to warn you when a sandbox does not have what `--template` selects. |
 | `io.sandpit.save.exclude` | A JSON array of guest paths, absolute or `~/...` | More paths that `sandpit template save` leaves out of a template of this image. A saved template keeps the label of its base. See [Save a sandbox as a template](#save-a-sandbox-as-a-template). |
 
 The labels of the official Claude Code template:
@@ -959,7 +1091,7 @@ To run an agent that has no adapter, make a template with the agent and a
 command label, and use it with the `shell` agent:
 
 ```dockerfile
-FROM ghcr.io/itbm-labs/sandpit/base:1
+FROM ghcr.io/itbm-labs/sandpit/base:1-slim
 
 USER root
 RUN npm install --global --prefix /usr/local my-agent@1.2.3

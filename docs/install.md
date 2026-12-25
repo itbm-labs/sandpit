@@ -626,22 +626,38 @@ SDK, see [Go SDK](api.md#go-sdk).
 
 ### Change the default base template
 
-The official agent templates start from the base template
-`ghcr.io/itbm-labs/sandpit/base:1` (see [Templates](templates.md#agent-templates-on-first-use)).
-A packager or a mirror can change this default at build time. Add this
-flag to the `-ldflags` of the Go build of `sandpit` and of `sandpitd`, with
-the same value for both:
+The [base templates](templates.md#base-templates) of the agents are in
+`ghcr.io/itbm-labs/sandpit/base`. A packager or a mirror can change this at
+build time. Add this flag to the `-ldflags` of the Go build of `sandpit` and
+of `sandpitd`, with the same value for both:
 
 ```text
 -X github.com/itbm-labs/sandpit/templates.defaultBaseImage=registry.example.com/mirror/sandpit-base:1
 ```
 
-- The value must be a registry reference. The image must have the parts
-  that [Use another base template](templates.md#use-another-base-template)
-  tells.
+- The value is the reference of the `full` base template. The other two have
+  the same reference with `-slim` and `-docker` at the end, for example
+  `registry.example.com/mirror/sandpit-base:1-slim`. When the registry does
+  not have one of them, the daemon uses the full one.
+- A value with a digest names one image. Sandpit then uses it for `slim`,
+  `docker` and `full`.
+- Each image must have the parts that
+  [Use another base template](templates.md#use-another-base-template) tells.
 - A binary with a value that is not valid stops at start with an error.
 - The setting `templates.base_image` changes the base template at run time
   (see [Configuration](configuration.md)).
+
+The releases of the project also pin the digests of the base templates. To do
+the same in your build, give `make` the digests of the images that the
+registry has now:
+
+```console
+$ make build BASE_DIGESTS="$(make -s base-digests)"
+```
+
+This sets the flag
+`-X github.com/itbm-labs/sandpit/templates.defaultBaseDigests=...`. A build with
+no pins uses the images that the tags name.
 
 ## Install gVisor runsc
 
@@ -884,14 +900,15 @@ For each problem, it shows a hint. For the lines on Windows, see
 
 ## The first run of an agent
 
-The base template `ghcr.io/itbm-labs/sandpit/base:1` is published and signed. The
-agent templates are not published. At the first `sandpit run AGENT`, the
+The [base templates](templates.md#base-templates) are published and signed.
+The agent templates are not published. At the first `sandpit run AGENT`, the
 daemon makes the template of the agent on your computer, from the base
-template and the packages of the vendor. This happens once for each Sandpit
-version.
+template `slim` and the packages of the vendor. This happens once for each
+Sandpit version.
 
-- The first agent downloads the base template: 1.47 GB for `linux/amd64`,
-  and 5.72 GB on the disk when it is unpacked.
+- The first agent downloads the base template: 152 MB for `linux/amd64`,
+  and 0.6 GB on the disk when it is unpacked. Claude Code adds a download of
+  186 MB.
 - The next agents download only their own packages.
 - The host must be able to connect to the registry of the base template
   and to the hosts of the packages, for example `registry.npmjs.org`. See

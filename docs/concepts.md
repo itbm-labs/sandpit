@@ -165,7 +165,7 @@ for each agent. The adapter gives:
 | `claude` | Claude Code | The official template `claude-code` |
 | `codex` | OpenAI Codex CLI | The official template `codex` |
 | `gemini` | Gemini CLI | The official template `gemini` |
-| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | `ghcr.io/itbm-labs/sandpit/base:1` |
+| `shell` | A login shell with no agent: Bash, or `sh` when the template has no Bash | The base template `slim` |
 | `copilot`, `opencode`, `kiro` | Copilot CLI, OpenCode, Kiro | The official templates `copilot`, `opencode` and `kiro` |
 | `docker-agent` | Docker Agent | The official template `docker-agent` |
 
@@ -176,7 +176,7 @@ sandbox gets only placeholder tokens. See
 
 The official agent templates are not published. The daemon makes the
 template of an agent on your computer the first time that you use the
-agent, from the published base template. See
+agent, from a published base template. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
 The labels of a template can change the values of the adapter. See
 [Templates](templates.md#labels).
@@ -208,16 +208,21 @@ build it with any OCI tool, for example Docker Buildx, Podman or Buildah.
    disk. All sandboxes of the template share the result, read-only.
 3. Each sandbox writes its changes to its own disk, over the template files.
 
-The base template `ghcr.io/itbm-labs/sandpit/base:1` is published and signed. It has
-Docker Engine with Buildx and Compose, Git, GitHub CLI, Node.js, Python
-with uv, Go, PHP, Ruby, Java, Rust, the database servers PostgreSQL,
-MariaDB and Valkey (the BSD-licensed fork of Redis), SQLite, and Playwright
-with Chromium. The Redis names `redis-server` and `redis-cli` start Valkey.
-For `linux/amd64`, it is 1.47 GB compressed (the download) and 5.72 GB
-unpacked. See [Contents of the base template](templates.md#contents-of-the-base-template).
+The project publishes and signs three base templates. Each one has all that
+the ones before it have:
+
+| Name | Contents | Download |
+| --- | --- | --- |
+| `slim` (the default) | Git, GitHub CLI, Node.js, Python with uv | 152 MB |
+| `docker` | `slim`, and Docker Engine with Buildx and Compose | 256 MB |
+| `full` | `docker`, and Go, PHP, Ruby, Java, Rust, PostgreSQL, MariaDB, Valkey, SQLite, Playwright with Chromium, and a display | Less than 1.5 GB |
+
+To select one, use `--template`, for example
+`sandpit run claude --template docker`. See
+[Base templates](templates.md#base-templates).
 
 The official agent templates, for example `claude-code`, are Dockerfiles in
-the Sandpit binaries. Each one starts from the base template. The daemon
+the Sandpit binaries. Each one starts from a base template. The daemon
 makes an agent template on your computer the first time that you use the
 agent, once for each Sandpit version. It downloads the pinned packages of
 the agent from the vendor, checks their checksums, and adds them to the base
@@ -483,9 +488,13 @@ See [Published ports](ports.md).
 
 ## Docker in the sandbox
 
-Each sandbox can run its own Docker Engine. `sandpit-init` starts `dockerd`
-on the first use of `/var/run/docker.sock`. Docker data stays on the sandbox
-disk, and sandboxes do not share images.
+Each sandbox can run its own Docker Engine. The template must have it: use
+`--template docker` or `--template full`. The default base template `slim`
+does not have Docker Engine. To add it to a sandbox that exists, see
+[Docker in a sandbox of the slim template](templates.md#docker-in-a-sandbox-of-the-slim-template).
+
+`sandpit-init` starts `dockerd` on the first use of `/var/run/docker.sock`.
+Docker data stays on the sandbox disk, and sandboxes do not share images.
 
 In a microVM, the guest runs the full Docker Engine with its own network
 rules.
@@ -498,11 +507,11 @@ create.
 
 On gVisor, containers on a Docker bridge network can connect out of the
 sandbox, and Compose service names resolve. `sandpit-init` uses the
-`iptables-legacy` programs of the template for this. The base template has
-them. With a template that does not have them, the sandbox gets the limited
-feature `docker-network`: containers on a bridge network cannot connect
-out, and containers with `--network=host` still work. See
-[Docker in the sandbox fails](troubleshooting.md#docker-in-the-sandbox-fails).
+`iptables-legacy` programs of the template for this. The base templates
+`docker` and `full` have them. With a template that does not have them, the
+sandbox gets the limited feature `docker-network`: containers on a bridge
+network cannot connect out, and containers with `--network=host` still work.
+See [Docker in the sandbox fails](troubleshooting.md#docker-in-the-sandbox-fails).
 
 The containers use the same network path as the sandbox. The policy log
 shows their connections as connections of the sandbox. The containers do

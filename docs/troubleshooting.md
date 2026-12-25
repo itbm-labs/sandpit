@@ -441,9 +441,10 @@ of 166.3 MiB (28%)". This is correct. Sandpit does not publish the agent
 templates. See
 [Agent templates on first use](templates.md#agent-templates-on-first-use).
 
-- The first agent also downloads the base template
-  `ghcr.io/itbm-labs/sandpit/base:1`: 1.47 GB for x86-64. The next agents
-  use the same files.
+- The first agent also downloads the base template: 152 MB for x86-64. The
+  next agents use the same files. With `--template docker` or
+  `--template full`, the download is larger. See
+  [Base templates](templates.md#base-templates).
 - When a second command needs the same template, it waits for the first
   one, and shows the same progress.
 - To make the template before you need it, run for example
@@ -463,14 +464,16 @@ policy has no effect on these downloads.
 | `HOST sent the HTTP status 404` | The vendor removed this version. Upgrade Sandpit, or [select another version](templates.md#agent-versions). |
 | `the download of PACKAGE from HOST does not have the pinned checksum` | A proxy or a filter in the network changed the file. The daemon did not use it. Try again in another network. |
 | `not enough free disk space` | Free some disk space. `sandpit df` shows what Sandpit uses. |
-| An error about the base image | See [The template pull fails](#the-template-pull-fails). |
+| `the registry does not have this image` for a base image | The registry removed the image that this Sandpit version pins, or a mirror does not have it. Upgrade Sandpit. Or get the newest image with the command in the hint, for example `sandpit template pull slim`, then try again. |
+| Another error about the base image | See [The template pull fails](#the-template-pull-fails). |
 
 After you fix the problem, run the command again. The daemon does not
 download the layers of the base template again that it has.
 
 `the official template NAME is not on this host` means that the name comes
 from another Sandpit version or another base template, for example in a
-script. Use the name of the agent and no `--template`.
+script. Use the name of the agent and no `--template`, or select a base
+template with its name, for example `--template docker`.
 
 These errors are about [a version of an agent](templates.md#agent-versions)
 that is not the pinned version:
@@ -734,6 +737,24 @@ folder stays, remove it with `sudo rm -rf`.
 
 ## Docker in the sandbox fails
 
+### The sandbox has no Docker Engine
+
+The `docker` command says "this sandbox has no Docker Engine". The sandbox
+uses the base template `slim`, which does not have it.
+
+- To add Docker Engine to this sandbox, run `sudo sandpit-add-docker` in the
+  sandbox. From the host, run
+  `sandpit exec -u root NAME -- sandpit-add-docker`. The network policy must
+  allow `download.docker.com:443` and `deb.debian.org:80`. The `balanced`
+  preset allows them.
+- To make new sandboxes with Docker Engine, use `--template docker`. To do
+  this for all new sandboxes, set `templates.base_image: docker` in
+  `settings.yaml`.
+
+See [Docker in a sandbox of the slim template](templates.md#docker-in-a-sandbox-of-the-slim-template).
+
+### Builds and container options fail
+
 Docker in a gVisor sandbox works with extra `runsc` settings, and some
 builds and container options fail. `sandpit inspect` shows `docker` in the
 list of limited features.
@@ -752,7 +773,7 @@ features, containers on a Docker bridge network cannot connect out of the
 sandbox, and Compose service names do not resolve. Containers with
 `--network=host` still work. On gVisor, `sandpit-init` needs the
 `iptables-legacy` programs of the template for the bridge networks. The
-base template has them.
+base templates `docker` and `full` have them.
 
 1. Install `iptables-legacy` in the sandbox. The package stays on the
    sandbox disk. On Debian and Ubuntu, install the `iptables` package. Most

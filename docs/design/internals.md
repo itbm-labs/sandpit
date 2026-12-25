@@ -1141,7 +1141,7 @@ as a dangerous config key, because it selects a remote helper.
 
 ## Official agent templates
 
-The project publishes only the base image. The daemon makes each official
+The project publishes only the base images. The daemon makes each official
 agent template on the host at its first use: a create
 (`POST /v1/sandboxes`) or a pull of the official name
 (`POST /v1/templates/pull`, the call of `sandpit template build
@@ -1154,15 +1154,47 @@ can find an old daemon.
 - The name is `sandpit.invalid/<template>:<12 hex digits>`
   (package `officialtemplates` in `templates/`). The tag is the start of a
   SHA-256 over a version string, the template name, the normalised base
-  image reference (not its digest), the `Layer` values of the template for
-  all platforms, the bake file and each file of the template folder but
-  `README.md`. A Sandpit version that changes an input thus gives a new
+  image reference, the pinned digests of the base template, the `Layer`
+  values of the template for all platforms, the bake file and each file of
+  the template folder but `README.md`. The digest of a base image with no pin
+  is not an input. A Sandpit version that changes an input thus gives a new
   name, and the next use makes the template again.
 - The host `sandpit.invalid` never resolves (RFC 6761), and the daemon
   never pulls an official name. The daemon makes only the names of its own
-  version and of its `templates.base_image` (`IsCurrent`). A create with
-  another official name that the store does not have gives `not_found` with
-  a hint (`officialStale`).
+  version, for the base images of `baseImages`: its `templates.base_image`
+  and the base templates. A create with another official name that the store
+  does not have gives `not_found` with a hint (`officialStale`).
+
+### The base templates
+
+`templates/base/Dockerfile` has one stage for each base template: `slim`,
+`docker` and `full`. Each stage starts from the one before it, so the images
+share their lower layers. `docker-bake.hcl` has a target for each stage, and
+`templates/base/publish.hcl` adds the tags, the attestations and the zstd
+compression of the published images.
+
+- `Bases`, `LookupBase` and `BaseByRef` in `templates/base.go` give the short
+  names and the references. The reference of `full` is the variable
+  `defaultBaseImage`. The other ones add `-slim` and `-docker` to its tag.
+- The create request, `agents.<name>.template` and `templates.base_image`
+  accept a short name. The daemon resolves it, so a client needs no list of
+  references. The feature `base-templates` tells a client that the daemon
+  does this.
+- `selectBase` gives a sandbox with a display the base template `full`, when
+  the request does not select one.
+- The label `io.sandpit.template.base` tells the base template of an image.
+  The daemon keeps it with the sandbox (`TemplateRef.Base`). `BaseCovers`
+  compares it with the short name of a later request for the same sandbox.
+- A release build pins the digest of each image for each platform in
+  `defaultBaseDigests`. A create then gets the image by its digest
+  (`PullOptions.Digest`, `DeriveOptions.BaseDigest`). A refresh or an explicit
+  pull uses the tag.
+- With no pin, `baseFallback` uses `full` in the place of an image that the
+  registry does not have. A pinned build has no fallback, so that a registry
+  cannot select another image.
+- `docker` in the image `slim` is a script that tells how to get Docker.
+  `sandpit-add-docker` installs the packages. The build of the stage `docker`
+  runs the same script.
 
 ### The layer of an agent
 

@@ -36,7 +36,7 @@
 //	    version: latest       # pinned | latest | a version number
 //	  codex: ghcr.io/example/codex:1   # a template of your own
 //	templates:
-//	  base_image: ghcr.io/itbm-labs/sandpit/base:1
+//	  base_image: docker
 //	oauth:
 //	  browser_shim: true
 //	  open_command: []        # empty: $BROWSER, xdg-open, open or rundll32

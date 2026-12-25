@@ -380,6 +380,16 @@ and mode exists, the operation returns it.
 - When the host does not have the official template of the agent, the
   daemon makes it. The operation shows the progress, as for a pull. See
   [Agent templates on first use](templates.md#agent-templates-on-first-use).
+- A `template` with the value `slim`, `docker` or `full` selects a
+  [base template](templates.md#base-templates). For an agent with an
+  official template, the sandbox gets that agent on the base template. The
+  sandbox of the answer then has `template.base`, the name of its base
+  template. A daemon that knows these names has `base-templates` in the
+  `features` of `GET /v1/system/info`. An older daemon pulls an image with
+  this name from Docker Hub, so look for the feature first.
+- When a sandbox exists for the request and its base template does not have
+  all that the `template` of the request has, the answer is
+  `409 conflict`.
 - A `template` with the official name of another Sandpit version or of
   another base template gives `404 not_found` with a hint, when the host
   does not have it.
@@ -1027,7 +1037,7 @@ An approval has a `kind`:
 | List the agents and their versions | `GET /v1/agents` |
 | Give new sandboxes another version of an agent | `POST /v1/agents/{name}/update` with `{"version": "latest"}` |
 | List the templates | `GET /v1/templates` |
-| Pull a template | `POST /v1/templates/pull` with `{"ref": "ghcr.io/itbm-labs/sandpit/base:1"}`. For the name of an official agent template (`sandpit.invalid/...`), the daemon makes the template (see [Templates](templates.md#agent-templates-on-first-use)). |
+| Pull a template | `POST /v1/templates/pull` with `{"ref": "registry.example.com/team/tools:2"}`. The names `slim`, `docker` and `full` get the newest build of a [base template](templates.md#base-templates). For the name of an official agent template (`sandpit.invalid/...`), the daemon makes the template (see [Templates](templates.md#agent-templates-on-first-use)). |
 | Save a sandbox as a template | `POST /v1/templates/save` with `{"sandbox": "claude-my-app", "ref": "my-template:1"}` |
 | Import a template from a tar stream | `POST /v1/templates/import?format=docker-archive&tag=my-template:1` with an `application/x-tar` body |
 | Remove a template | `DELETE /v1/templates/{id}` (an ID, a digest or a reference) |
@@ -1110,7 +1120,8 @@ base disk of the microVM backends. A template with no base disk has no
 - `features`: the names of the functions that a client can look for before
   it uses them. An old daemon does not send the field.
   `official-templates` tells that the daemon makes the official agent
-  templates.
+  templates. `base-templates` tells that it knows the names of the
+  [base templates](templates.md#base-templates).
 - `kit_capabilities`: the capability types of kits that this daemon
   supports, for example `network-policy@2`. `kit_spec_version` is the
   version of the Kit Specification that the daemon uses, for example
@@ -1155,7 +1166,7 @@ $ curl --unix-socket "$SOCK" -X POST \
 - These requests give `400 invalid_argument`:
   - a reference that is not valid, or that has a digest,
   - an `oci-layout:` or `docker-archive:` reference,
-  - the name of an official template or of the base template,
+  - the name of an official template or of a base template,
   - `include_workspace` for a sandbox in another mode,
   - a bad `exclude` path.
 - When the new layer holds secret material, the operation fails with

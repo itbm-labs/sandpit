@@ -929,7 +929,7 @@ The **Network policy** screen shows "The organisation policy has expired" or "Th
 
 The **Display** tab shows "The display of the sandbox does not work".
 :   The template has no VNC X server, or the server stopped. Install
-    TigerVNC `Xvnc` in the template, or use the base template of Sandpit.
+    TigerVNC `Xvnc` in the template, or use the base template `full`.
     The sandbox tries again to start the display. See
     [display.md](display.md#correct-problems).
 
