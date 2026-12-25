@@ -214,6 +214,7 @@ func bootVM(o options, s *vmBoot, h vmHooks) int {
 	o.listener = ln
 	o.build = r.build
 	o.export = r.export
+	o.rwDisk = r.rwDisk
 	if r.build == nil && r.export == nil {
 		o.root = sysRoot(s.root)
 		o.configPath = s.rootPath(guestproto.ConfigPath)
@@ -317,6 +318,8 @@ type vmBoot struct {
 	// prune is the prune list of the review overlay. It is nil when the
 	// sandbox is not in review mode, or when no entry is to be pruned.
 	prune []guestproto.ReviewPrune
+	// rwDisk is the open root folder of the read-write disk.
+	rwDisk *os.File
 }
 
 // bootFiles are the files of the boot share that stage 0 copies.
@@ -332,6 +335,9 @@ type vmReady struct {
 	export *exportTarget
 	env    []string
 	net    guestproto.NetConfig
+	// rwDisk is the open root folder of the read-write disk of a sandbox,
+	// or nil. The mount is not in the mount tree of the guest.
+	rwDisk *os.File
 }
 
 func newVMBoot(log *logger, boot string) *vmBoot {
@@ -400,7 +406,7 @@ func (s *vmBoot) stage0() (*vmReady, error) {
 	if err := s.stageSandbox(disks[s.cfg.BaseSerial], disks[s.cfg.RWSerial]); err != nil {
 		return nil, err
 	}
-	return &vmReady{env: slices.Clone(s.cfg.Env), net: s.cfg.Net}, nil
+	return &vmReady{env: slices.Clone(s.cfg.Env), net: s.cfg.Net, rwDisk: s.rwDisk}, nil
 }
 
 // readBoot reads the boot configuration and the files of the boot share.
@@ -714,6 +720,11 @@ func (s *vmBoot) stageSandbox(baseDisk, rwDisk string) error {
 		return err
 	}
 	if err := s.mnt(rwDev, rw, "ext4", 0, ""); err != nil {
+		return err
+	}
+	// For a checkpoint (freeze.go). The switch of the root removes the
+	// mount from the mount tree, and this file still leads to it.
+	if s.rwDisk, err = os.Open(rw); err != nil {
 		return err
 	}
 	upper, work := filepath.Join(rw, "upper"), filepath.Join(rw, "work")

@@ -64,11 +64,13 @@
 //   - OpDisplayConnect: after an OK Response frame, the stream carries the
 //     raw bytes of one RFB (VNC) connection to the VNC server of the
 //     display (see display.go).
+//   - OpDiskFreeze: the guest writes nothing to its disk until the daemon
+//     sends one byte or closes the stream (see freeze.go).
 //
 // OpPortForward, OpSSHAgentAccept, OpFSEvents, OpDiskBuild, OpReviewList,
 // OpReviewGet, OpBrowserAccept, OpAgentFiles, OpLayerExport,
-// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus
-// and OpDisplayConnect are optional.
+// OpKitInstall, OpKitStart, OpPortReverse, OpSSHServe, OpDisplayStatus,
+// OpDisplayConnect and OpDiskFreeze are optional.
 // An older guest agent answers an operation that it does not know with
 // OK false.
 // The hello and health answers list the optional operations that the guest

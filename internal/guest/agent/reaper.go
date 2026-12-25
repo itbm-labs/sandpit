@@ -22,6 +22,10 @@ type reaper struct {
 	// When false (tests), it waits only for the PIDs that it started.
 	all bool
 
+	// gate stops the start of a process while the guest must not write to
+	// its disk (freeze.go).
+	gate sync.RWMutex
+
 	mu      sync.Mutex
 	waiters map[int]func(syscall.WaitStatus)
 
@@ -116,6 +120,8 @@ func (r *reaper) dispatchLocked(pid int, ws syscall.WaitStatus) {
 // forkExec starts a process and records onExit for its PID. The lock makes
 // sure that the reaper cannot take the status before the record exists.
 func (r *reaper) forkExec(path string, argv []string, attr *syscall.ProcAttr, onExit func(syscall.WaitStatus)) (int, error) {
+	r.gate.RLock()
+	defer r.gate.RUnlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	pid, err := syscall.ForkExec(path, argv, attr)

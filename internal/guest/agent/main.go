@@ -66,6 +66,9 @@ type options struct {
 	// it, sandpit-init reads no config, runs no boot steps and serves only
 	// the layer export.
 	export *exportTarget
+	// rwDisk is the open root folder of the read-write disk of a microVM,
+	// or nil. OpDiskFreeze freezes its file system (freeze.go).
+	rwDisk *os.File
 }
 
 func main(args []string) int {
@@ -119,6 +122,8 @@ type agent struct {
 	// guards it.
 	displayMu sync.Mutex
 	display   *displaySup
+	// freeze stops the writes of the guest for a checkpoint (freeze.go).
+	freeze freezer
 
 	ready    chan struct{}
 	quit     chan struct{}
@@ -515,6 +520,11 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		return
 	}
 	switch req.Op {
+	case guestproto.OpFilesPut, guestproto.OpAgentFiles, guestproto.OpFSEvents, guestproto.OpKitInstall, guestproto.OpKitStart:
+		// These operations write files of the guest.
+		a.freeze.wait()
+	}
+	switch req.Op {
 	case guestproto.OpExecStart:
 		_ = guestproto.WriteJSON(st, a.execs.start(req))
 	case guestproto.OpExecAttach:
@@ -565,6 +575,8 @@ func (a *agent) Serve(req guestproto.Request, st net.Conn) {
 		a.opDisplayStatus(st)
 	case guestproto.OpDisplayConnect:
 		a.opDisplayConnect(st)
+	case guestproto.OpDiskFreeze:
+		a.diskFreeze(req, st)
 	default:
 		_ = guestproto.WriteJSON(st, errResp("unknown operation %q", req.Op))
 	}
@@ -611,6 +623,8 @@ func (a *agent) opShutdown(req guestproto.Request, st net.Conn) {
 // bootVM). The answer of the shutdown call thus gets to the daemon first.
 func (a *agent) shutdown(timeout time.Duration) {
 	a.shutOnce.Do(func() {
+		// A stopped process cannot end.
+		a.freeze.close()
 		a.log.printf("shutdown: stopping all processes (timeout %v)", timeout)
 		deadline := time.Now().Add(timeout)
 		waits, groups := a.execs.terminate()
