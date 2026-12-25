@@ -5951,7 +5951,7 @@ Options:
 
 | Option | Description |
 | --- | --- |
-| `--changed` | Show only the keys with a value that is not the default. |
+| `--changed` | Leave out the keys with the source default. |
 | `--wide` | Also show the default, when a change applies, and a description. |
 
 Examples:
