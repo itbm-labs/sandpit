@@ -80,6 +80,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/backend/helperproc"
+	"github.com/itbm-labs/sandpit/internal/backend/mountpoint"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/gateway/netconf"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
@@ -364,7 +365,11 @@ func (d *driver) checkSpec(spec *backend.Spec) (data, run string, err error) {
 		}
 	}
 	for i, s := range spec.Shadows {
-		what := fmt.Sprintf("shadow folder %d (%s)", i, s.GuestPath)
+		kind := "folder"
+		if s.File {
+			kind = "file"
+		}
+		what := fmt.Sprintf("shadow %s %d (%s)", kind, i, s.GuestPath)
 		if !guestAbsClean(s.GuestPath) || s.GuestPath == "/" {
 			return "", "", fmt.Errorf("%s: bad guest path", what)
 		}
@@ -505,7 +510,8 @@ func bootConfig(spec *backend.Spec) *guestproto.BootConfig { return bootConfigFo
 
 // bootConfigFor returns the boot configuration of the sandbox of spec for
 // a helper of the kind kind. Each mount is a share with the tag of its
-// index, and each shadow folder is shadow/<index> on the read-write disk.
+// index, and each shadow is the folder or the file shadow/<index> on the
+// read-write disk.
 // The share of a review mount is read-only at guestproto.ReviewLowerDir,
 // and BootConfig.Review puts the overlay at the destination of the mount.
 // OpenVMM gives the guest no network card, so for vmmconf.KindOpenVMM the
@@ -541,7 +547,7 @@ func bootConfigFor(spec *backend.Spec, kind string) *guestproto.BootConfig {
 		b.Shares = append(b.Shares, sh)
 	}
 	for i, s := range spec.Shadows {
-		b.Shadows = append(b.Shadows, guestproto.Shadow{Index: i, GuestPath: s.GuestPath})
+		b.Shadows = append(b.Shadows, guestproto.Shadow{Index: i, GuestPath: s.GuestPath, File: s.File})
 	}
 	return b
 }
@@ -666,79 +672,32 @@ func writeBootShare(dir string, boot *guestproto.BootConfig, mke2fs string, file
 	return copyFileAtomic(mke2fs, filepath.Join(dir, filepath.FromSlash(mke2fsName)), 0o755, maxMke2fsBytes)
 }
 
-// makeMountPoints makes the folder of each share and shadow folder that is
-// in another share, in the host folder of that share, when it does not
-// exist. Otherwise the guest would make it through virtio-fs, with a guest
-// owner. The folders of the shares are untrusted, so the driver refuses a
-// symbolic link or a file on the path, as stage 0 does. The driver never
-// writes to the host folder of a review mount: stage 0 makes those mount
-// points in the merged view of the overlay, so in the upper layer.
+// makeMountPoints makes the folder of each share and shadow folder, and the
+// empty file of each shadow file, that is in another share, in the host
+// folder of that share, when it does not exist. Otherwise the guest would
+// make it through virtio-fs, with a guest owner. The folders of the shares
+// are untrusted, so the driver refuses a symbolic link on the path, as
+// stage 0 does. The driver never writes to the host folder of a review
+// mount: stage 0 makes those mount points in the merged view of the overlay,
+// so in the upper layer.
 func makeMountPoints(spec *backend.Spec) error {
-	targets := make([]string, 0, len(spec.Mounts)+len(spec.Shadows))
+	targets := make([]backend.Shadow, 0, len(spec.Mounts)+len(spec.Shadows))
 	for _, m := range spec.Mounts {
-		targets = append(targets, m.Destination)
+		targets = append(targets, backend.Shadow{GuestPath: m.Destination})
 	}
-	for _, s := range spec.Shadows {
-		targets = append(targets, s.GuestPath)
-	}
-	for _, p := range targets {
-		var best *backend.Mount
-		for i := range spec.Mounts {
-			m := &spec.Mounts[i]
-			if strings.HasPrefix(p, m.Destination+"/") && (best == nil || len(m.Destination) > len(best.Destination)) {
-				best = m
-			}
+	targets = append(targets, spec.Shadows...)
+	for _, t := range targets {
+		i := mountpoint.Find(spec.Mounts, t.GuestPath)
+		if i < 0 {
+			continue // Not in a share: the mount point comes from the template.
 		}
-		if best == nil {
-			continue // Not in a share: the folder comes from the template.
-		}
+		best := &spec.Mounts[i]
 		if best.Review {
-			continue // In the review overlay: stage 0 makes the folder.
+			continue // In the review overlay: stage 0 makes it.
 		}
-		rel := strings.TrimPrefix(p, best.Destination+"/")
-		if err := mkdirInRoot(best.Source, rel); err != nil {
-			return fmt.Errorf("make the mount point %s: %w", p, err)
-		}
-	}
-	return nil
-}
-
-// mkdirInRoot makes the folders of the relative path rel in base. It
-// refuses an entry on the path that is not a folder, for example a
-// symbolic link.
-func mkdirInRoot(base, rel string) error {
-	fi, err := os.Stat(base)
-	if err != nil {
-		return err
-	}
-	uid, gid, owned := fileOwner(fi)
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	cur := ""
-	for _, part := range strings.Split(rel, "/") {
-		cur = filepath.Join(cur, part)
-		err := root.Mkdir(cur, 0o755)
-		switch {
-		case err == nil:
-			if os.Geteuid() == 0 && owned {
-				// A root daemon gives the folder the owner of the share.
-				if err := root.Lchown(cur, uid, gid); err != nil {
-					return err
-				}
-			}
-		case errors.Is(err, fs.ErrExist):
-			fi, err := root.Lstat(cur)
-			if err != nil {
-				return err
-			}
-			if !fi.IsDir() {
-				return fmt.Errorf("%s exists and is not a folder", filepath.Join(base, cur))
-			}
-		default:
-			return err
+		rel := strings.TrimPrefix(t.GuestPath, best.Destination+"/")
+		if err := mountpoint.Make(best.Source, rel, t.File); err != nil {
+			return fmt.Errorf("make the mount point %s: %w", t.GuestPath, err)
 		}
 	}
 	return nil

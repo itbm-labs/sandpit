@@ -122,7 +122,8 @@ func TestBuildSpecRootless(t *testing.T) {
 		{"/run/sandpit", c.RuntimeDir + "/guest", false},
 		{"/etc/resolv.conf", files + "/resolv.conf", true},
 		{"/etc/hosts", files + "/hosts", true},
-		{"/home/me/app", "/home/me/app", false},
+		// The workspace has a shadow, so its source is the stage.
+		{"/home/me/app", c.DataDir + "/stage/0", false},
 		{"/ref", "/home/me/ref", true},
 		{"/home/me/app/node_modules", c.DataDir + "/shadow/0", false},
 		{"/var/lib/docker", c.DataDir + "/docker", false},

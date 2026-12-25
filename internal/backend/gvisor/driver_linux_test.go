@@ -373,6 +373,43 @@ func TestMakeShadowMountPoints(t *testing.T) {
 	}
 }
 
+// The mount point and the data of a shadow file are files. The data stays at
+// the next start.
+func TestShadowFileData(t *testing.T) {
+	ws, data := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(ws, ".env"), []byte("SECRET"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	spec := &backend.Spec{
+		Mounts: []backend.Mount{{Source: ws, Destination: "/work"}},
+		Shadows: []backend.Shadow{
+			{GuestPath: "/work/.env", HostDir: filepath.Join(data, "shadow/0"), File: true},
+			{GuestPath: "/work/config/new.env", HostDir: filepath.Join(data, "shadow/1"), File: true},
+		},
+	}
+	want := ""
+	for range 2 {
+		if err := prepareData(data, spec); err != nil {
+			t.Fatal(err)
+		}
+		if err := makeShadowMountPoints(spec); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(spec.Shadows[0].HostDir); err != nil || string(b) != want {
+			t.Errorf("the data = %q, %v; want %q", b, err, want)
+		}
+		want = "OWN"
+		if err := os.WriteFile(spec.Shadows[0].HostDir, []byte(want), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for p, want := range map[string]string{".env": "SECRET", "config/new.env": ""} {
+		if b, err := os.ReadFile(filepath.Join(ws, p)); err != nil || string(b) != want {
+			t.Errorf("%s = %q, %v; want %q", p, b, err, want)
+		}
+	}
+}
+
 func TestDiskUsage(t *testing.T) {
 	dir := t.TempDir()
 	data := make([]byte, 1<<20)

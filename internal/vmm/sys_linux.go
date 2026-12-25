@@ -177,6 +177,31 @@ func ensureOwnedDir(dir string, uid, gid int, mode os.FileMode) error {
 	return os.Chmod(dir, mode)
 }
 
+// ensureOwnedFile makes the file p if it does not exist and, when it is
+// empty, gives it the owner uid:gid and mode. An entry at p that is not a
+// regular file, for example a symbolic link, is an error.
+func ensureOwnedFile(p string, uid, gid int, mode os.FileMode) error {
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, mode)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a file", p)
+	}
+	if fi.Size() > 0 {
+		return nil
+	}
+	if err := f.Chown(uid, gid); err != nil {
+		return fmt.Errorf("set owner of %s: %w", p, err)
+	}
+	return f.Chmod(mode)
+}
+
 // parentPID reads the parent process ID from /proc/<pid>/stat.
 func parentPID(pid int) (int, error) {
 	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")

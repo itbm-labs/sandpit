@@ -168,6 +168,8 @@ func runVM(o options, args []string) int {
 		netBridge: startNetBridge,
 		setEnv:    replaceEnv,
 		powerOff:  func() { powerOff(log) },
+
+		keepShadows: (*vmBoot).keepShadows,
 	})
 }
 
@@ -182,6 +184,8 @@ type vmHooks struct {
 	netBridge func(guestproto.NetConfig) error
 	// setEnv replaces the environment of the process.
 	setEnv func([]string)
+	// keepShadows starts the shadow keeper (shadowkeep_linux.go).
+	keepShadows func(*vmBoot)
 	// powerOff powers the VM off. In a VM, it does not return.
 	powerOff func()
 }
@@ -195,6 +199,9 @@ func bootVM(o options, s *vmBoot, h vmHooks) int {
 		return 1
 	}
 	h.setEnv(r.env)
+	if h.keepShadows != nil && r.build == nil && r.export == nil {
+		h.keepShadows(s)
+	}
 	network := h.network
 	if r.net.Transport == guestproto.NetTransportVsock {
 		network = h.netBridge
@@ -841,8 +848,8 @@ func (s *vmBoot) makeDevLinks() {
 }
 
 // mountData mounts the data folders: /run, the Docker folder, the shares
-// (with the review overlay in review mode) and the shadow folders, in that
-// sequence. The Docker folder, the shadow folders and the upper layer of
+// (with the review overlay in review mode) and the shadow folders and
+// files, in that sequence. The Docker folder, the shadow folders and the upper layer of
 // the review overlay are on the read-write disk. Stage 0 mounts that disk
 // on /.sandpit for a short time to bind them, before /.sandpit gets its
 // own tmpfs. No other process runs yet.
@@ -910,19 +917,15 @@ func (s *vmBoot) mountData(rwDisk string) error {
 	}
 	for _, sd := range byDepth(cfg.Shadows, func(sd guestproto.Shadow) string { return sd.GuestPath }) {
 		src := filepath.Join(tmp, "shadow", strconv.Itoa(sd.Index))
-		if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		if err := s.makeShadowData(src, sd.File); err != nil {
 			return err
 		}
-		if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
-			if err := os.Mkdir(src, 0o755); err != nil {
-				return err
-			}
-			if err := s.sys.chown(src, s.uid, s.gid); err != nil {
-				return err
-			}
-		}
 		dst := s.rootPath(sd.GuestPath)
-		if err := s.mountPoint(sd.GuestPath); err != nil {
+		mountPoint := s.mountPoint
+		if sd.File {
+			mountPoint = s.mountPointFile
+		}
+		if err := mountPoint(sd.GuestPath); err != nil {
 			return err
 		}
 		if err := s.bind(src, dst, false); err != nil {
@@ -1069,18 +1072,7 @@ func rwDiskDir(p string, perm fs.FileMode) error {
 // The merged view of the review overlay is the workspace too, so it counts
 // as a share. The folders that are not in a share come from the template.
 func (s *vmBoot) mountPoint(p string) error {
-	share := ""
-	within := func(base string) {
-		if strings.HasPrefix(p, base+"/") && len(base) > len(share) {
-			share = base
-		}
-	}
-	for _, sh := range s.cfg.Shares {
-		within(sh.Path)
-	}
-	if s.cfg.Review != nil {
-		within(s.cfg.Review.Path)
-	}
+	share := s.shareOf(p)
 	if share == "" {
 		return os.MkdirAll(s.rootPath(p), 0o755)
 	}
@@ -1112,7 +1104,86 @@ func (s *vmBoot) mountPoint(p string) error {
 	return nil
 }
 
-// chownLike gives the folder p the owner of the folder ref.
+// mountPointFile makes the empty file of a shadow file at the guest path p,
+// when it does not exist. The rules are those of mountPoint.
+func (s *vmBoot) mountPointFile(p string) error {
+	parent := filepath.Dir(p)
+	if share := s.shareOf(p); share != parent {
+		if err := s.mountPoint(parent); err != nil {
+			return err
+		}
+	}
+	target := s.rootPath(p)
+	fi, err := os.Lstat(target)
+	if err == nil {
+		if fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("the mount point %s is a symbolic link or a folder, not a file", p)
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if s.cfg.Review != nil && s.shareOf(p) == s.cfg.Review.Path {
+		return s.chownLike(target, s.rootPath(parent))
+	}
+	return nil
+}
+
+// makeShadowData makes the folder or the empty file with the data of a
+// shadow at src on the read-write disk, when it does not exist. The agent
+// user owns it.
+func (s *vmBoot) makeShadowData(src string, file bool) error {
+	if err := os.MkdirAll(filepath.Dir(src), 0o755); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(src)
+	if err == nil {
+		if fi.IsDir() == file {
+			return fmt.Errorf("%s on the read-write disk has the wrong type for its shadow", src)
+		}
+		return nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if file {
+		err = os.WriteFile(src, nil, 0o644)
+	} else {
+		err = os.Mkdir(src, 0o755)
+	}
+	if err != nil {
+		return err
+	}
+	return s.sys.chown(src, s.uid, s.gid)
+}
+
+// shareOf returns the path of the share that the guest path p is in, or "".
+// The merged view of the review overlay counts as a share.
+func (s *vmBoot) shareOf(p string) string {
+	share := ""
+	within := func(base string) {
+		if strings.HasPrefix(p, base+"/") && len(base) > len(share) {
+			share = base
+		}
+	}
+	for _, sh := range s.cfg.Shares {
+		within(sh.Path)
+	}
+	if s.cfg.Review != nil {
+		within(s.cfg.Review.Path)
+	}
+	return share
+}
+
+// chownLike gives the folder or the file p the owner of the folder ref.
 func (s *vmBoot) chownLike(p, ref string) error {
 	fi, err := os.Lstat(ref)
 	if err != nil {

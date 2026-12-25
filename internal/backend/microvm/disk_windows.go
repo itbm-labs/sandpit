@@ -47,9 +47,6 @@ func allocatedBytes(p string, _ os.FileInfo) (int64, error) {
 	return n, err
 }
 
-// fileOwner tells that Windows has no owner IDs of Unix.
-func fileOwner(os.FileInfo) (uid, gid int, ok bool) { return 0, 0, false }
-
 // executable tells if the file with the information fi can be a program.
 // Windows has no execute bits, so each regular file can be one.
 func executable(fi os.FileInfo) bool { return fi.Mode().IsRegular() }

@@ -376,6 +376,58 @@ func TestStage0SandboxPlan(t *testing.T) {
 	}
 }
 
+// shadowFile gives the boot configuration one shadow file in the workspace.
+func shadowFile(bc *guestproto.BootConfig) {
+	bc.Shadows = []guestproto.Shadow{{Index: 0, GuestPath: "/home/me/src/app/.env", File: true}}
+}
+
+// Stage 0 binds a shadow file over a file of the share. When the share does
+// not have the file, it makes an empty one.
+func TestStage0ShadowFile(t *testing.T) {
+	for _, exists := range []bool{true, false} {
+		bc := sandboxBootConfig()
+		shadowFile(&bc)
+		v := newFakeVM(t, bc, guestproto.Config{AgentUser: "agent", AgentUID: 4321})
+		ws := filepath.Join(v.root, "home/me/src/app")
+		want := ""
+		if exists {
+			want = "SECRET=1"
+			if err := os.MkdirAll(ws, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			writeTestFile(t, filepath.Join(ws, ".env"), want, 0o600)
+		}
+		if _, err := v.s.stage0(); err != nil {
+			t.Fatalf("stage 0: %v\n%s", err, v.log.String())
+		}
+		i := slices.Index(v.rec.calls, "mount - R/.sandpit/shadow/0 R/home/me/src/app/.env bind -")
+		if i < 1 || v.rec.calls[i-1] != "chown R/.sandpit/shadow/0 4321:4321" {
+			t.Errorf("calls:\n%s", strings.Join(v.rec.calls, "\n"))
+		}
+		// The calls are fake, so the data is still in the folder of the disk.
+		if fi, err := os.Lstat(filepath.Join(v.root, guestproto.GuestDir, "shadow/0")); err != nil || !fi.Mode().IsRegular() || fi.Size() != 0 {
+			t.Errorf("the data of the shadow: %v, %v", fi, err)
+		}
+		if b, err := os.ReadFile(filepath.Join(ws, ".env")); err != nil || string(b) != want {
+			t.Errorf("the mount point = %q, %v; want %q", b, err, want)
+		}
+	}
+}
+
+// The data of a shadow file on the disk is a folder: the boot stops with an
+// error, and the folder stays.
+func TestStage0ShadowDataType(t *testing.T) {
+	bc := sandboxBootConfig()
+	shadowFile(&bc)
+	v := newFakeVM(t, bc, guestproto.Config{})
+	if err := os.MkdirAll(filepath.Join(v.root, guestproto.GuestDir, "shadow/0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.s.stage0(); err == nil || !strings.Contains(err.Error(), "wrong type for its shadow") {
+		t.Fatalf("stage 0 = %v", err)
+	}
+}
+
 // A symbolic link in the workspace must not move a mount point: stage 0
 // refuses a shadow folder or a share under a link or a file in a share.
 func TestStage0MountPointInShare(t *testing.T) {
@@ -396,6 +448,17 @@ func TestStage0MountPointInShare(t *testing.T) {
 		{"shadow on a file", func(root string) error {
 			return os.WriteFile(filepath.Join(root, "home/me/src/app/node_modules"), nil, 0o644)
 		}, nil, "node_modules is a symbolic link or a file", "/home/me/src/app/node_modules"},
+		{"shadow file on a link", func(root string) error {
+			return os.Symlink("/etc/passwd", filepath.Join(root, "home/me/src/app/.env"))
+		}, shadowFile, "/.env is a symbolic link or a folder, not a file", "/home/me/src/app/.env"},
+		{"shadow file on a folder", func(root string) error {
+			return os.Mkdir(filepath.Join(root, "home/me/src/app/.env"), 0o755)
+		}, shadowFile, "/.env is a symbolic link or a folder, not a file", "/home/me/src/app/.env"},
+		{"shadow file under a link", func(root string) error {
+			return os.Symlink("/etc", filepath.Join(root, "home/me/src/app/a"))
+		}, func(bc *guestproto.BootConfig) {
+			bc.Shadows = []guestproto.Shadow{{GuestPath: "/home/me/src/app/a/.env", File: true}}
+		}, "/a is a symbolic link or a file in the share /home/me/src/app", "/home/me/src/app/a/.env"},
 		{"share in a share on a link", func(root string) error {
 			return os.Symlink("/usr", filepath.Join(root, "home/me/src/app/sub"))
 		}, func(bc *guestproto.BootConfig) {

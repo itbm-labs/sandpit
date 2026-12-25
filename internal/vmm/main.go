@@ -46,6 +46,9 @@ Commands:
                                       a tar stream to standard output
   review-refresh                      refresh the review overlay of a running
                                       gVisor sandbox for its helper
+  shadow-keep                         keep the shadow files and folders of a
+                                      running gVisor sandbox over their paths
+                                      for its helper
   probe --dir <dir> [--rootless]      check namespaces, TAP and overlayfs
   probe --krun --dir <dir> --libkrun <file> --libkrunfw <file>
                                       check KVM, libkrun and the jail of the
@@ -64,6 +67,9 @@ Commands:
 
 // refreshCommand is the command of the refresher (refresh_linux.go).
 const refreshCommand = "review-refresh"
+
+// keepCommand is the command of the shadow keeper (shadow_linux.go).
+const keepCommand = "shadow-keep"
 
 func main(args []string) int {
 	if len(args) == 0 {
@@ -95,6 +101,8 @@ func main(args []string) int {
 		return runReviewGet(args[1:])
 	case refreshCommand:
 		return runReviewRefresh(args[1:])
+	case keepCommand:
+		return runShadowKeep(args[1:])
 	case "probe":
 		return runProbe(args[1:])
 	case "connect":

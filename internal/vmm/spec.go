@@ -183,10 +183,19 @@ func buildMounts(c *vmmconf.Config) []specs.Mount {
 			merged,
 		)
 	}
-	for _, m := range c.Mounts {
-		ms = append(ms, bind(m.Source, m.Destination, m.ReadOnly))
+	for i, m := range c.Mounts {
+		src := m.Source
+		if st := c.StagePath(i); st != "" {
+			// The shadows are on the stage, and a shadow that the keeper
+			// mounts there later also comes to this mount.
+			src = st
+		}
+		ms = append(ms, bind(src, m.Destination, m.ReadOnly))
 	}
-	// The shadow folders come after the workspace, so that they cover it.
+	// The shadows come after the workspace, so that they cover it. They are
+	// also on the stage. But only a mount of runsc makes gVisor refuse to
+	// rename another file over the path, or to delete it: this would change
+	// the file of the host.
 	for _, s := range c.Shadows {
 		ms = append(ms, bind(s.HostDir, s.GuestPath, false))
 	}

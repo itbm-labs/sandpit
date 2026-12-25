@@ -483,8 +483,8 @@ type BootConfig struct {
 	RWSerial string `json:"rw_serial"`
 	// Shares are the virtio-fs shares that stage 0 mounts.
 	Shares []Share `json:"shares"`
-	// Shadows are the folders on the read-write disk that stage 0 mounts
-	// over guest paths.
+	// Shadows are the folders and the files on the read-write disk that
+	// stage 0 mounts over guest paths.
 	Shadows []Shadow `json:"shadows"`
 	// Net is the configuration of the network card.
 	Net NetConfig `json:"net"`
@@ -515,11 +515,14 @@ type Share struct {
 	ReadOnly bool `json:"read_only"`
 }
 
-// Shadow is one shadow folder of a microVM. Stage 0 makes folder
-// shadow/<Index> on the read-write disk and mounts it over GuestPath.
+// Shadow is one shadow folder or shadow file of a microVM. Stage 0 makes
+// the folder or the file shadow/<Index> on the read-write disk and mounts it
+// over GuestPath.
 type Shadow struct {
 	Index     int    `json:"index"`
 	GuestPath string `json:"guest_path"`
+	// File tells that the shadow is a file.
+	File bool `json:"file,omitempty"`
 }
 
 // NetConfig is the configuration of the microVM network card.

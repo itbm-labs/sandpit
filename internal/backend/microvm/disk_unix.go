@@ -35,16 +35,6 @@ func allocatedBytes(_ string, fi os.FileInfo) (int64, error) {
 	return int64(st.Blocks) * 512, nil
 }
 
-// fileOwner returns the owner and the group of the file with the
-// information fi.
-func fileOwner(fi os.FileInfo) (uid, gid int, ok bool) {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, 0, false
-	}
-	return int(st.Uid), int(st.Gid), true
-}
-
 // executable tells if the file with the information fi has an execute
 // bit.
 func executable(fi os.FileInfo) bool { return fi.Mode()&0o111 != 0 }

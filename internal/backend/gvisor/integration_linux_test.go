@@ -376,6 +376,9 @@ func TestIntegration(t *testing.T) {
 	id := randomID(t)
 	data := p.SandboxDataDir(id)
 	shadowHost := filepath.Join(data, vmmconf.ShadowDir, "0")
+	if err := os.WriteFile(filepath.Join(ws, ".env"), []byte("SECRET=1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	spec := &backend.Spec{
 		ID:   id,
 		Name: "itest",
@@ -384,8 +387,11 @@ func TestIntegration(t *testing.T) {
 			RootfsDir: rootfs,
 			Env:       []string{"PATH=/bin:/usr/bin:/sbin:/usr/sbin", "FOO=bar"},
 		},
-		Mounts:    []backend.Mount{{Source: ws, Destination: ws}},
-		Shadows:   []backend.Shadow{{GuestPath: ws + "/node_modules", HostDir: shadowHost}},
+		Mounts: []backend.Mount{{Source: ws, Destination: ws}},
+		Shadows: []backend.Shadow{
+			{GuestPath: ws + "/node_modules", HostDir: shadowHost},
+			{GuestPath: ws + "/.env", HostDir: filepath.Join(data, vmmconf.ShadowDir, "1"), File: true},
+		},
 		Resources: backend.Resources{CPUs: 1, MemoryBytes: 512 << 20},
 		Guest:     guestproto.Config{AgentUser: "agent", AgentUID: agentUID, AgentGID: agentGID},
 		CACertPEM: []byte("test-ca\n"),
@@ -506,6 +512,25 @@ func TestIntegration(t *testing.T) {
 		if b, err := os.ReadFile(filepath.Join(shadowHost, "x")); err != nil || string(b) != "s\n" {
 			t.Errorf("shadow file: %q, %v", b, err)
 		}
+		// The shadow file hides the file of the host, also after a program
+		// on the host replaces the file.
+		if out := g.sh(agent, "cat "+ws+"/.env; echo OWN > "+ws+"/.env"); out != "" {
+			t.Errorf("the sandbox reads %q from the shadow file", out)
+		}
+		next := filepath.Join(ws, ".env.next")
+		if err := os.WriteFile(next, []byte("SECRET=2\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(next, filepath.Join(ws, ".env")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		if out := g.sh(agent, "cat "+ws+"/.env"); out != "OWN" {
+			t.Errorf("after a change on the host, the sandbox reads %q from the shadow file", out)
+		}
+		if b, err := os.ReadFile(filepath.Join(ws, ".env")); err != nil || string(b) != "SECRET=2\n" {
+			t.Errorf("the file of the host: %q, %v", b, err)
+		}
 		if out := g.sh("", "cat /etc/resolv.conf"); out != "nameserver "+netconf.GatewayIP.String() {
 			t.Errorf("resolv.conf %q", out)
 		}
@@ -611,6 +636,9 @@ func TestIntegration(t *testing.T) {
 	}
 	if out := g.sh(fmt.Sprintf("%d:%d", agentUID, agentGID), "cat "+ws+"/node_modules/x"); out != "s" {
 		t.Errorf("the shadow file after a restart: %q", out)
+	}
+	if out := g.sh(fmt.Sprintf("%d:%d", agentUID, agentGID), "cat "+ws+"/.env"); out != "OWN" {
+		t.Errorf("the shadow file .env after a restart: %q", out)
 	}
 
 	// A stop through the helper only: the guest does not answer the agent

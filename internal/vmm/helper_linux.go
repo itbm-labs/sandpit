@@ -85,6 +85,9 @@ type helper struct {
 	// refresher refreshes the review overlay (see refresh_linux.go). It is
 	// nil with no review overlay, and when it did not start.
 	refresher *reviewRefresher
+	// keeper keeps the shadows over their paths (see shadow_linux.go). It
+	// is nil when no shadow is in a mount of the host.
+	keeper *shadowKeeper
 
 	mu   sync.Mutex
 	sess *helperproto.Session
@@ -161,6 +164,12 @@ func (h *helper) run() error {
 	h.startRefresher()
 	if h.refresher != nil {
 		defer h.refresher.close()
+	}
+	if err := h.startShadowKeeper(); err != nil {
+		return err
+	}
+	if h.keeper != nil {
+		defer h.keeper.close()
 	}
 	spec := buildSpec(c, "/proc/"+strconv.Itoa(os.Getpid())+"/ns/net")
 	data, err := json.MarshalIndent(spec, "", "  ")
@@ -338,6 +347,12 @@ func (h *helper) mountRootfs() error {
 			return err
 		}
 		for _, s := range c.Shadows {
+			if s.File {
+				if err := ensureOwnedFile(s.HostDir, agentUID, agentGID, 0o644); err != nil {
+					return fmt.Errorf("prepare the shadow file %s: %w", s.HostDir, err)
+				}
+				continue
+			}
 			if err := ensureOwnedDir(s.HostDir, agentUID, agentGID, 0o755); err != nil {
 				return fmt.Errorf("prepare the shadow folder %s: %w", s.HostDir, err)
 			}

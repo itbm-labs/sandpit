@@ -53,13 +53,16 @@ type Mount struct {
 	Review bool `json:"review,omitempty"`
 }
 
-// Shadow puts a sandbox-local folder over a guest path.
+// Shadow puts a sandbox-local folder or file over a guest path.
 type Shadow struct {
 	// GuestPath is the absolute guest path, for example
 	// /home/me/src/app/node_modules.
 	GuestPath string `json:"guest_path"`
-	// HostDir is the sandbox-local host folder that holds the data.
+	// HostDir is the sandbox-local host folder that holds the data. With
+	// File, it is the file with the data.
 	HostDir string `json:"host_dir"`
+	// File tells that the shadow is a file, for example over a .env file.
+	File bool `json:"file,omitempty"`
 }
 
 // Resources are the limits of a sandbox.
