@@ -185,6 +185,9 @@ export type McpTool = components["schemas"]["McpTool"];
 /** The schema McpTransport of the API. */
 export type McpTransport = components["schemas"]["McpTransport"];
 
+/** The schema MemoryKill of the API. */
+export type MemoryKill = components["schemas"]["MemoryKill"];
+
 /** The schema MirrorClear of the API. */
 export type MirrorClear = components["schemas"]["MirrorClear"];
 

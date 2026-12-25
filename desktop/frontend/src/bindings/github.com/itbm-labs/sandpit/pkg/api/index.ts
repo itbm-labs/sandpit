@@ -76,6 +76,7 @@ export type {
     KitRefArgs,
     KitRetainedVolume,
     KitWidening,
+    MemoryKill,
     MirrorInfo,
     Mount,
     NetworkRecord,

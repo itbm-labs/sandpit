@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from ..models.agent_session import AgentSession
     from ..models.clone_info import CloneInfo
     from ..models.display_size import DisplaySize
+    from ..models.memory_kill import MemoryKill
     from ..models.mount import Mount
     from ..models.port import Port
     from ..models.resources import Resources
@@ -101,6 +102,11 @@ class Sandbox:
             out of it.
         memory_usage_bytes (int | Unset): The memory that the sandbox uses on the host while it runs. Not set when the
             daemon cannot measure it.
+        memory_kill (MemoryKill | Unset): The processes in a running sandbox that the kernel of the host
+            stopped because of the memory, since the sandbox started. The sandbox
+            continues to run. Only the gVisor backend can tell it. Not set when
+            there is no such process. When the kernel stops the sandbox itself,
+            see `stop_reason`.
         agent_session (AgentSession | Unset):
         services (list[str] | Unset): Credential services with a placeholder in this sandbox.
         ports (list[Port] | Unset): The published ports of the sandbox, with their live state.
@@ -134,7 +140,8 @@ class Sandbox:
             the idle timeout is off.
         auto_remove (bool | Unset): The daemon removes the sandbox when it stops.
         pending (SandboxPending | Unset): Settings of an update that wait for the next start of the sandbox. A
-            field that is not set does not change.
+            field that is not set does not change. `resources` has only the limits
+            that change. `mounts` and `shadows` have the full new lists.
     """
 
     id: str
@@ -158,6 +165,7 @@ class Sandbox:
     disk_usage_bytes: int | Unset = UNSET
     disk_stop_bytes: int | Unset = UNSET
     memory_usage_bytes: int | Unset = UNSET
+    memory_kill: MemoryKill | Unset = UNSET
     agent_session: AgentSession | Unset = UNSET
     services: list[str] | Unset = UNSET
     ports: list[Port] | Unset = UNSET
@@ -235,6 +243,10 @@ class Sandbox:
         disk_stop_bytes = self.disk_stop_bytes
 
         memory_usage_bytes = self.memory_usage_bytes
+
+        memory_kill: dict[str, Any] | Unset = UNSET
+        if not isinstance(self.memory_kill, Unset):
+            memory_kill = self.memory_kill.to_dict()
 
         agent_session: dict[str, Any] | Unset = UNSET
         if not isinstance(self.agent_session, Unset):
@@ -339,6 +351,8 @@ class Sandbox:
             field_dict["disk_stop_bytes"] = disk_stop_bytes
         if memory_usage_bytes is not UNSET:
             field_dict["memory_usage_bytes"] = memory_usage_bytes
+        if memory_kill is not UNSET:
+            field_dict["memory_kill"] = memory_kill
         if agent_session is not UNSET:
             field_dict["agent_session"] = agent_session
         if services is not UNSET:
@@ -383,6 +397,7 @@ class Sandbox:
         from ..models.agent_session import AgentSession  # noqa: PLC0415
         from ..models.clone_info import CloneInfo  # noqa: PLC0415
         from ..models.display_size import DisplaySize  # noqa: PLC0415
+        from ..models.memory_kill import MemoryKill  # noqa: PLC0415
         from ..models.mount import Mount  # noqa: PLC0415
         from ..models.port import Port  # noqa: PLC0415
         from ..models.resources import Resources  # noqa: PLC0415
@@ -456,6 +471,13 @@ class Sandbox:
         disk_stop_bytes = d.pop("disk_stop_bytes", UNSET)
 
         memory_usage_bytes = d.pop("memory_usage_bytes", UNSET)
+
+        _memory_kill = d.pop("memory_kill", UNSET)
+        memory_kill: MemoryKill | Unset
+        if isinstance(_memory_kill, Unset):
+            memory_kill = UNSET
+        else:
+            memory_kill = MemoryKill.from_dict(_memory_kill)
 
         _agent_session = d.pop("agent_session", UNSET)
         agent_session: AgentSession | Unset
@@ -577,6 +599,7 @@ class Sandbox:
             disk_usage_bytes=disk_usage_bytes,
             disk_stop_bytes=disk_stop_bytes,
             memory_usage_bytes=memory_usage_bytes,
+            memory_kill=memory_kill,
             agent_session=agent_session,
             services=services,
             ports=ports,

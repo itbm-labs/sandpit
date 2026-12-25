@@ -948,6 +948,34 @@ export interface KitWidening {
 }
 
 /**
+ * MemoryKill The processes in a running sandbox that the kernel of the host
+ * stopped because of the memory, since the sandbox started. The sandbox
+ * continues to run. Only the gVisor backend can tell it. Not set when
+ * there is no such process. When the kernel stops the sandbox itself,
+ * see `stop_reason`.
+ */
+export interface MemoryKill {
+    /**
+     * At The time of the last one.
+     */
+    "at": string;
+
+    /**
+     * Count The number of processes.
+     */
+    "count": number;
+
+    /**
+     * Reason Why the kernel stopped the processes. A later version can have
+     * more reasons.
+     * 
+     * - `memory-limit`: the sandbox needed more than its memory limit.
+     * - `host-memory`: the host had no free memory.
+     */
+    "reason": string;
+}
+
+/**
  * MirrorInfo The pull-through registry mirror of the daemon.
  */
 export interface MirrorInfo {
@@ -2278,6 +2306,15 @@ export interface Sandbox {
     "limited"?: string[] | null;
 
     /**
+     * MemoryKill The processes in a running sandbox that the kernel of the host
+     * stopped because of the memory, since the sandbox started. The sandbox
+     * continues to run. Only the gVisor backend can tell it. Not set when
+     * there is no such process. When the kernel stops the sandbox itself,
+     * see `stop_reason`.
+     */
+    "memory_kill"?: MemoryKill | null;
+
+    /**
      * MemoryUsageBytes The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
      */
     "memory_usage_bytes"?: number | null;
@@ -2328,7 +2365,8 @@ export interface Sandbox {
 
     /**
      * Pending Settings of an update that wait for the next start of the sandbox. A
-     * field that is not set does not change.
+     * field that is not set does not change. `resources` has only the limits
+     * that change. `mounts` and `shadows` have the full new lists.
      */
     "pending"?: SandboxPending | null;
 
@@ -2665,7 +2703,8 @@ export interface SandboxKitSummary {
 
 /**
  * SandboxPending Settings of an update that wait for the next start of the sandbox. A
- * field that is not set does not change.
+ * field that is not set does not change. `resources` has only the limits
+ * that change. `mounts` and `shadows` have the full new lists.
  */
 export interface SandboxPending {
     /**

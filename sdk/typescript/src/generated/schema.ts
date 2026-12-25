@@ -105,10 +105,10 @@ export interface paths {
         put?: never;
         /**
          * Stop a sandbox. The disk stays.
-         * @description Stops the sandbox. When the sandbox has `auto_remove`, the operation
-         *     also removes it, and then has no `sandbox` at its end. When the
-         *     daemon keeps such a sandbox, a warning of the `sandbox` of the
-         *     operation tells why.
+         * @description Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+         *     operation also removes it, and then has no `sandbox` at its end. When
+         *     the daemon keeps such a sandbox, a warning of the `sandbox` of the
+         *     operation tells why. A sandbox that does not run stays.
          */
         post: operations["stopSandbox"];
         delete?: never;
@@ -2222,7 +2222,8 @@ export interface components {
         };
         /**
          * @description Settings of an update that wait for the next start of the sandbox. A
-         *     field that is not set does not change.
+         *     field that is not set does not change. `resources` has only the limits
+         *     that change. `mounts` and `shadows` have the full new lists.
          */
         SandboxPending: {
             resources?: components["schemas"]["Resources"];
@@ -2346,6 +2347,7 @@ export interface components {
              * @description The memory that the sandbox uses on the host while it runs. Not set when the daemon cannot measure it.
              */
             memory_usage_bytes?: number;
+            memory_kill?: components["schemas"]["MemoryKill"];
             agent_session?: components["schemas"]["AgentSession"];
             /** @description Credential services with a placeholder in this sandbox. */
             services?: string[];
@@ -3096,6 +3098,33 @@ export interface components {
             applied: number;
             refused: number;
             conflicts: number;
+        };
+        /**
+         * @description The processes in a running sandbox that the kernel of the host
+         *     stopped because of the memory, since the sandbox started. The sandbox
+         *     continues to run. Only the gVisor backend can tell it. Not set when
+         *     there is no such process. When the kernel stops the sandbox itself,
+         *     see `stop_reason`.
+         */
+        MemoryKill: {
+            /**
+             * @description Why the kernel stopped the processes. A later version can have
+             *     more reasons.
+             *
+             *     - `memory-limit`: the sandbox needed more than its memory limit.
+             *     - `host-memory`: the host had no free memory.
+             */
+            reason: string;
+            /**
+             * Format: int64
+             * @description The number of processes.
+             */
+            count: number;
+            /**
+             * Format: date-time
+             * @description The time of the last one.
+             */
+            at: string;
         };
         /** @description The state of a sandbox in review mode. Set only in `review` mode. */
         ReviewInfo: {

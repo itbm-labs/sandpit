@@ -19,7 +19,8 @@ T = TypeVar("T", bound="SandboxPending")
 @_attrs_define
 class SandboxPending:
     """Settings of an update that wait for the next start of the sandbox. A
-    field that is not set does not change.
+    field that is not set does not change. `resources` has only the limits
+    that change. `mounts` and `shadows` have the full new lists.
 
         Attributes:
             resources (Resources | Unset):

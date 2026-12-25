@@ -67,10 +67,10 @@ def sync_detailed(
 ) -> Response[Error | Operation]:
     """Stop a sandbox. The disk stays.
 
-     Stops the sandbox. When the sandbox has `auto_remove`, the operation
-    also removes it, and then has no `sandbox` at its end. When the
-    daemon keeps such a sandbox, a warning of the `sandbox` of the
-    operation tells why.
+     Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+    operation also removes it, and then has no `sandbox` at its end. When
+    the daemon keeps such a sandbox, a warning of the `sandbox` of the
+    operation tells why. A sandbox that does not run stays.
 
     Args:
         id (str):
@@ -107,10 +107,10 @@ def sync(
 ) -> Error | Operation | None:
     """Stop a sandbox. The disk stays.
 
-     Stops the sandbox. When the sandbox has `auto_remove`, the operation
-    also removes it, and then has no `sandbox` at its end. When the
-    daemon keeps such a sandbox, a warning of the `sandbox` of the
-    operation tells why.
+     Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+    operation also removes it, and then has no `sandbox` at its end. When
+    the daemon keeps such a sandbox, a warning of the `sandbox` of the
+    operation tells why. A sandbox that does not run stays.
 
     Args:
         id (str):
@@ -142,10 +142,10 @@ async def asyncio_detailed(
 ) -> Response[Error | Operation]:
     """Stop a sandbox. The disk stays.
 
-     Stops the sandbox. When the sandbox has `auto_remove`, the operation
-    also removes it, and then has no `sandbox` at its end. When the
-    daemon keeps such a sandbox, a warning of the `sandbox` of the
-    operation tells why.
+     Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+    operation also removes it, and then has no `sandbox` at its end. When
+    the daemon keeps such a sandbox, a warning of the `sandbox` of the
+    operation tells why. A sandbox that does not run stays.
 
     Args:
         id (str):
@@ -180,10 +180,10 @@ async def asyncio(
 ) -> Error | Operation | None:
     """Stop a sandbox. The disk stays.
 
-     Stops the sandbox. When the sandbox has `auto_remove`, the operation
-    also removes it, and then has no `sandbox` at its end. When the
-    daemon keeps such a sandbox, a warning of the `sandbox` of the
-    operation tells why.
+     Stops the sandbox. When the sandbox has `auto_remove` and runs, the
+    operation also removes it, and then has no `sandbox` at its end. When
+    the daemon keeps such a sandbox, a warning of the `sandbox` of the
+    operation tells why. A sandbox that does not run stays.
 
     Args:
         id (str):

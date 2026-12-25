@@ -97,6 +97,7 @@ from .mcp_server_status import McpServerStatus
 from .mcp_server_status_state import McpServerStatusState
 from .mcp_tool import McpTool
 from .mcp_transport import McpTransport
+from .memory_kill import MemoryKill
 from .mirror_clear import MirrorClear
 from .mirror_info import MirrorInfo
 from .mount import Mount
@@ -316,6 +317,7 @@ __all__ = (
     "McpServerStatusState",
     "McpTool",
     "McpTransport",
+    "MemoryKill",
     "MirrorClear",
     "MirrorInfo",
     "Mount",
