@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/itbm-labs/sandpit/pkg/api"
@@ -50,6 +51,18 @@ func TestMCPPart(t *testing.T) {
 	h.srv.SetMCPStatus("claude-app", api.McpServerStatus{Name: "zoo", State: api.McpServerStatusStateReady, Tools: 1})
 	h.srv.Publish("mcp.server", "claude-app", map[string]any{"sandbox": "id-claude-app", "name": "zoo", "state": "ready"})
 	h.waitText("4 servers, 1 waits for approval, 1 needs a login.")
+}
+
+// TestMCPPartStopped checks that a server that is stopped shows the number of
+// tools of its last result.
+func TestMCPPartStopped(t *testing.T) {
+	p := &mcpPart{e: plainEnv(20), sandbox: "claude-app", m: &api.SandboxMcp{Enabled: true, Servers: []api.McpServerStatus{{
+		Name: "docs", Scope: "global", State: api.McpServerStatusStateStopped,
+		LastResult: &api.McpServerResult{State: api.McpServerResultStateReady, Tools: 7},
+	}}}}
+	if s := p.view(100, 20); !strings.Contains(s, " 7  ready") {
+		t.Errorf("no number of tools in:\n%s", s)
+	}
 }
 
 // TestMCPPartEmpty checks a sandbox with no servers, and a daemon that does

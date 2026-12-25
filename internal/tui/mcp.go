@@ -265,7 +265,7 @@ func (p *mcpPart) view(w, h int) string {
 	sel := p.nav.index(keys)
 	for i := p.nav.offset; i < min(p.nav.offset+p.tableHeight(), len(list)); i++ {
 		s := list[i]
-		marker, scope, last := "", "sandbox", "-"
+		marker, scope, last, tools := "", "sandbox", "-", s.Tools
 		if i == sel {
 			marker = ">"
 		}
@@ -274,9 +274,11 @@ func (p *mcpPart) view(w, h int) string {
 		}
 		if r := s.LastResult; r != nil {
 			last = termtext.OneLine(string(r.State), maxText) + " " + localTime(r.At).Format("15:04:05")
+			// A server that is stopped now has no tools in its state.
+			tools = r.Tools
 		}
 		line := truncate(strings.TrimRight(cells(marker, termtext.OneLine(s.Name, maxText), scope, termtext.OneLine(string(s.State), maxText),
-			strconv.Itoa(s.Tools), last), " "), w)
+			strconv.Itoa(tools), last), " "), w)
 		state, _ := mcpState(s)
 		switch {
 		case i == sel:
