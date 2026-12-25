@@ -281,10 +281,18 @@ func TestPolicyLogFailureNote(t *testing.T) {
 		rec("api.anthropic.com", 401, "The balanced preset allows api.anthropic.com:443 (rule balanced:x). The server refused the secret anthropic."),
 		rec("api.openai.com", 404, "The balanced preset allows api.openai.com:443 (rule balanced:x)."),
 		rec("github.com", 200, "The balanced preset allows github.com:443 (rule balanced:x). The gateway sent the Git request again."),
+		// A tunnel of the HTTP proxy whose dial failed has no request.
+		{Time: time.Now(), Sandbox: "box", Decision: api.NetworkRecordDecisionAllow, Host: "down.example", Port: 443, PathType: api.PathTypeForward, RuleId: "r-1",
+			Reason: ptr("The gateway allowed the connection, but the upstream dial failed: lookup down.example: no such host")},
+		{Time: time.Now(), Sandbox: "box", Decision: api.NetworkRecordDecisionAllow, Host: "up.example", Port: 443, PathType: api.PathTypeForward, RuleId: "r-1",
+			Reason: ptr("Rule r-1 allows up.example:443.")},
 	}
 	h.srv.Unlock()
 	h.mustRun(0, "policy", "log")
 	out := h.out()
+	if !strings.Contains(out, "the upstream dial failed: lookup down.example: no such host") || strings.Contains(out, "Rule r-1 allows") {
+		t.Errorf("no cause of the failed dial, or the text of the rule:\n%s", out)
+	}
 	if !strings.Contains(out, "GET /v1 401; The server refused the secret anthropic.") {
 		t.Errorf("no cause of the failure:\n%s", out)
 	}

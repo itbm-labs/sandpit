@@ -677,9 +677,15 @@ func (p *recordPrinter) print(r api.NetworkRecord) {
 }
 
 // failureNote returns what the gateway knows about the failure of an allowed
-// HTTP request, for example that the server refused a secret, or "". The
-// first sentence of the reason tells only which rule allows the request.
+// connection or HTTP request, for example that the server refused a secret,
+// or "". The first sentence of the reason of a request tells only which rule
+// allows the request.
 func failureNote(r api.NetworkRecord) string {
+	// The gateway writes this for a connection that failed before a request,
+	// for example because the host name does not resolve.
+	if note, ok := strings.CutPrefix(str(r.Reason), "The gateway allowed the connection, but "); ok {
+		return note
+	}
 	if str(r.Method) == "" || r.Status == nil || *r.Status < http.StatusBadRequest {
 		return ""
 	}

@@ -146,12 +146,19 @@ func recordTime(t, now time.Time) string {
 // warnNoSandbox tells that no sandbox has the name, for a log with no
 // record. The user can have made a typing error.
 func (a *app) warnNoSandbox(ctx context.Context, c *client.Client, name string) {
-	if name == "" {
-		return
-	}
-	if _, err := c.GetSandbox(ctx, name); client.IsNotFound(err) {
+	if noSandbox(ctx, c, name) {
 		a.warnf("no sandbox has the name %s, and the log has no record of it. List the sandboxes: %s", clean(name), a.sandpitCmd("ls"))
 	}
+}
+
+// noSandbox tells if the daemon has no sandbox with the name. An empty name
+// is for all sandboxes.
+func noSandbox(ctx context.Context, c *client.Client, name string) bool {
+	if name == "" {
+		return false
+	}
+	_, err := c.GetSandbox(ctx, name)
+	return client.IsNotFound(err)
 }
 
 // logGroup is a line of policy log --summary: the records with the same

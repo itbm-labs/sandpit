@@ -50,6 +50,10 @@ DETAILS.`,
 			if err != nil {
 				return err
 			}
+			if len(list) == 0 && noSandbox(cmd.Context(), c, sandbox) {
+				// The user can have made a typing error.
+				a.warnf("no sandbox has the name %s. List the sandboxes: %s", clean(sandbox), a.sandpitCmd("ls"))
+			}
 			if a.jsonOut() {
 				return a.printJSON(list)
 			}

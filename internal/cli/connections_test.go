@@ -46,6 +46,19 @@ func TestPolicyConnections(t *testing.T) {
 	if strings.TrimSpace(h.out()) != "[]" {
 		t.Errorf("empty json = %q", h.out())
 	}
+	const warning = "no sandbox has the name none. List the sandboxes: sandpit ls"
+	if !strings.Contains(h.errs(), warning) {
+		t.Errorf("a sandbox that does not exist, json: stderr %q", h.errs())
+	}
+	h.mustRun(0, "policy", "connections", "--sandbox", "none")
+	if !strings.Contains(h.errs(), warning) {
+		t.Errorf("a sandbox that does not exist: stderr %q", h.errs())
+	}
+	h.srv.AddSandbox(api.Sandbox{Name: "quiet", Agent: "claude"})
+	h.mustRun(0, "policy", "connections", "--sandbox", "quiet")
+	if strings.Contains(h.errs(), "no sandbox has the name") || !strings.Contains(h.errs(), "No connections are open.") {
+		t.Errorf("a sandbox with no connections: stderr %q", h.errs())
+	}
 }
 
 func TestPolicyConnectionsMany(t *testing.T) {
