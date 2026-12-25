@@ -3365,6 +3365,30 @@ $ sandpit daemon install
 $ sandpit daemon install --linger
 ```
 
+### sandpit daemon log-level
+
+Show or change the level of the daemon log.
+
+```text
+sandpit daemon log-level [LEVEL]
+```
+
+Log-level changes the level of the daemon log: debug, info, warn or error. A
+level also has the messages of the higher levels. With no LEVEL, the command
+prints the present level.
+
+The level applies at once and until the daemon stops. The daemon starts again
+with the level of its flag -log-level, which is info by default. The log can
+have the names of hosts and of files at each level.
+
+Examples:
+
+```console
+$ sandpit daemon log-level debug
+$ sandpit daemon logs --follow
+$ sandpit daemon log-level info
+```
+
 ### sandpit daemon logs
 
 Show the daemon log.
@@ -3381,6 +3405,39 @@ Options:
 | --- | --- |
 | `-f, --follow` | Wait for new lines. |
 | `-n, --tail N` | Show only the last N lines (0 shows all). |
+
+### sandpit daemon reload
+
+Make the daemon read its settings and policy again.
+
+```text
+sandpit daemon reload
+```
+
+Reload makes the daemon read these files again, and shows the result of
+each part:
+
+  - settings.yaml, with the event sinks
+  - policy.yaml
+  - the organisation policy
+  - the definitions of the MCP servers
+
+A part with an error keeps its old state, and the other parts reload. An
+event sink with an error is disabled, and the other sinks run. When a part
+has an error, the exit code is 1.
+
+Some settings apply only when the daemon starts. When one of them has a new
+value, reload tells its name and how to restart the daemon.
+
+Reload also works for the daemon of another host (--host). On Linux and
+macOS, the signal SIGHUP does the same, and then only the daemon log has
+the result.
+
+Examples:
+
+```console
+$ sandpit daemon reload
+```
 
 ### sandpit daemon start
 
@@ -3661,6 +3718,186 @@ Options:
 | Option | Description |
 | --- | --- |
 | `-f, --force` | Do not ask for a confirmation. |
+
+### sandpit settings
+
+Show and change the settings of the daemon.
+
+```text
+sandpit settings
+```
+
+Settings shows and changes the settings file of the daemon, settings.yaml. A
+key has the name of its group and its own name, for example
+approvals.timeout. "sandpit settings ls" shows all keys.
+
+A change keeps the comments and the other keys of the file. Sandpit checks
+the new value first, and it does not write a file that the daemon cannot
+read. Then the daemon reads the file again: you do not have to reload or
+restart it. Some keys apply only when the daemon starts, and the command
+tells you about them.
+
+The commands also work for the daemon of another host (--host), when your
+token has the scope admin. A key that names a program or a file of that
+host, or that opens the host to other computers, changes only on the host
+itself.
+
+Examples:
+
+```console
+$ sandpit settings ls
+$ sandpit settings set resources.memory 8GiB
+$ sandpit settings unset resources.memory
+$ sandpit settings edit
+```
+
+### sandpit settings edit
+
+Change the settings file in your editor.
+
+```text
+sandpit settings edit
+```
+
+Edit opens a copy of the settings file in the editor of $VISUAL or $EDITOR.
+With none of them, it uses nano or vi, or Notepad on Windows. When you close
+the editor, Sandpit checks the copy, writes it to the settings file and
+makes the daemon read it.
+
+When the copy has an error, Sandpit shows the error and asks if you want to
+edit the copy again. The settings file does not change until the copy is
+good. An editor that runs in its own window must wait until you close the
+file, for example "code --wait".
+
+Edit works only on the computer of the daemon, because the API does not give
+the passwords and the tokens of the file.
+
+Examples:
+
+```console
+$ sandpit settings edit
+$ VISUAL="code --wait" sandpit settings edit
+```
+
+### sandpit settings get
+
+Print the value of a setting.
+
+```text
+sandpit settings get KEY
+```
+
+Get prints the value of one key that the daemon uses. A list has one item on
+each line. A map and a list of entries, for example event_sinks, are YAML.
+
+For the local daemon, the output has the full value, also a password in the
+URL of the upstream proxy. For the daemon of another host, the output does
+not have the passwords and the tokens.
+
+Examples:
+
+```console
+$ sandpit settings get approvals.timeout
+$ sandpit settings get agents.claude
+```
+
+### sandpit settings ls
+
+List the settings with their values.
+
+```text
+sandpit settings ls [KEY...] [flags]
+```
+
+Ls lists the keys of the settings file with the values that the daemon uses.
+SOURCE is the place of the value:
+
+  file          the settings file sets the key
+  default       no place sets the key
+  environment   a variable of the daemon, for example HTTPS_PROXY
+  organisation  the organisation policy does not permit another value
+
+Give a KEY or the name of a group, for example resources, to see only these
+keys. When the daemon does not run, the list has only the values of the file
+and the defaults.
+
+The table hides the password of the upstream proxy, and it shows only the
+names of the event sinks and of the driver plug-ins. The output of --format
+json has the full values. For the daemon of another host, no output has the
+passwords and the tokens.
+
+Options:
+
+| Option | Description |
+| --- | --- |
+| `--changed` | Show only the keys with a value that is not the default. |
+| `--wide` | Also show the default, when a change applies, and a description. |
+
+Examples:
+
+```console
+$ sandpit settings ls
+$ sandpit settings ls approvals mcp.helper --wide
+$ sandpit settings ls --changed
+```
+
+### sandpit settings path
+
+Print the path of the settings file.
+
+```text
+sandpit settings path
+```
+
+Path prints the path of the settings file on the computer of the daemon. The
+file does not exist until something changes a setting.
+
+### sandpit settings set
+
+Change a setting.
+
+```text
+sandpit settings set KEY VALUE...
+```
+
+Set writes the value of one key to the settings file, and makes the daemon
+read the file again.
+
+Give the items of a list as more than one VALUE. Put -- before a VALUE that
+starts with "-". A list of entries, for example event_sinks, is one VALUE in
+YAML or JSON. For a long value, use "sandpit settings edit".
+
+An entry of a map has its name after the key: agents.claude, or
+credentials.rate_limits.anthropic.
+
+Examples:
+
+```console
+$ sandpit settings set approvals.enabled true
+$ sandpit settings set resources.memory 8GiB
+$ sandpit settings set hooks.start /usr/local/bin/one /usr/local/bin/two
+$ sandpit settings set agents.claude registry.example.com/team/claude-code:1
+$ sandpit settings set event_sinks '[{"name": "local", "type": "jsonl", "path": "/home/me/events.jsonl"}]'
+```
+
+### sandpit settings unset
+
+Remove a setting from the file, so that its default applies.
+
+```text
+sandpit settings unset KEY...
+```
+
+Unset removes one or more keys from the settings file, and makes the daemon
+read the file again. Then the defaults of the keys apply. KEY can also be a
+group, for example approvals: then unset removes each key of the group.
+
+Examples:
+
+```console
+$ sandpit settings unset resources.memory
+$ sandpit settings unset approvals agents.claude
+```
 
 ### sandpit setup
 

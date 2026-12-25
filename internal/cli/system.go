@@ -28,7 +28,7 @@ import (
 
 func (a *app) daemonCmd() *cobra.Command {
 	cmd := groupCmd("daemon", "Start, stop and check the daemon")
-	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonInstallCmd(), a.daemonUninstallCmd(), a.daemonStatusCmd(), a.daemonLogsCmd())
+	cmd.AddCommand(a.daemonStartCmd(), a.daemonStopCmd(), a.daemonInstallCmd(), a.daemonUninstallCmd(), a.daemonStatusCmd(), a.daemonReloadCmd(), a.daemonLogsCmd(), a.daemonLogLevelCmd())
 	return cmd
 }
 
@@ -467,6 +467,11 @@ func (a *app) daemonStatusCmd() *cobra.Command {
 			}
 			fmt.Fprintf(a.out, "Sandboxes: %d (%d running). Backend: %s. Preset: %s. Secret store: %s.\n",
 				info.SandboxesTotal, info.SandboxesRunning, clean(info.DefaultBackend), info.Preset, clean(info.SecretStore))
+			if info.SettingsError != nil {
+				a.warnf("The settings file has an error: %s. The daemon uses the settings from before the error. Correct the file: sandpit settings edit",
+					strings.TrimSuffix(oneLine(*info.SettingsError), "."))
+			}
+			a.restartNote(strs(info.SettingsRestartKeys))
 			return nil
 		},
 	}

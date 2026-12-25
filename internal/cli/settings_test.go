@@ -1,0 +1,587 @@
+package cli
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/itbm-labs/sandpit/pkg/api"
+	"github.com/itbm-labs/sandpit/pkg/client/clienttest"
+)
+
+// localHarness is a harness whose daemon is the local daemon.
+func localHarness(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t)
+	s, err := clienttest.StartAt(noSocket(t, h))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	s.Settings.File = h.paths.SettingsFile()
+	h.srv = s
+	return h
+}
+
+// writeSettingsFile writes the settings file of h.
+func (h *harness) writeSettingsFile(text string) {
+	h.t.Helper()
+	if err := os.MkdirAll(h.paths.ConfigDir, 0o700); err != nil {
+		h.t.Fatal(err)
+	}
+	if err := os.WriteFile(h.paths.SettingsFile(), []byte(text), 0o600); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
+func (h *harness) settingsText() string {
+	h.t.Helper()
+	b, err := os.ReadFile(h.paths.SettingsFile())
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// has fails the test when text does not have each of want.
+func has(t *testing.T, text string, want ...string) {
+	t.Helper()
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			t.Errorf("no %q in:\n%s", w, text)
+		}
+	}
+}
+
+func TestDaemonReload(t *testing.T) {
+	h := newHarness(t)
+	h.mustRun(0, "daemon", "reload")
+	has(t, h.out(), "PART", "settings", "organisation policy   ok       state none", "MCP servers")
+	if h.errs() != "" {
+		t.Errorf("stderr: %s", h.errs())
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/system/reload")); n != 1 {
+		t.Errorf("%d reload requests", n)
+	}
+
+	h.srv.Lock()
+	h.srv.ReloadResult = &api.ReloadResult{
+		Parts: []api.ReloadPart{
+			{Name: "settings", Ok: true},
+			{Name: "policy", Error: ptr("line 3: bad\x1b[31m rule")},
+			{Name: "event_sinks", Error: ptr("sink x is disabled. type must be jsonl"), Detail: ptr("2 sinks")},
+		},
+		RestartKeys: []string{"decision_hooks", "remote.ssh"},
+		Warnings:    []string{"no proxy"},
+	}
+	h.srv.Unlock()
+	h.mustRun(1, "daemon", "reload")
+	has(t, h.errs(),
+		`Warning: policy: line 3: bad\x1b[31m rule. The old state stays in use.`,
+		"Warning: event sinks: sink x is disabled. type must be jsonl\n",
+		"Warning: The changes of decision_hooks and remote.ssh apply only after a restart of the daemon. Run: sandpit daemon stop, then sandpit daemon start.",
+		"Warning: no proxy",
+		"Error: the reload has an error: policy, event sinks")
+	h.mustRun(1, "--format", "json", "daemon", "reload")
+	var res api.ReloadResult
+	if err := json.Unmarshal([]byte(h.out()), &res); err != nil || len(res.Parts) != 3 {
+		t.Errorf("json: %v\n%s", err, h.out())
+	}
+}
+
+// A daemon without the call: the error tells what to do.
+func TestDaemonReloadOldDaemon(t *testing.T) {
+	h := newHarness(t)
+	shutdownServer(t, noSocket(t, h), 404)
+	h.mustRun(125, "daemon", "reload")
+	has(t, h.errs(), "older than this CLI", "sandpit daemon stop, then sandpit daemon start")
+}
+
+func TestSettingsSet(t *testing.T) {
+	h := localHarness(t)
+	h.writeSettingsFile("# Mine.\nbackend: gvisor # pinned\n")
+	h.mustRun(0, "settings", "set", "approvals.enabled", "on")
+	if got, want := h.out(), "approvals.enabled: true\n"; got != want {
+		t.Errorf("stdout %q, want %q", got, want)
+	}
+	has(t, h.errs(), "The change applies at once.")
+	h.mustRun(0, "settings", "set", "hooks.start", "/bin/a", "/bin/b")
+	has(t, h.out(), "hooks.start: /bin/a, /bin/b")
+	h.mustRun(0, "settings", "set", "agents.claude", "reg.example.com/x:1")
+	has(t, h.errs(), "The change applies to new sandboxes.")
+	if got, want := h.settingsText(), `# Mine.
+backend: gvisor # pinned
+approvals:
+  enabled: true
+hooks:
+  start:
+    - /bin/a
+    - /bin/b
+agents:
+  claude: reg.example.com/x:1
+`; got != want {
+		t.Errorf("the file is:\n%s\nwant:\n%s", got, want)
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/system/reload")); n != 3 {
+		t.Errorf("%d reload requests, want 3", n)
+	}
+
+	// A key that needs a restart: the daemon names it.
+	h.srv.Lock()
+	h.srv.ReloadResult = &api.ReloadResult{Ok: true, Parts: []api.ReloadPart{{Name: "settings", Ok: true}}, RestartKeys: []string{"remote.ssh"}}
+	h.srv.Unlock()
+	h.mustRun(0, "settings", "set", "remote.ssh", "false")
+	has(t, h.errs(), "The change of remote.ssh applies only after a restart of the daemon.")
+	if strings.Contains(h.errs(), "The change applies") {
+		t.Errorf("two times to apply: %s", h.errs())
+	}
+
+	h.mustRun(0, "--format", "json", "settings", "unset", "hooks")
+	var out struct {
+		Settings []api.Setting
+		Reload   *api.ReloadResult
+	}
+	if err := json.Unmarshal([]byte(h.out()), &out); err != nil || len(out.Settings) != 3 || out.Settings[1].Source != "default" || out.Reload == nil {
+		t.Errorf("json: %v\n%s", err, h.out())
+	}
+	h.mustRun(0, "settings", "unset", "agents.claude", "docker")
+	has(t, h.out(), "agents.claude: no entry", "docker: true (default)")
+	has(t, h.errs(), "The settings file does not set docker.")
+	before := len(h.srv.RequestsTo("POST", "/v1/system/reload"))
+	h.mustRun(0, "settings", "unset", "docker")
+	if n := len(h.srv.RequestsTo("POST", "/v1/system/reload")); n != before {
+		t.Error("unset of a key that the file does not have made the daemon reload")
+	}
+}
+
+func TestSettingsSetErrors(t *testing.T) {
+	h := localHarness(t)
+	h.writeSettingsFile("backend: gvisor\n")
+	for _, c := range []struct {
+		args []string
+		code int
+		want []string
+	}{
+		{[]string{"approvals.enabled=true"}, 125, []string{"sandpit settings set approvals.enabled true"}},
+		{[]string{"approvals.enabled"}, 125, []string{"give a KEY and a VALUE"}},
+		{[]string{"approvals", "on"}, 125, []string{"approvals is a group of keys", "Use approvals.enabled or approvals.timeout."}},
+		{[]string{"approval.enabled", "on"}, 125, []string{`the settings have no key "approval.enabled"`, "approvals.enabled"}},
+		{[]string{"nothing-like-it", "on"}, 125, []string{"List the keys: sandpit settings ls"}},
+		{[]string{"docker", "2"}, 125, []string{"use true or false"}},
+		{[]string{"backend", "nope"}, 125, []string{"unknown backend"}},
+		{[]string{"event_sinks", `[{"name": "x", "type": "file"}]`}, 125, []string{"event_sinks[0]: type must be jsonl"}},
+	} {
+		h.mustRun(c.code, append([]string{"settings", "set"}, c.args...)...)
+		has(t, h.errs(), c.want...)
+	}
+	if got := h.settingsText(); got != "backend: gvisor\n" {
+		t.Errorf("an error changed the file:\n%s", got)
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/system/reload")); n != 0 {
+		t.Errorf("%d reload requests after errors", n)
+	}
+	h.mustRun(125, "settings", "unset")
+	h.mustRun(125, "settings", "unset", "backend", "nope")
+	if got := h.settingsText(); got != "backend: gvisor\n" {
+		t.Errorf("unset changed the file before it checked each name:\n%s", got)
+	}
+
+	// The daemon refuses the file, for example a daemon of another version.
+	h.srv.Lock()
+	h.srv.ReloadResult = &api.ReloadResult{Parts: []api.ReloadPart{{Name: "settings", Error: ptr("unknown backend")}}}
+	h.srv.Unlock()
+	h.mustRun(1, "settings", "set", "docker", "false")
+	has(t, h.errs(), "Warning: settings: unknown backend. The old state stays in use.", "the daemon did not accept the settings file")
+}
+
+// The commands work when the daemon does not run, and they make the folder.
+func TestSettingsNoDaemon(t *testing.T) {
+	h := newHarness(t)
+	noSocket(t, h)
+	h.mustRun(0, "settings", "path")
+	if got := strings.TrimSpace(h.out()); got != h.paths.SettingsFile() {
+		t.Errorf("path %q", got)
+	}
+	h.mustRun(0, "settings", "get", "approvals.timeout")
+	if h.out() != "30s\n" {
+		t.Errorf("get: %q", h.out())
+	}
+	h.mustRun(0, "settings", "set", "approvals.timeout", "2m")
+	has(t, h.errs(), "The daemon does not run.")
+	if got := h.settingsText(); got != "approvals:\n  timeout: 2m\n" {
+		t.Errorf("the file is %q", got)
+	}
+	h.mustRun(1, "settings", "get", "agents.claude")
+	has(t, h.errs(), "the settings file does not set agents.claude")
+	h.mustRun(125, "settings", "get", "approvals")
+	has(t, h.errs(), "sandpit settings ls approvals")
+
+	// An old daemon has no reload call: the file is good, and the error says so.
+	shutdownServer(t, h.paths.Socket(), 404)
+	h.mustRun(1, "settings", "set", "docker", "false")
+	has(t, h.errs(), "the new settings are in "+h.paths.SettingsFile()+", but the daemon did not read them", "older than this CLI")
+	has(t, h.settingsText(), "docker: false")
+}
+
+// The daemon can have another configuration folder than the shell.
+func TestSettingsFileOfDaemon(t *testing.T) {
+	h := localHarness(t)
+	h.mustRun(0, "--format", "json", "settings", "path")
+	has(t, h.out(), `"file": "`+h.paths.SettingsFile()+`"`, `"exists": false`)
+
+	other := filepath.Join(t.TempDir(), "settings.yaml")
+	h.srv.Lock()
+	h.srv.Settings.File = other
+	h.srv.Unlock()
+	h.mustRun(0, "settings", "set", "docker", "false")
+	if b, err := os.ReadFile(other); err != nil || string(b) != "docker: false\n" {
+		t.Errorf("the file of the daemon: %q, %v", b, err)
+	}
+	if _, err := os.Stat(h.paths.SettingsFile()); !os.IsNotExist(err) {
+		t.Errorf("set wrote the file of the shell: %v", err)
+	}
+
+	// A daemon with another file system, for example in a container: the
+	// API has its file.
+	dir := filepath.Join(t.TempDir(), "none")
+	h.srv.Lock()
+	h.srv.Settings.File = filepath.Join(dir, "settings.yaml")
+	h.srv.Unlock()
+	h.mustRun(0, "settings", "set", "docker", "false")
+	if got := h.out(); got != "docker: false\n" {
+		t.Errorf("stdout %q", got)
+	}
+	if n := len(h.srv.RequestsTo("PATCH", "/v1/system/settings/keys")); n != 1 {
+		t.Errorf("%d changes through the API, want 1", n)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Errorf("set made the folder: %v", err)
+	}
+	h.mustRun(125, "settings", "edit")
+	has(t, h.errs(), "works only on the computer of the daemon", "sandpit settings set KEY VALUE")
+}
+
+// The daemon of another host: the commands use the API.
+func TestSettingsRemote(t *testing.T) {
+	h := newHarness(t) // Another socket than the one of the local daemon.
+	h.srv.Lock()
+	h.srv.RemoteClient = true
+	h.srv.Unlock()
+	h.mustRun(0, "settings", "path")
+	if got := strings.TrimSpace(h.out()); got != h.srv.Settings.File {
+		t.Errorf("path %q", got)
+	}
+	h.mustRun(0, "--format", "json", "settings", "path")
+	if strings.Contains(h.out(), "exists") {
+		t.Errorf("the CLI cannot know if the file of a remote daemon exists: %s", h.out())
+	}
+
+	h.mustRun(0, "settings", "set", "approvals.timeout", "2m")
+	if got := h.out(); got != "approvals.timeout: 2m\n" {
+		t.Errorf("stdout %q", got)
+	}
+	has(t, h.errs(), "The change applies at once.")
+	h.mustRun(0, "settings", "set", "network.upstream_proxy", "http://me:secret@proxy.example.com:3128")
+	for _, args := range [][]string{{"get", "network.upstream_proxy"}, {"ls", "network"}, {"ls", "--format", "json"}} {
+		h.mustRun(0, append([]string{"settings"}, args...)...)
+		has(t, h.out(), "proxy.example.com:3128")
+		if strings.Contains(h.out(), "secret@") {
+			t.Errorf("%v shows the password of a remote daemon:\n%s", args, h.out())
+		}
+	}
+	h.mustRun(0, "settings", "ls", "--changed", "-q")
+	if got := h.out(); got != "approvals.timeout\nnetwork.upstream_proxy\n" {
+		t.Errorf("ls --changed -q: %q", got)
+	}
+	h.mustRun(0, "settings", "unset", "network", "docker")
+	has(t, h.out(), "network.upstream_proxy: empty (default)")
+	has(t, h.errs(), "The settings file does not set docker.")
+
+	// Only the host itself can change a key that names a program.
+	h.mustRun(125, "settings", "set", "hooks.start", "/tmp/x")
+	has(t, h.errs(), "a remote client cannot change hooks.start", "Run the command on the computer of the daemon.")
+	h.mustRun(125, "settings", "set", "nope", "1")
+	has(t, h.errs(), `the settings have no key "nope"`)
+	h.mustRun(125, "settings", "get", "approvals")
+	has(t, h.errs(), "approvals is a group of keys")
+
+	h.mustRun(125, "settings", "edit")
+	has(t, h.errs(), "works only on the computer of the daemon", "sandpit settings set KEY VALUE")
+
+	// The file of the daemon has an error: the list has the settings in use.
+	h.srv.Lock()
+	h.srv.EditSettings = func(l *api.SettingsList) {
+		l.Error = ptr("yaml: line 3: bad\x1b[31m value")
+		l.RestartKeys = &[]string{"remote.ssh"}
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "settings", "ls")
+	has(t, h.errs(), `The settings file has an error: yaml: line 3: bad\x1b[31m value. The daemon uses the settings from before the error.`,
+		"The change of remote.ssh applies only after a restart of the daemon.")
+}
+
+// A remote daemon without the calls.
+func TestSettingsRemoteOldDaemon(t *testing.T) {
+	h := newHarness(t)
+	sock := noSocket(t, h)
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.paths.RuntimeDir = t.TempDir() // The daemon is not the local one.
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/system/settings", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"backend": "auto", "resources": {}, "file": "/srv/settings.yaml"}`))
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(l) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	for _, args := range [][]string{{"ls"}, {"get", "docker"}, {"set", "docker", "false"}, {"unset", "docker"}} {
+		h.mustRun(125, append([]string{"settings"}, args...)...)
+		has(t, h.errs(), "older than this CLI", "Run the command on the computer of the daemon")
+	}
+}
+
+// The daemon knows values that the file does not have.
+func TestSettingsSources(t *testing.T) {
+	h := localHarness(t)
+	h.writeSettingsFile("docker: true\nresources: {cpus: 3}\n")
+	h.srv.Lock()
+	h.srv.EditSettings = func(l *api.SettingsList) {
+		for i := range l.Settings {
+			switch x := &l.Settings[i]; x.Key {
+			case "docker":
+				x.Value, x.Text, x.Summary = false, "false", "false"
+				x.Source, x.Note = api.SettingSourceOrganisation, ptr("The organisation policy turns it off.")
+			case "network.upstream_proxy":
+				x.Value, x.Text, x.Summary = "http://p.example.com", "http://p.example.com", "http://p.example.com"
+				x.Source = api.SettingSourceEnvironment
+			}
+		}
+	}
+	h.srv.Unlock()
+	h.mustRun(0, "settings", "ls", "--wide")
+	for _, want := range []string{
+		`(?m)^docker +false +organisation +true +to new sandboxes`,
+		`(?m)^network.upstream_proxy +http://p.example.com +environment +- +at once`,
+		`(?m)^resources.cpus +3 +file +\d+ +to new sandboxes`,
+	} {
+		if !regexp.MustCompile(want).MatchString(h.out()) {
+			t.Errorf("no %s in:\n%s", want, h.out())
+		}
+	}
+	has(t, h.errs(), "docker: The organisation policy turns it off.")
+	h.mustRun(0, "settings", "ls", "--changed", "-q")
+	if got, want := h.out(), "resources.cpus\ndocker\nnetwork.upstream_proxy\n"; got != want {
+		t.Errorf("ls --changed -q: %q, want %q", got, want)
+	}
+	h.mustRun(0, "settings", "get", "docker")
+	if h.out() != "false\n" {
+		t.Errorf("get: %q", h.out())
+	}
+	// The file gets the value, and the command tells that it has no effect.
+	h.mustRun(0, "settings", "set", "docker", "on")
+	if got := h.out(); got != "docker: false (organisation policy)\n" {
+		t.Errorf("set: %q", got)
+	}
+	has(t, h.errs(), "docker: The organisation policy turns it off.")
+}
+
+func TestDaemonLogLevel(t *testing.T) {
+	h := newHarness(t)
+	h.mustRun(125, "daemon", "log-level") // The fake has no level yet.
+	has(t, h.errs(), "older than this CLI")
+	h.mustRun(0, "daemon", "log-level", "debug")
+	has(t, h.out(), "The level of the daemon log is debug until the daemon stops.")
+	h.mustRun(0, "daemon", "log-level")
+	if h.out() != "debug\n" {
+		t.Errorf("log-level: %q", h.out())
+	}
+	h.mustRun(0, "--format", "json", "daemon", "log-level", "warn")
+	has(t, h.out(), `"level": "warn"`)
+	h.mustRun(125, "daemon", "log-level", "loud")
+	has(t, h.errs(), `debug, info, warn or error, not "loud"`)
+
+	shutdownServer(t, noSocket(t, h), 404)
+	h.mustRun(125, "daemon", "log-level", "info")
+	has(t, h.errs(), "older than this CLI", "Restart the daemon")
+}
+
+// Daemon status tells about settings that the daemon does not use.
+func TestDaemonStatusSettings(t *testing.T) {
+	h := newHarness(t)
+	h.mustRun(0, "daemon", "status")
+	if h.errs() != "" {
+		t.Errorf("stderr: %s", h.errs())
+	}
+	h.srv.Lock()
+	h.srv.Info.SettingsError = ptr("yaml: line 2: bad")
+	h.srv.Info.SettingsRestartKeys = &[]string{"decision_hooks"}
+	h.srv.Unlock()
+	h.mustRun(0, "daemon", "status")
+	has(t, h.errs(), "Warning: The settings file has an error: yaml: line 2: bad.", "sandpit settings edit",
+		"The change of decision_hooks applies only after a restart of the daemon.")
+}
+
+func TestSettingsLs(t *testing.T) {
+	h := localHarness(t)
+	h.writeSettingsFile(`resources: {cpus: 3}
+network: {upstream_proxy: "http://me:secret@proxy.example.com:3128"}
+credentials: {rate_limits: {anthropic: 5/m, "kit:a.b": 6/m}}
+event_sinks: [{name: one, type: http, endpoint: "https://x.example.com/?token=abc"}]
+`)
+	h.mustRun(0, "settings", "ls")
+	has(t, h.out(), "KEY", "resources.cpus ", "http://me:xxxxx@proxy.example.com:3128", "credentials.rate_limits.kit:a.b", "1 entry: one")
+	for _, no := range []string{"secret@", "token=abc"} {
+		if strings.Contains(h.out(), no) {
+			t.Errorf("ls shows %q", no)
+		}
+	}
+	h.mustRun(0, "settings", "ls", "--changed", "-q")
+	if got, want := h.out(), "resources.cpus\nnetwork.upstream_proxy\nevent_sinks\ncredentials.rate_limits.anthropic\ncredentials.rate_limits.kit:a.b\n"; got != want {
+		t.Errorf("ls --changed -q:\n%s\nwant:\n%s", got, want)
+	}
+	h.mustRun(0, "settings", "ls", "--wide", "resources", "docker")
+	has(t, h.out(), "APPLIES", "resources.memory", "to new sandboxes", "Turn on Docker Engine")
+	if strings.Contains(h.out(), "backend") {
+		t.Errorf("ls resources docker has another key:\n%s", h.out())
+	}
+	h.mustRun(125, "settings", "ls", "nope")
+	h.mustRun(0, "--format", "json", "settings", "ls", "event_sinks")
+	has(t, h.out(), "token=abc", `"source": "file"`)
+
+	h.writeSettingsFile("backend: nope\n")
+	h.mustRun(125, "settings", "ls")
+	has(t, h.errs(), "the settings file "+h.paths.SettingsFile()+" has an error: unknown backend", "sandpit settings edit")
+	// The user can repair the file.
+	h.mustRun(0, "settings", "set", "backend", "auto")
+	h.mustRun(0, "settings", "ls", "--changed")
+}
+
+// fakeEditor makes an editor that writes the texts to its file, one for
+// each start. An argument with a space tests that the shell reads the
+// value.
+func (h *harness) fakeEditor(texts ...string) {
+	h.t.Helper()
+	dir := filepath.Join(h.wd, "ed it")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	for i, s := range texts {
+		if err := os.WriteFile(filepath.Join(dir, "text"+string(rune('0'+i))), []byte(s), 0o600); err != nil {
+			h.t.Fatal(err)
+		}
+	}
+	script := `#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+[ "$1" = "--flag x" ] || exit 9
+n=$(cat count 2>/dev/null || echo 0)
+echo $((n+1)) >count
+cp "$2" seen
+echo "$2" >name
+[ -f "text$n" ] || exit 0
+cat "text$n" >"$2"
+`
+	p := filepath.Join(dir, "editor")
+	if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
+		h.t.Fatal(err)
+	}
+	h.env["VISUAL"] = `"` + p + `" "--flag x"`
+}
+
+// edited returns a file of fakeEditor.
+func (h *harness) edited(name string) string {
+	h.t.Helper()
+	b, err := os.ReadFile(filepath.Join(h.wd, "ed it", name))
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func TestSettingsEdit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake editor is a shell script")
+	}
+	h := localHarness(t)
+	h.term.isTerm = true
+
+	// The first text has an error; the second is good.
+	h.stdin = strings.NewReader("\n")
+	h.fakeEditor("backend: nope\n", "backend: gvisor # mine\n")
+	h.mustRun(0, "settings", "edit")
+	has(t, h.errs(), "The new text has an error: unknown backend", "Edit the text again? [Y/n]", "Saved "+h.paths.SettingsFile())
+	if got := h.settingsText(); got != "backend: gvisor # mine\n" {
+		t.Errorf("the file is %q", got)
+	}
+	if h.edited("count") != "2" || h.edited("seen") != "backend: nope" {
+		t.Errorf("the editor ran %s times, and the last time it saw %q", h.edited("count"), h.edited("seen"))
+	}
+	if _, err := os.Stat(filepath.Dir(h.edited("name"))); !os.IsNotExist(err) {
+		t.Errorf("the temporary folder stays: %v", err)
+	}
+	if n := len(h.srv.RequestsTo("POST", "/v1/system/reload")); n != 1 {
+		t.Errorf("%d reload requests", n)
+	}
+
+	// No change.
+	h.fakeEditor()
+	h.mustRun(0, "settings", "edit")
+	has(t, h.errs(), "No change.")
+
+	// The user stops: the text stays in the temporary file.
+	if err := os.Remove(filepath.Join(h.wd, "ed it", "count")); err != nil {
+		t.Fatal(err)
+	}
+	h.stdin = strings.NewReader("n\n")
+	h.fakeEditor("backend: nope\n")
+	h.mustRun(1, "settings", "edit")
+	has(t, h.errs(), "the settings file did not change", "Your text is in ")
+	tmp := h.edited("name")
+	if b, err := os.ReadFile(tmp); err != nil || string(b) != "backend: nope\n" {
+		t.Errorf("the text of the user: %q, %v", b, err)
+	}
+	os.RemoveAll(filepath.Dir(tmp))
+	if got := h.settingsText(); got != "backend: gvisor # mine\n" {
+		t.Errorf("the file is %q", got)
+	}
+
+	// An editor that fails.
+	h.env["VISUAL"] = "exit 3;"
+	h.mustRun(1, "settings", "edit")
+	has(t, h.errs(), "failed: exit status 3")
+
+	// No editor on the computer.
+	delete(h.env, "VISUAL")
+	h.probes = defaultProbes()
+	h.probes.lookPath = func(string) (string, error) { return "", os.ErrNotExist }
+	h.mustRun(125, "settings", "edit")
+	has(t, h.errs(), "no editor found", "EDITOR")
+}
+
+// A new file starts with a header that shows the format.
+func TestSettingsEditNewFile(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake editor is a shell script")
+	}
+	h := newHarness(t)
+	noSocket(t, h)
+	h.fakeEditor()
+	h.mustRun(0, "settings", "edit")
+	has(t, h.edited("seen"), "# The settings of the Sandpit daemon.")
+	if _, err := os.Stat(h.paths.SettingsFile()); !os.IsNotExist(err) {
+		t.Errorf("edit with no change made the file: %v", err)
+	}
+	h.fakeEditor("x", settingsHeader+"docker: false\n")
+	h.mustRun(0, "settings", "edit")
+	has(t, h.errs(), "The daemon does not run.")
+	has(t, h.settingsText(), "docker: false")
+}
