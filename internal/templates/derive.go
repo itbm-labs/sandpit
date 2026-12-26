@@ -9,7 +9,6 @@ import (
 	"io"
 	"slices"
 	"sync"
-	"time"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/types"
@@ -256,7 +255,7 @@ func (s *store) touch(d string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if r := s.recs[d]; r != nil {
-		r.PulledAt = time.Now().UTC()
+		s.stampLocked(r)
 		// An error stays for the next write of the index.
 		_ = s.saveLocked()
 	}
@@ -450,7 +449,6 @@ func (s *store) deriveImage(ctx context.Context, ref string, src source, base *d
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r = s.putLocked(r)
-	r.PulledAt = time.Now().UTC()
 	r.Derived = &derivation{
 		Key: o.Key, Base: src.norm, BaseDigest: base.digest.String(), BaseConfig: base.mf.Config.Digest.String(),
 		BaseSignedBy: base.signed, Layer: layer.desc, DiffID: layer.diffID.String(),

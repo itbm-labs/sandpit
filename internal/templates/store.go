@@ -311,6 +311,7 @@ func (s *store) putLocked(r *record) *record {
 		_ = s.unholdLocked(held)
 	}(r.heldDisks)
 	r.heldDisks = nil
+	s.stampLocked(r)
 	if old == nil {
 		s.recs[r.Digest] = r
 		return r
@@ -325,6 +326,20 @@ func (s *store) putLocked(r *record) *record {
 		s.setDisks(old, r.Disks)
 	}
 	return old
+}
+
+// stampLocked sets the time of r to now. The new time is later than each time
+// of the last moment in the store: the clock of Windows has steps, and a clock
+// can go back a little, but the newest record must be the last one. s.mu must
+// be held.
+func (s *store) stampLocked(r *record) {
+	now := time.Now().UTC()
+	for _, o := range s.recs {
+		if d := o.PulledAt.Sub(now); d >= 0 && d < time.Second {
+			now = o.PulledAt.Add(time.Microsecond)
+		}
+	}
+	r.PulledAt = now
 }
 
 // sortedLocked returns the records, newest first.

@@ -278,7 +278,7 @@ func (s *store) commitBlobs(ctx context.Context, o CommitOptions, ref, createdBy
 		// The same image again: add the reference, then make the
 		// missing artefacts with no lock.
 		dangling := s.addRefLocked(r, ref)
-		r.PulledAt = time.Now().UTC()
+		s.stampLocked(r)
 		err := s.saveLocked()
 		s.mu.Unlock()
 		unlock()

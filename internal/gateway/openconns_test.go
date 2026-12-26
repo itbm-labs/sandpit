@@ -17,6 +17,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/policy"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // waitConn waits for an open connection that matches.
@@ -80,7 +81,7 @@ func TestConnectionsRaw(t *testing.T) {
 		r.RuleID != "db" || r.Decision != "allow" || r.Time.Before(before) || r.Time.After(time.Now()) {
 		t.Errorf("connection %+v", r)
 	}
-	time.Sleep(20 * time.Millisecond)
+	time.Sleep(20*time.Millisecond + waittest.ClockStep)
 	if r := h.gw.Connections(sandboxName); len(r) != 1 || r[0].DurationMS < 20 {
 		t.Errorf("connections of the sandbox: %+v", r)
 	}

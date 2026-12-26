@@ -24,8 +24,6 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
-
-	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // deriveRegistry is a registry that a test can stop. It counts the
@@ -244,7 +242,6 @@ func TestDeriveRefresh(t *testing.T) {
 	}
 
 	// The same base: the template is up to date.
-	waittest.Later(t)
 	o.Refresh = true
 	same, err := s.Derive(t.Context(), o, nil)
 	if err != nil || same.Digest != old.Digest || !same.PulledAt.After(old.PulledAt) {
@@ -383,7 +380,6 @@ func TestDeriveLocalBase(t *testing.T) {
 	}
 	build("one")
 	check(false, "one")
-	waittest.Later(t)
 	build("two")
 	check(false, "one")
 	check(true, "two")
