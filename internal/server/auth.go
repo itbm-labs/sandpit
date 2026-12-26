@@ -19,8 +19,8 @@ import (
 
 // Authentication and authorisation of API requests.
 //
-// The request order of the handler is: logRequests, refuseBrowsers,
-// authenticate, idempotency, the router, authorize (in apiMux), and then
+// The request order of the handler is: logRequests, authenticate,
+// refuseBrowsers, idempotency, the router, authorize (in apiMux), and then
 // the handler with its own checks (authorizeCreate, authorizePublish,
 // authorizePull, the cancel check of CancelOperation).
 //
@@ -28,8 +28,8 @@ import (
 // connection and the token in the header "Authorization: Bearer <token>".
 // The daemon never reads a token from a query. A request on the local
 // socket with no token has the admin scope. A request with a token has the
-// scope of the token. A request on the remote socket or on the TLS
-// listener needs a token. A missing or bad token gives 401
+// scope of the token. A request on the remote socket, on the TLS listener
+// or on the HTTP listener needs a token. A missing or bad token gives 401
 // unauthenticated. Authentication runs before the idempotency cache, so
 // that a kept answer never goes to a caller that did not authenticate.
 //
@@ -49,14 +49,19 @@ const (
 	TransportSSH = "ssh"
 	// TransportTLS is the TLS listener. Each request needs a token.
 	TransportTLS = "tls"
+	// TransportHTTP is the HTTP listener on a loopback address, for a
+	// tunnel or a reverse proxy. Each request needs a token.
+	TransportHTTP = "http"
 )
 
 // Limits of the authentication.
 const (
 	// authMaxFailures failed authentications from one source in
 	// authWindow block the source for authBlock. The limit applies to
-	// each address on the TLS listener, and to the remote socket as a
-	// whole. The local socket has no limit: its user has the admin scope
+	// each address on the TLS listener, and to the remote socket and the
+	// HTTP listener as a whole. On the HTTP listener, all clients have the
+	// address of this computer, so there a valid token also works during a
+	// block. The local socket has no limit: its user has the admin scope
 	// with no token.
 	authMaxFailures = 20
 	authWindow      = time.Minute
@@ -81,14 +86,14 @@ type transportKey struct{}
 
 // ConnContext returns a function for http.Server.ConnContext. The function
 // marks each connection of the listener of the server with transport:
-// TransportLocal, TransportSSH or TransportTLS. A connection with no mark
-// counts as TransportLocal, and a request over TLS always counts as
+// TransportLocal, TransportSSH, TransportTLS or TransportHTTP. A connection
+// with no mark counts as TransportLocal, and a request over TLS always counts as
 // TransportTLS. Set it on every listener that is not the local socket.
-// ConnContext panics when transport is not one of the three values, so
+// ConnContext panics when transport is not one of these values, so
 // that a mistake shows when the daemon starts.
 func ConnContext(transport string) func(ctx context.Context, c net.Conn) context.Context {
 	switch transport {
-	case TransportLocal, TransportSSH, TransportTLS:
+	case TransportLocal, TransportSSH, TransportTLS, TransportHTTP:
 	default:
 		panic("server: unknown API transport " + strconv.Quote(transport))
 	}
@@ -125,6 +130,8 @@ type requestInfo struct {
 	tokenID   string
 	tokenName string
 	pattern   string
+	// blocked tells that the limiter refused the request.
+	blocked bool
 }
 
 // requestInfoKey is the context key of the requestInfo of a request.
@@ -151,22 +158,30 @@ type authFailure struct {
 // authenticate finds the principal of each request and puts it into the
 // request context. It refuses a request with no valid token (401), and a
 // request from a source that the limiter blocks (503).
+//
+// Behind a tunnel, all clients of the HTTP listener are one source, and each
+// program on the computer can send bad tokens to it. So a block of the HTTP
+// listener does not stop a request with a valid token: else one bad client
+// could lock out all the others. A token has 256 random bits, so the block is
+// not what keeps an attacker from a guess. It limits the log and the events.
 func (s *server) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		transport := transportOf(r)
 		source := authSource(transport, r)
+		var wait time.Duration
+		blocked := false
 		if source != "" {
-			if wait, blocked := s.limiter.blocked(source); blocked {
-				// writeJSON and not writeError: the block has its own log
-				// line, and writeError logs each 5xx answer.
-				w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
-				writeJSON(w, http.StatusServiceUnavailable, apiErrorBody(
-					unavailable("the daemon blocks this source for a short time after too many failed authentications").
-						withHint(fmt.Sprintf("Wait %d seconds, then try again with a valid token.", int(authBlock/time.Second)))))
-				return
-			}
+			wait, blocked = s.limiter.blocked(source)
+		}
+		if blocked && transport != TransportHTTP {
+			writeBlocked(w, r, wait)
+			return
 		}
 		p, active, fail := s.authenticateRequest(r, transport)
+		if fail != nil && blocked {
+			writeBlocked(w, r, wait)
+			return
+		}
 		if fail != nil {
 			s.authFailed(r, transport, source, fail)
 			s.writeError(w, r, fail.err)
@@ -183,6 +198,21 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// writeBlocked sends the answer for a source that the limiter blocks for
+// wait. The block has its own log line, so the refused requests are in the
+// log only at the debug level. Else a program with no token could fill the
+// log and push out the older lines. For the same reason, writeBlocked uses
+// writeJSON and not writeError, which logs each 5xx answer.
+func writeBlocked(w http.ResponseWriter, r *http.Request, wait time.Duration) {
+	if ri := requestInfoOf(r); ri != nil {
+		ri.blocked = true
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
+	writeJSON(w, http.StatusServiceUnavailable, apiErrorBody(
+		unavailable("the daemon blocks this source for a short time after too many failed authentications").
+			withHint(fmt.Sprintf("Wait %d seconds, then try again with a valid token.", int(authBlock/time.Second)))))
 }
 
 // authenticateRequest finds the principal of r. With a token, it also
@@ -311,8 +341,8 @@ func logPath(r *http.Request) string {
 }
 
 // authSource returns the source of r for the limiter of failed
-// authentications: the address on the TLS listener, the remote socket as a
-// whole, and "" for the local socket, which has no limit.
+// authentications: the address on the TLS listener, the remote socket or the
+// HTTP listener as a whole, and "" for the local socket, which has no limit.
 func authSource(transport string, r *http.Request) string {
 	switch transport {
 	case TransportLocal:

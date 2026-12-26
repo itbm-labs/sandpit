@@ -24,9 +24,10 @@ import (
 	"github.com/itbm-labs/sandpit/internal/server"
 )
 
-// The remote access of the daemon: the remote socket for SSH and the TLS
-// listener with client certificates. The daemon reads remote.ssh and
-// remote.tls only at its start (restartKeys).
+// The remote access of the daemon: the remote socket for SSH, the TLS
+// listener with client certificates and the HTTP listener on a loopback
+// address. The daemon reads remote.ssh, remote.tls and remote.http only at
+// its start (restartKeys).
 //
 // The remote socket (paths.Paths.RemoteSocket) exists when remote.ssh is
 // on, which is the default. It has mode 0600 and the same peer check as
@@ -40,11 +41,20 @@ import (
 // maxTLSConns open connections. The remotetls package keeps the
 // certificates and the private keys.
 //
+// The HTTP listener runs when remote.http.listen is set. The settings
+// accept only a loopback address, because the listener has no encryption. A
+// tunnel or a reverse proxy on the same computer brings the requests of
+// other computers to it. Each program on the computer, also of another
+// user, can connect to it, so each request needs an API token
+// (server.TransportHTTP). It has at most maxHTTPConns open connections.
+//
 // The gateway refuses each connection from a sandbox to the TLS listener
-// (reserved, policy.RuleDaemonAPI). With the listener on all addresses,
-// it refuses the port on the loopback addresses, on the unspecified
-// address and on each address of a host interface. With the listener on
-// one address, it refuses only that address.
+// and to the HTTP listener (reserved, policy.RuleDaemonAPI). With the TLS
+// listener on all addresses, it refuses the port on the loopback addresses,
+// on the unspecified address and on each address of a host interface. With
+// the TLS listener on one address, it refuses only that address. It refuses
+// the port of the HTTP listener on each loopback address and on the
+// unspecified address, which also leads to this computer.
 //
 // A remote part that does not start does not stop the daemon: the log
 // tells why at the error level, and the local socket works. The API then
@@ -54,6 +64,12 @@ import (
 // listener. The listener waits with each new connection until another
 // connection closes.
 const maxTLSConns = 64
+
+// maxHTTPConns is the largest number of open connections of the HTTP
+// listener. It is higher than maxTLSConns, because all clients can come
+// through one tunnel, which keeps idle connections open. The limit protects
+// the file descriptors of the daemon from other programs on the computer.
+const maxHTTPConns = 256
 
 // remote is the remote access of the daemon. It implements
 // server.RemoteAccess.
@@ -76,6 +92,14 @@ type remote struct {
 	bound atomic.Pointer[netip.AddrPort]
 	// res is the address that the gateway refuses, or nil.
 	res atomic.Pointer[reservedAddr]
+	// http is remote.http.listen at the start, or "".
+	http string
+	// httpBound is the address of the HTTP listener while it listens.
+	httpBound atomic.Pointer[netip.AddrPort]
+	// httpPort is the port of the HTTP listener that the gateway refuses,
+	// or 0. It stays when the listener does not start, because the settings
+	// reserve the port for the daemon.
+	httpPort atomic.Uint32
 	// interfaceAddrs returns the addresses of the host interfaces. Nil
 	// means net.InterfaceAddrs. Tests replace it.
 	interfaceAddrs func() ([]net.Addr, error)
@@ -104,6 +128,10 @@ func newRemote(s config.Settings, p paths.Paths, store secrets.Store, log *slog.
 		ssh:    s.RemoteSSHEnabled(),
 		socket: p.RemoteSocket(),
 		listen: s.Remote.TLS.Listen,
+		http:   s.Remote.HTTP.Listen,
+	}
+	if ap, err := netip.ParseAddrPort(r.http); err == nil {
+		r.httpPort.Store(uint32(ap.Port()))
 	}
 	if r.listen == "" {
 		return r
@@ -144,15 +172,22 @@ func reservationFor(listen string) *reservedAddr {
 	return res
 }
 
-// reserved tells if a connection to ip and port goes to the TLS listener
-// of the daemon. It is the ReservedPort function of the gateway. When the
-// host interfaces cannot be read, it refuses the port on each address.
+// reserved tells if a connection to ip and port goes to the TLS listener or
+// to the HTTP listener of the daemon. It is the ReservedPort function of the
+// gateway. When the host interfaces cannot be read, it refuses the port of a
+// TLS listener on all addresses for each address.
 func (r *remote) reserved(ip netip.Addr, port uint16) bool {
-	res := r.res.Load()
-	if res == nil || port != res.port || !ip.IsValid() {
+	if !ip.IsValid() || port == 0 {
 		return false
 	}
 	ip = ip.WithZone("").Unmap()
+	if uint32(port) == r.httpPort.Load() && (ip.IsLoopback() || ip.IsUnspecified()) {
+		return true
+	}
+	res := r.res.Load()
+	if res == nil || port != res.port {
+		return false
+	}
 	if !res.all {
 		return ip == res.ip
 	}
@@ -182,6 +217,17 @@ func (r *remote) reserved(ip netip.Addr, port uint16) bool {
 		}
 	}
 	return false
+}
+
+// reservedHostAddr tells if a sandbox cannot publish a port on ip and port,
+// because the TLS listener or the HTTP listener of the daemon has the address.
+// It is reserved, but an unspecified ip also covers a TLS listener on one
+// address.
+func (r *remote) reservedHostAddr(ip netip.Addr, port uint16) bool {
+	if res := r.res.Load(); res != nil && port == res.port && ip.IsUnspecified() {
+		return true
+	}
+	return r.reserved(ip, port)
 }
 
 // apiListener is a listener of the API with the transport of its
@@ -215,8 +261,8 @@ type writerFunc func(p []byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
-// listeners starts the remote socket and the TLS listener, as the
-// settings tell. A listener that does not start is not in the result; the
+// listeners starts the remote socket, the TLS listener and the HTTP
+// listener, as the settings tell. A listener that does not start is not in the result; the
 // log tells why.
 func (r *remote) listeners() []apiListener {
 	var out []apiListener
@@ -234,6 +280,14 @@ func (r *remote) listeners() []apiListener {
 				"listen", r.listen, "error", err)
 		} else {
 			out = append(out, apiListener{ln: ln, transport: server.TransportTLS, tls: true})
+		}
+	}
+	if r.http != "" {
+		if ln, err := r.listenHTTP(); err != nil {
+			r.log.Error("the HTTP listener does not start; HTTP access to the daemon does not work until a restart",
+				"listen", r.http, "error", err)
+		} else {
+			out = append(out, apiListener{ln: ln, transport: server.TransportHTTP})
 		}
 	}
 	return out
@@ -278,6 +332,29 @@ func (r *remote) listenTLS() (net.Listener, error) {
 	return tls.NewListener(&boundListener{Listener: limited, bound: &r.bound}, r.tls.ServerConfig()), nil
 }
 
+// listenHTTP starts the HTTP listener with the connection limit. It checks
+// the real address again: the listener has no encryption, so it must never be
+// open to other computers.
+func (r *remote) listenHTTP() (net.Listener, error) {
+	ln, err := net.Listen("tcp", r.http)
+	if err != nil {
+		return nil, err
+	}
+	addr, err := netip.ParseAddrPort(ln.Addr().String())
+	if err != nil {
+		ln.Close()
+		return nil, fmt.Errorf("read the address of the listener: %w", err)
+	}
+	if !addr.Addr().IsLoopback() {
+		ln.Close()
+		return nil, fmt.Errorf("%s is not a loopback address", addr)
+	}
+	r.httpPort.Store(uint32(addr.Port()))
+	r.httpBound.Store(&addr)
+	r.log.Info("the HTTP listener listens", "address", addr.String())
+	return &boundListener{Listener: netutil.LimitListener(ln, maxHTTPConns), bound: &r.httpBound}, nil
+}
+
 // upListener sets up to false when the listener closes.
 type upListener struct {
 	net.Listener
@@ -289,7 +366,8 @@ func (l *upListener) Close() error {
 	return l.Listener.Close()
 }
 
-// boundListener clears the address of the TLS listener when it closes.
+// boundListener clears the address of the TLS listener or of the HTTP
+// listener when it closes.
 // The gateway keeps refusing the port.
 type boundListener struct {
 	net.Listener
@@ -318,6 +396,9 @@ func (r *remote) RemoteState() server.RemoteState {
 	st := server.RemoteState{SSH: r.socketUp.Load()}
 	if st.SSH {
 		st.Socket = r.socket
+	}
+	if a := r.httpBound.Load(); a != nil {
+		st.HTTP, st.HTTPListen = true, a.String()
 	}
 	addr := r.bound.Load()
 	if r.tls == nil || addr == nil {

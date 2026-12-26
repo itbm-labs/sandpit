@@ -116,6 +116,7 @@ func (s *server) ConnectSandboxSSH(w http.ResponseWriter, r *http.Request, id ap
 		s.log.Debug("SSH: WebSocket upgrade failed", "sandbox", id, "error", err)
 		return
 	}
+	defer s.keepOpen(r, ws)()
 	res := bridgeSSH(r.Context(), ws, guest)
 	s.log.Debug("SSH bridge ended", "sandbox", id, "result", res)
 }

@@ -923,7 +923,8 @@ SDK, see [Go SDK](api.md#go-sdk).
   `sandpit_sdk`.
 - The SDKs read `SANDPIT_HOST`, `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and
   `SANDPIT_SSH_COMMAND`, as the CLI does. They do not read the saved hosts
-  of `sandpit host add`. See
+  of `sandpit host add`, and they do not support an `https://` or an
+  `http://` host. See
   [Connect to a daemon](sdks.md#connect-to-a-daemon).
 
 ### Change the default base template

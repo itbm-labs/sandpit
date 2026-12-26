@@ -91,6 +91,9 @@ var _ loginManager = (*oauth.Manager)(nil)
 const (
 	// sseKeepAlive is the interval of the SSE comment lines.
 	sseKeepAlive = 15 * time.Second
+	// wsKeepAlive is the interval of the pings on the WebSockets of the HTTP
+	// listener (keepOpen).
+	wsKeepAlive = 30 * time.Second
 	// streamWriteTimeout drops a stream client that does not read.
 	streamWriteTimeout = 30 * time.Second
 )
@@ -108,6 +111,8 @@ type server struct {
 	idem      *idemCache
 	injector  *credentials.Injector
 	keepAlive time.Duration
+	// pingInterval is wsKeepAlive. Tests replace it.
+	pingInterval time.Duration
 	// customMu serialises the changes of custom secrets, so that the
 	// value and the definition of one PUT stay together.
 	customMu sync.Mutex
@@ -162,14 +167,15 @@ func build(opts Options) (*server, error) {
 		return nil, fmt.Errorf("server: %w", err)
 	}
 	s := &server{
-		opts:      opts,
-		log:       opts.Logger,
-		idem:      newIdemCache(time.Now),
-		injector:  credentials.NewInjectorOptions(credentials.InjectorOptions{Store: opts.Secrets, Custom: custom, Settings: opts.Settings.Get}),
-		keepAlive: sseKeepAlive,
-		scopes:    scopes,
-		limiter:   newAuthLimiter(time.Now),
-		active:    newActiveRequests(),
+		opts:         opts,
+		log:          opts.Logger,
+		idem:         newIdemCache(time.Now),
+		injector:     credentials.NewInjectorOptions(credentials.InjectorOptions{Store: opts.Secrets, Custom: custom, Settings: opts.Settings.Get}),
+		keepAlive:    sseKeepAlive,
+		pingInterval: wsKeepAlive,
+		scopes:       scopes,
+		limiter:      newAuthLimiter(time.Now),
+		active:       newActiveRequests(),
 	}
 	if s.log == nil {
 		s.log = slog.New(slog.DiscardHandler)
@@ -184,7 +190,7 @@ func build(opts Options) (*server, error) {
 }
 
 // handler returns the HTTP handler with all middleware. A request goes
-// through logRequests, refuseBrowsers, authenticate, idempotency and the
+// through logRequests, authenticate, refuseBrowsers, idempotency and the
 // router, which checks the scope of the route (authorize).
 func (s *server) handler() http.Handler {
 	mux := &apiMux{mux: http.NewServeMux(), s: s}
@@ -195,8 +201,8 @@ func (s *server) handler() http.Handler {
 	})
 	var h http.Handler = mux
 	h = s.idempotency(h)
-	h = s.authenticate(h)
 	h = s.refuseBrowsers(h)
+	h = s.authenticate(h)
 	h = s.logRequests(h)
 	return h
 }
@@ -302,7 +308,8 @@ func (r *statusRecorder) Write(p []byte) (int, error) {
 // refuseBrowsers refuses requests from web browsers. The API is local, and
 // only the CLI, the SDKs and the desktop app use it. A browser sends an
 // Origin header (or Sec-Fetch-* headers), so a web page cannot use the
-// socket through a local proxy.
+// socket through a local proxy. It comes after authenticate, so that the
+// limiter also counts the requests of a web page with no token.
 func (s *server) refuseBrowsers(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, origin := r.Header["Origin"]
@@ -343,9 +350,10 @@ func (w *logWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 // logRequests logs each request at debug level, with no query and no
 // header values, and turns a panic into a 500 answer. It logs a request
-// on the remote socket or on the TLS listener at info level, with the
-// transport, the token ID and name, and the route. The log never has the
-// token value.
+// on the remote socket, on the TLS listener or on the HTTP listener at info
+// level, with the transport, the token ID and name, and the route. A request
+// that the limiter refuses is at debug level. The log never has the token
+// value.
 func (s *server) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -369,7 +377,11 @@ func (s *server) logRequests(next http.Handler) http.Handler {
 				status = http.StatusOK
 			}
 			if ri.transport != TransportLocal {
-				s.log.Info("remote api request", "transport", ri.transport, "token_id", ri.tokenID,
+				level := slog.LevelInfo
+				if ri.blocked {
+					level = slog.LevelDebug
+				}
+				s.log.Log(r.Context(), level, "remote api request", "transport", ri.transport, "token_id", ri.tokenID,
 					"token_name", ri.tokenName, "method", r.Method, "pattern", ri.pattern, "status", status,
 					"duration_ms", time.Since(start).Milliseconds())
 			} else {

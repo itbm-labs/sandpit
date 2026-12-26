@@ -138,6 +138,10 @@ When a client cannot use SSH, the daemon can listen on a TLS port. Each client
 then needs a certificate and a token. Open the port only for the addresses of
 your clients. See [Connect over TLS](../remote.md#connect-over-tls).
 
+A client can also connect through a tunnel or a reverse proxy, for example
+Cloudflare Tunnel. Then the server needs no open port. See
+[Connect over HTTP](../remote.md#connect-over-http).
+
 ## Check the result
 
 ```console

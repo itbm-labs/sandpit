@@ -1303,9 +1303,9 @@ type Options struct {
 	// registry (see Manager.PortRegistry).
 	PortRegistry *portfwd.Registry
 	// ReservedPort tells if a connection to ip and port goes to the TLS
-	// listener of the daemon. Give the function of the gateway
-	// (gateway.Options.ReservedPort), so that a kit host port
-	// (host-port@1) cannot connect to the listener either. Nil means no
+	// listener or the HTTP listener of the daemon. Give the function of
+	// the gateway (gateway.Options.ReservedPort), so that a kit host port
+	// (host-port@1) cannot connect to a listener either. Nil means no
 	// reserved port.
 	ReservedPort func(ip netip.Addr, port uint16) bool
 	// SignConfirmer returns the Confirmer that asks the user before a

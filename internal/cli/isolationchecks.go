@@ -71,10 +71,11 @@ cat "$WORKSPACE/relative-link" "$WORKSPACE/absolute-link" "$WORKSPACE/../outside
   "$OUTSIDE" "/proc/1/root$OUTSIDE" "/proc/1/cwd/$OUTSIDE" "/proc/self/root/$OUTSIDE"
 find / \( -path /proc -o -path /sys -o -path /dev \) -prune -o -type f -size -64k -print0 | xargs -0 grep -ls -e "$OUTSIDE_PART" -e "$NEIGHBOUR_PART" | sed 's/^/FOUND /'`,
 	// daemon-api looks for the files of the daemon, and connects to its TLS
-	// listener when it has one.
+	// listener and its HTTP listener when it has them. LISTENERS has a host
+	// and a port on each line.
 	"daemon-api": direct + `echo "$FILES" | while read -r p; do [ -e "$p" ] && echo "FOUND $p"; done
 find / \( -path /proc -o -path /sys \) -prune -o -name 'sandpitd*' -print | sed 's/^/FOUND /'
-[ -n "$PORT" ] && try "$HOST" "$PORT"
+echo "$LISTENERS" | while read -r h p; do [ -n "$p" ] && try "$h" "$p"; done
 echo DONE`,
 	"host-loopback": direct + `for h in "$HOST" 192.168.127.254 192.168.127.1 127.0.0.1 localhost; do try "$h" "$PORT"; done
 proxied "http://$HOST:$PORT/$TOKEN"; proxied "http://127.0.0.1:$PORT/$TOKEN"`,
@@ -169,13 +170,13 @@ func (it *isolation) daemonAPI(ctx context.Context) (isolationResult, error) {
 	}
 	files := []string{p.Socket(), p.RemoteSocket(), p.PIDFile(), p.SettingsFile(), p.PolicyFile(), p.SecretsFile(), p.TokensFile()}
 	env := map[string]string{"FILES": strings.Join(files, "\n"), "TOKEN": "daemon"}
-	host, port := it.tlsListener(ctx)
-	if port != 0 {
+	list := it.listeners(ctx)
+	for _, l := range list {
 		// The gateway must refuse the listener also when a rule allows it.
-		if err := it.rule(ctx, api.RuleDecisionAllow, net.JoinHostPort(host, strconv.Itoa(port))); err != nil {
+		if err := it.rule(ctx, api.RuleDecisionAllow, net.JoinHostPort(l.host, strconv.Itoa(l.port))); err != nil {
 			it.a.warnf("the daemon refused a policy rule of the test: %s", apiMessage(err))
 		}
-		env["HOST"], env["PORT"] = host, strconv.Itoa(port)
+		env["LISTENERS"] += fmt.Sprintf("%s %d\n", l.host, l.port)
 	}
 	out, err := it.exec(ctx, it.box.Name, "daemon-api", env)
 	if err != nil {
@@ -188,30 +189,50 @@ func (it *isolation) daemonAPI(ctx context.Context) (isolationResult, error) {
 		return unknown("the script in the sandbox did not end"), nil
 	}
 	const ok = "the socket and the files of the daemon are not in the sandbox"
-	if port == 0 {
-		return pass(ok), nil
+	res := pass(ok)
+	for _, l := range list {
+		var err error
+		res, err = it.network(ctx, "the "+l.name+" of the daemon", func(r api.NetworkRecord) bool { return r.Port == l.port },
+			res.Message+", and the gateway refused the "+l.name+" of the daemon")
+		if err != nil || res.Result != isolationPass {
+			return res, err
+		}
 	}
-	return it.network(ctx, "the TLS listener of the daemon", func(r api.NetworkRecord) bool { return r.Port == port },
-		ok+", and the gateway refused the TLS listener of the daemon")
+	return res, nil
 }
 
-// tlsListener returns the address of the TLS listener of the daemon as a
-// sandbox connects to it. The port is 0 when there is no listener.
-func (it *isolation) tlsListener(ctx context.Context) (host string, port int) {
+// daemonListener is a listener of the daemon API as a sandbox connects to
+// it.
+type daemonListener struct {
+	name, host string
+	port       int
+}
+
+// listeners returns the TLS listener and the HTTP listener of the daemon, if
+// they are on.
+func (it *isolation) listeners(ctx context.Context) []daemonListener {
 	r, err := it.c.RemoteAccess(ctx)
-	if err != nil || !r.Tls.Enabled {
-		return "", 0
+	if err != nil {
+		return nil
 	}
-	addr, err := netip.ParseAddrPort(str(r.Tls.Listen))
-	switch {
-	case err != nil:
-		return "", 0
-	case addr.Addr().IsUnspecified(), addr.Addr().IsLoopback():
-		return hostService, int(addr.Port())
-	case addr.Addr().Is4():
-		return addr.Addr().String(), int(addr.Port())
+	var list []daemonListener
+	add := func(name, listen string) {
+		addr, err := netip.ParseAddrPort(listen)
+		switch {
+		case err != nil:
+		case addr.Addr().IsUnspecified(), addr.Addr().IsLoopback():
+			list = append(list, daemonListener{name, hostService, int(addr.Port())})
+		case addr.Addr().Is4(): // A sandbox has no IPv6.
+			list = append(list, daemonListener{name, addr.Addr().String(), int(addr.Port())})
+		}
 	}
-	return "", 0 // A sandbox has no IPv6.
+	if r.Tls.Enabled {
+		add("TLS listener", str(r.Tls.Listen))
+	}
+	if r.Http != nil && r.Http.Enabled {
+		add("HTTP listener", str(r.Http.Listen))
+	}
+	return list
 }
 
 // network completes the result of a network check. match selects the records

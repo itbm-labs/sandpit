@@ -818,6 +818,7 @@ export function demoState(now: number): MockState {
         server_not_after: new Date(now + 300 * 24 * 3600_000).toISOString(),
         custom: false,
       },
+      http: { enabled: true, listen: "127.0.0.1:7780" },
     },
     tokens: [
       {
@@ -1025,7 +1026,7 @@ export function emptyState(now: number): MockState {
   if (s.info.mcp) {
     s.info.mcp.servers = 0;
   }
-  s.remote = { ssh: { enabled: false }, tls: { enabled: false, custom: false } };
+  s.remote = { ssh: { enabled: false }, tls: { enabled: false, custom: false }, http: { enabled: false } };
   s.tokens = [];
   s.sinks = [];
   s.sinkHeaders = {};
@@ -1217,6 +1218,7 @@ export function xssState(now: number): MockState {
   s.remote = {
     ssh: { enabled: true, socket: probes.img },
     tls: { enabled: true, listen: probes.iframe, names: [probes.script, probes.bidi], ca_sha256: probes.svg, server_not_after: probes.control, custom: true },
+    http: { enabled: true, listen: probes.img },
   };
   s.tokens = [
     { id: "tok-x1", name: probes.img, scope: probes.script as api.TokenScope, description: probeText, created_at: probes.bidi, expires_at: probes.iframe, roots: [probes.svg] },

@@ -1,9 +1,12 @@
 package portfwd
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -483,5 +486,44 @@ func TestRegistryTransientConcurrent(t *testing.T) {
 	}
 	if _, ok := r.Lookup(DefaultHostIP(), 1455); ok {
 		t.Error("a mapping stayed after all releases")
+	}
+}
+
+// TestRegistryReserved checks that no sandbox gets a host address of the
+// daemon (SetReserved), also while the daemon does not listen there.
+func TestRegistryReserved(t *testing.T) {
+	// The free port is the port of the daemon in this test.
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := uint16(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	r := NewRegistry()
+	r.SetReserved(func(ip netip.Addr, p uint16) bool {
+		return p == port && (ip.IsLoopback() || ip.IsUnspecified())
+	})
+	for _, host := range []string{"127.0.0.1", "::1", "0.0.0.0", "::"} {
+		m := Mapping{HostIP: netip.MustParseAddr(host), HostPort: port, GuestPort: 80}
+		_, _, err := r.Reserve(ownerA, m)
+		var pe *Error
+		if !errors.Is(err, ErrConflict) || !errors.As(err, &pe) || !strings.Contains(pe.Hint, "remote.http.listen") {
+			t.Errorf("Reserve(%s) error = %v, want a conflict that names the setting", m, err)
+		}
+		if _, err := r.ReserveTransient(ownerA, m); !errors.Is(err, ErrConflict) {
+			t.Errorf("ReserveTransient(%s) error = %v, want a conflict", m, err)
+		}
+	}
+	if name, ok := r.Lookup(netip.MustParseAddr("127.0.0.1"), port); ok {
+		t.Errorf("the registry has the address of the daemon for %q", name)
+	}
+	// ReserveFree selects another port.
+	got, err := r.ReserveFree(context.Background(), ownerA, Mapping{HostIP: DefaultHostIP(), GuestPort: port}, nil)
+	if err != nil || got.HostPort == port || got.HostPort == 0 {
+		t.Errorf("ReserveFree() = %v, %v; want another port", got, err)
+	}
+	// The other ports are free.
+	if _, _, err := r.Reserve(ownerA, mp("127.0.0.1:"+strconv.Itoa(int(port%60000)+1025), 80)); err != nil {
+		t.Errorf("Reserve() of another port: %v", err)
 	}
 }

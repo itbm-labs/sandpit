@@ -108,8 +108,8 @@ export function Plugins(): $CancellablePromise<api$0.DriverPlugin[] | null> {
 
 /**
  * RemoteAccess returns how programs on other computers can reach the
- * daemon: the remote socket for SSH and the TLS listener. It has no
- * secret. The app itself connects only to the local daemon.
+ * daemon: the remote socket for SSH, the TLS listener and the HTTP listener.
+ * It has no secret. The app itself connects only to the local daemon.
  */
 export function RemoteAccess(): $CancellablePromise<api$0.RemoteAccess | null> {
     return $Call.ByID(1881193489);

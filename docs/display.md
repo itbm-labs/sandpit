@@ -205,7 +205,7 @@ viewer must keep its viewer port private, or ask for a password as
 - VNC authentication protects the password, but not the screen data. The
   viewer port is on this computer, so the screen data does not go over a
   network. From a remote host, the data goes over the API connection
-  (SSH or TLS).
+  (SSH, TLS or HTTPS).
 - The organisation policy can turn off the display. The daemon checks the
   policy at create, at start, at a move, and for each viewer connection.
 

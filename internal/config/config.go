@@ -266,7 +266,7 @@ type Settings struct {
 	// Usage configures the count of the tokens of the agents.
 	Usage Usage `yaml:"usage,omitempty" json:"usage"`
 	// Remote configures the access to the daemon from other hosts: the
-	// remote socket for SSH and the TLS listener.
+	// remote socket for SSH, the TLS listener and the HTTP listener.
 	Remote Remote `yaml:"remote" json:"remote"`
 	// MCP configures the MCP gateway and the helper sandboxes of local
 	// MCP servers.
@@ -344,8 +344,8 @@ const (
 )
 
 // Remote configures the access to the daemon from other hosts. Each
-// request on the remote socket and on the TLS listener needs a token. The
-// daemon reads these keys only when it starts.
+// request on the remote socket, on the TLS listener and on the HTTP
+// listener needs a token. The daemon reads these keys only when it starts.
 type Remote struct {
 	// SSH makes the remote socket (paths.Paths.RemoteSocket). A client on
 	// another host connects to it over SSH with "sandpit system
@@ -353,6 +353,18 @@ type Remote struct {
 	SSH *bool `yaml:"ssh,omitempty" json:"ssh,omitempty"`
 	// TLS configures the TLS listener.
 	TLS RemoteTLS `yaml:"tls" json:"tls"`
+	// HTTP configures the HTTP listener.
+	HTTP RemoteHTTP `yaml:"http" json:"http"`
+}
+
+// RemoteHTTP configures the HTTP listener of the daemon. The listener has no
+// encryption, so it is only on a loopback address. A tunnel or a reverse
+// proxy on the same computer brings the requests of other computers to it.
+type RemoteHTTP struct {
+	// Listen is the address of the listener: 127.0.0.1 or [::1] and a port
+	// from 1 to 65535, for example "127.0.0.1:7780". Empty means no
+	// listener.
+	Listen string `yaml:"listen,omitempty" json:"listen,omitempty"`
 }
 
 // RemoteTLS configures the TLS listener of the daemon. The listener uses
@@ -1398,6 +1410,9 @@ func (s Settings) Validate() error {
 	if err := s.Remote.TLS.validate(); err != nil {
 		return err
 	}
+	if err := s.Remote.HTTP.validate(); err != nil {
+		return err
+	}
 	if err := s.MCP.validate(); err != nil {
 		return err
 	}
@@ -1497,6 +1512,23 @@ func (t RemoteTLS) validate() error {
 		{"remote.tls.key_file", t.KeyFile},
 		{"remote.tls.client_ca_file", t.ClientCAFile},
 	})
+}
+
+// validate checks the remote.http keys. A name such as localhost is not
+// accepted, because the hosts file of the computer can give it another
+// address.
+func (h RemoteHTTP) validate() error {
+	if h.Listen == "" {
+		return nil
+	}
+	if err := checkHostPort(h.Listen, true); err != nil {
+		return fmt.Errorf("remote.http.listen %w, for example 127.0.0.1:7780", err)
+	}
+	ap, err := netip.ParseAddrPort(h.Listen)
+	if err != nil || ap.Addr().Zone() != "" || ap.Addr().Is4In6() || !ap.Addr().IsLoopback() {
+		return fmt.Errorf("remote.http.listen must have a loopback address of this computer, for example 127.0.0.1:7780 or [::1]:7780, not %q: the listener has no encryption, so use a tunnel or a reverse proxy on this computer for other computers", shortText(h.Listen))
+	}
+	return nil
 }
 
 // validate checks the mcp keys.

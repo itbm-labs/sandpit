@@ -644,14 +644,14 @@ func TestRemoteMCPSinkHelperDefaults(t *testing.T) {
 		"backend: gvisor\n",
 		"remote:\nmcp:\nevent_sinks:\ncredentials:\ncredential_helpers:\ndrivers:\n",
 		"remote: {}\nmcp: {}\nevent_sinks: []\ncredentials: {}\ncredential_helpers: {}\ndrivers: {}\n",
-		"remote:\n  ssh: ~\n  tls: ~\nmcp:\n  gateway: ~\n  call_timeout: ~\n  max_result: ~\n  helper:\n    resources: ~\n    idle_timeout: ~\n",
+		"remote:\n  ssh: ~\n  tls: ~\n  http: ~\nmcp:\n  gateway: ~\n  call_timeout: ~\n  max_result: ~\n  helper:\n    resources: ~\n    idle_timeout: ~\n",
 		"mcp:\n  helper: {}\ncredentials:\n  rate_limits: {}\ncredential_helpers:\n  dirs: []\n  timeout: ~\n  cache_ttl: ~\n  pass_env: []\ndrivers:\n  plugins: []\n",
 	} {
 		s, err := loadText(t, in)
 		if err != nil {
 			t.Fatalf("%q: %v", in, err)
 		}
-		if s.Remote.SSH != nil || !s.RemoteSSHEnabled() || !s.Remote.TLS.Equal(RemoteTLS{}) {
+		if s.Remote.SSH != nil || !s.RemoteSSHEnabled() || !s.Remote.TLS.Equal(RemoteTLS{}) || s.Remote.HTTP != (RemoteHTTP{}) {
 			t.Errorf("%q: remote %+v", in, s.Remote)
 		}
 		if s.MCP.Gateway != nil || !s.MCPGatewayEnabled() || s.MCPCallTimeout() != time.Minute || s.MCPMaxResult() != 4<<20 {
@@ -722,6 +722,20 @@ func TestRemoteKeys(t *testing.T) {
 		{"key with no cert", "remote:\n  tls:\n    key_file: /etc/sandpit/server.key\n", nil, "set both or neither"},
 		{"relative cert", "remote:\n  tls:\n    cert_file: server.pem\n    key_file: /k\n", nil, `remote.tls.cert_file must be an absolute path, not "server.pem"`},
 		{"home client CA", "remote:\n  tls:\n    client_ca_file: ~/ca.pem\n", nil, `remote.tls.client_ca_file must be an absolute path, not "~/ca.pem"; the daemon does not expand ~ or variables`},
+		{"HTTP", "remote:\n  http:\n    listen: 127.0.0.1:7780\n", func(s Settings) bool { return s.Remote.HTTP.Listen == "127.0.0.1:7780" }, ""},
+		{"HTTP on another loopback address", "remote:\n  http:\n    listen: 127.8.8.8:7780\n", func(s Settings) bool { return s.Remote.HTTP.Listen == "127.8.8.8:7780" }, ""},
+		{"HTTP on IPv6", "remote:\n  http:\n    listen: \"[::1]:7780\"\n", func(s Settings) bool { return s.Remote.HTTP.Listen == "[::1]:7780" }, ""},
+		{"HTTP empty", "remote:\n  http:\n    listen: \"\"\n", func(s Settings) bool { return s.Remote.HTTP.Listen == "" }, ""},
+		{"HTTP on all addresses", "remote:\n  http:\n    listen: 0.0.0.0:7780\n", nil, `remote.http.listen must have a loopback address of this computer, for example 127.0.0.1:7780 or [::1]:7780, not "0.0.0.0:7780"`},
+		{"HTTP on all IPv6 addresses", "remote:\n  http:\n    listen: \"[::]:7780\"\n", nil, "must have a loopback address"},
+		{"HTTP with no host", "remote:\n  http:\n    listen: \":7780\"\n", nil, "must have a loopback address"},
+		{"HTTP on a network address", "remote:\n  http:\n    listen: 192.0.2.7:7780\n", nil, "must have a loopback address"},
+		{"HTTP with a name", "remote:\n  http:\n    listen: localhost:7780\n", nil, "must have a loopback address"},
+		{"HTTP on a mapped address", "remote:\n  http:\n    listen: \"[::ffff:127.0.0.1]:7780\"\n", nil, "must have a loopback address"},
+		{"HTTP with a zone", "remote:\n  http:\n    listen: \"[::1%lo]:7780\"\n", nil, "must have a loopback address"},
+		{"HTTP with no port", "remote:\n  http:\n    listen: 127.0.0.1\n", nil, `remote.http.listen must be host:port, not "127.0.0.1", for example 127.0.0.1:7780`},
+		{"HTTP on port 0", "remote:\n  http:\n    listen: 127.0.0.1:0\n", nil, "remote.http.listen must have a port from 1 to 65535"},
+		{"HTTP as a URL", "remote:\n  http:\n    listen: http://127.0.0.1:7780\n", nil, "remote.http.listen must be host:port"},
 		{"ssh text", "remote:\n  ssh: sometimes\n", nil, "cannot unmarshal"},
 		{"names text", "remote:\n  tls:\n    names: build.example.com\n", nil, "cannot unmarshal"},
 	})

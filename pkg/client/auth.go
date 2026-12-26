@@ -17,7 +17,7 @@ const maxTokenLength = 512
 // calls, the event stream and the WebSocket upgrades of attach and SSH. It
 // never puts the token in a URL.
 //
-// A remote daemon (ssh:// or tcp://) refuses a request with no token. The
+// A remote daemon (see IsRemoteHost) refuses a request with no token. The
 // local daemon accepts a request with no token, and gives a request with a
 // token the scope of the token. An empty token sends no token. With
 // WithTLSBundle, a token from WithToken comes before the token of the

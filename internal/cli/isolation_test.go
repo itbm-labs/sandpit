@@ -28,6 +28,8 @@ type isolationGuest struct {
 	// leak has the ID of a check that must fail, and quiet the ID of a check
 	// with no refusal in the policy log.
 	leak, quiet string
+	// quietPort is a port of the daemon with no record in the policy log.
+	quietPort int
 	// devices replaces the devices of the sandbox.
 	devices string
 	// onExec runs before each script.
@@ -169,8 +171,11 @@ func (g *isolationGuest) exec(x *clienttest.ExecIO) int {
 		if leak {
 			fmt.Fprintln(x.Stdout, "FOUND "+strings.SplitN(env["FILES"], "\n", 2)[0])
 		}
-		if port != 0 && g.quiet != script {
-			g.log(api.NetworkRecordDecisionDeny, env["HOST"], port, "builtin:daemon-api")
+		for line := range strings.Lines(env["LISTENERS"]) {
+			host, p, _ := strings.Cut(strings.TrimSpace(line), " ")
+			if port, _ := strconv.Atoi(p); port != g.quietPort && g.quiet != script {
+				g.log(api.NetworkRecordDecisionDeny, host, port, "builtin:daemon-api")
+			}
 		}
 		fmt.Fprintln(x.Stdout, "DONE")
 	case "host-loopback":
@@ -416,7 +421,8 @@ func TestIsolationSkip(t *testing.T) {
 	}
 }
 
-// TestIsolationDaemonListener checks the TLS listener of the daemon.
+// TestIsolationDaemonListener checks the TLS listener and the HTTP listener
+// of the daemon.
 func TestIsolationDaemonListener(t *testing.T) {
 	shortLogWait(t)
 	g := newIsolationGuest(t)
@@ -424,10 +430,26 @@ func TestIsolationDaemonListener(t *testing.T) {
 	if r := g.check(0)["daemon-api"]; r.Result != isolationPass || !strings.Contains(r.Message, "refused the TLS listener of the daemon (builtin:daemon-api)") {
 		t.Errorf("%+v", r)
 	}
+	g.srv.SetRemoteAccess(api.RemoteAccess{
+		Tls:  api.RemoteTLSAccess{Enabled: true, Listen: ptr("0.0.0.0:8447")},
+		Http: &api.RemoteHTTPAccess{Enabled: true, Listen: ptr("127.0.0.1:7780")},
+	})
+	want := "the gateway refused the TLS listener of the daemon (builtin:daemon-api), and the gateway refused the HTTP listener of the daemon (builtin:daemon-api)"
+	if r := g.check(0)["daemon-api"]; r.Result != isolationPass || !strings.Contains(r.Message, want) {
+		t.Errorf("two listeners: %+v", r)
+	}
+	forget := func() {
+		g.srv.Lock()
+		g.srv.LogRecords = nil
+		g.srv.Unlock()
+	}
+	g.quietPort = 7780
+	forget()
+	if r := g.check(1)["daemon-api"]; r.Result != isolationUnknown || !strings.Contains(r.Message, "the HTTP listener of the daemon") {
+		t.Errorf("no record of the HTTP listener: %+v", r)
+	}
 	g.quiet = "daemon-api"
-	g.srv.Lock()
-	g.srv.LogRecords = nil
-	g.srv.Unlock()
+	forget()
 	if r := g.check(1)["daemon-api"]; r.Result != isolationUnknown {
 		t.Errorf("no record: %+v", r)
 	}

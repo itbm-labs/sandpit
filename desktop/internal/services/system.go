@@ -409,8 +409,8 @@ func (s *SystemService) Doctor(ctx context.Context) ([]doctor.Check, error) {
 const maxTokens = 1000
 
 // RemoteAccess returns how programs on other computers can reach the
-// daemon: the remote socket for SSH and the TLS listener. It has no
-// secret. The app itself connects only to the local daemon.
+// daemon: the remote socket for SSH, the TLS listener and the HTTP listener.
+// It has no secret. The app itself connects only to the local daemon.
 func (s *SystemService) RemoteAccess(ctx context.Context) (*api.RemoteAccess, error) {
 	return s.d.Client.RemoteAccess(ctx)
 }

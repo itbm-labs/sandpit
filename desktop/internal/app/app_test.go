@@ -349,7 +349,7 @@ func TestCheckLocalHost(t *testing.T) {
 	}
 	// A name with no ":", "/" or "\" is a saved host of the CLI, which
 	// is always a remote daemon.
-	for _, host := range []string{"ssh://me@server", "tcp://server:7443", "SSH://server", "\tTCP://server:1", "build", "prod-1.example"} {
+	for _, host := range []string{"ssh://me@server", "tcp://server:7443", "SSH://server", "\tTCP://server:1", "https://server", "http://127.0.0.1:7780", "HTTPS://server", "build", "prod-1.example"} {
 		if err := CheckLocalHost(host); !errors.Is(err, ErrRemoteHost) {
 			t.Errorf("CheckLocalHost(%q) = %v, want ErrRemoteHost", host, err)
 		}

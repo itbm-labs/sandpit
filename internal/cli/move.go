@@ -70,7 +70,8 @@ keep them, use --keep.
 with --force.
 
 The CLI connects to HOST with the saved credentials of the host.
-SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.`,
+SANDPIT_TOKEN, SANDPIT_TLS_BUNDLE and SANDPIT_HEADERS are only for the
+source daemon.`,
 		Example: `  sandpit move claude-my-app build
   sandpit --host build move claude-my-app local
   sandpit move claude-my-app build --workspace /home/me/src/my-app
@@ -179,8 +180,8 @@ func stayText(err error) string {
 // moveTarget makes the client of the target HOST of a move: a saved host
 // (its name or its URL), another daemon address, or local. The client
 // gets the saved credentials of the host and SANDPIT_SSH_COMMAND. It
-// never gets SANDPIT_TOKEN or SANDPIT_TLS_BUNDLE: they are for the source
-// daemon, and another server must not get them.
+// never gets SANDPIT_TOKEN, SANDPIT_TLS_BUNDLE or SANDPIT_HEADERS: they are
+// for the source daemon, and another server must not get them.
 func (a *app) moveTarget(v string) (*client.Client, error) {
 	v = strings.TrimSpace(v)
 	var t target

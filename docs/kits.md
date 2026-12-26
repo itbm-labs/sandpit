@@ -944,8 +944,8 @@ hooks run, and it needs no network rule.
   type `host-port` and the rule `kit:host-port`.
 - Sandpit refuses a connection to the host address of a published port of
   a sandbox (rule `builtin:published-port`), and a TCP connection to the
-  TLS listener of the daemon (rule `builtin:daemon-api`). No kit approval
-  can allow them.
+  TLS listener or the HTTP listener of the daemon (rule
+  `builtin:daemon-api`). No kit approval can allow them.
 - The organisation policy applies to each new connection. When the policy
   is not valid or expired, Sandpit refuses the connection with the rule
   `org:invalid`. When the policy denies `host-port@1`, Sandpit refuses the

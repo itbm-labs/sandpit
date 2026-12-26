@@ -67,6 +67,7 @@ func (s *server) ConnectSandboxPort(w http.ResponseWriter, r *http.Request, id a
 		s.log.Debug("port connection: WebSocket upgrade failed", "sandbox", id, "error", err)
 		return
 	}
+	defer s.keepOpen(r, ws)()
 	res := wsstream.Bridge(r.Context(), ws, guest)
 	s.log.Debug("port connection ended", "sandbox", id, "port", port, "result", res)
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -32,11 +33,15 @@ Do not edit this page. The command ` + "`make docs`" + ` writes it from the code
   - ` + "`ssh://[user@]host[:port][/socket]`" + `: the CLI runs ` + "`ssh`" + ` and
     ` + "`sandpit system dial-stdio`" + ` on the server;
   - ` + "`tcp://host:port`" + `: the TLS listener of a daemon, with a client bundle;
+  - ` + "`https://host[:port]`" + `: the HTTP listener of a daemon, behind a tunnel or a
+    reverse proxy;
+  - ` + "`http://127.0.0.1:port`" + `: the HTTP listener on this computer, or an SSH
+    tunnel to it;
   - ` + "`unix:///path`" + ` on Linux and macOS, and ` + "`npipe:////./pipe/NAME`" + ` or
     ` + "`npipe://./pipe/NAME`" + ` on Windows: a local socket.
 - A remote daemon needs a token. ` + "`sandpit host add`" + ` keeps it in the keychain.
-  ` + "`SANDPIT_TOKEN`" + `, ` + "`SANDPIT_TLS_BUNDLE`" + ` and ` + "`SANDPIT_SSH_COMMAND`" + ` replace the
-  saved credentials and the ssh program.
+  ` + "`SANDPIT_TOKEN`" + `, ` + "`SANDPIT_TLS_BUNDLE`" + `, ` + "`SANDPIT_HEADERS`" + ` and
+  ` + "`SANDPIT_SSH_COMMAND`" + ` replace the saved credentials and the ssh program.
 - A command for a feature that this version of Sandpit does not have stops
   with exit code 125 and the message "<feature> is not available in this
   version of Sandpit." The API gives the same message with the code
@@ -140,9 +145,16 @@ func writeFlags(w *bufio.Writer, fs *pflag.FlagSet) {
 			return
 		}
 		name, desc := flagHelp(f)
+		desc = helpURL.ReplaceAllString(desc, "$1`$2`")
 		fmt.Fprintf(w, "| `%s` | %s |\n", name, strings.ReplaceAll(desc, "|", `\|`))
 	})
 }
+
+// helpURL finds the URLs in the description of an option that are not in
+// backticks. They are forms and examples, such as https://host[:port].
+// Markdown makes a link of a URL that is not in backticks, and such a link
+// goes nowhere.
+var helpURL = regexp.MustCompile("(^|[^`])(https?://[^\\s`,;)]*[^\\s`,;).])")
 
 // flagHelp returns the name of an option with its value, for example
 // "-o, --output STRING", and its description.

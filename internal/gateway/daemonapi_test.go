@@ -81,7 +81,7 @@ func TestGatewayBlocksDaemonAPI(t *testing.T) {
 		t.Fatal("host service: the guest reached the TLS listener")
 	}
 	r := denied("host service", func(r audit.Record) bool { return r.Host == netconf.HostName && r.Port == 7443 })
-	if !strings.Contains(r.Reason, "TLS listener of the Sandpit daemon") {
+	if !strings.Contains(r.Reason, "is an address of the Sandpit daemon") {
 		t.Errorf("host service: reason %q", r.Reason)
 	}
 	if !pingPong(h.open(netip.AddrPortFrom(netconf.HostServicesIP, 7444).String())) {

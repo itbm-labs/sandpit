@@ -15,8 +15,8 @@ policy, event sinks, credential helpers, rate limits and driver plug-ins.
   sandpit CLI and dashboard, desktop app, SDKs, editors, curl
            |
            |  REST API over a Unix socket, or a named pipe on Windows
-           |  (same user only); from other computers over SSH or TLS,
-           |  with an API token
+           |  (same user only); from other computers over SSH, TLS, or
+           |  HTTP through a tunnel, with an API token
            v
 +------------------ sandpitd (one for each user) ------------------+
 | API, policy engine, secret store, egress proxy, registry mirror, |
@@ -655,8 +655,9 @@ root.
   on the named pipe `\\.\pipe\sandpitd-<SID>-<hash>` of your user. The
   CLI, the terminal dashboard, the desktop app and the SDKs use only this
   API. See [Local API](api.md).
-- It serves the same API to other computers, over SSH and over TLS. Each
-  of these requests needs an API token. See
+- It serves the same API to other computers, over SSH, over TLS, and over
+  HTTP through a tunnel or a reverse proxy. Each of these requests needs an
+  API token. See
   [Remote daemons and tokens](#remote-daemons-and-tokens).
 - It owns the policy engine, the secret store, the egress proxy and the
   sandbox manager.
@@ -946,7 +947,7 @@ The program of the app is `sandpit-desktop`. It has these options:
 
 | Option | What it does |
 | --- | --- |
-| `--host HOST` | Connects to another socket or named pipe on this computer. The default is the daemon of your user, or the value of `SANDPIT_HOST`. The app refuses a remote daemon: an `ssh://` or `tcp://` host, or the name of a saved host. |
+| `--host HOST` | Connects to another socket or named pipe on this computer. The default is the daemon of your user, or the value of `SANDPIT_HOST`. The app refuses a remote daemon: an `ssh://`, `tcp://`, `https://` or `http://` host, or the name of a saved host. |
 | `--hidden` | Starts the app with no visible window. |
 | `--version` | Shows the version, and stops. |
 
@@ -988,7 +989,7 @@ Each SDK can use the local socket, SSH or TLS, with a token.
 ## Remote daemons and tokens
 
 The daemon can run on another computer, for example a build server. The
-CLI, the terminal dashboard and the SDKs connect to it in two ways:
+CLI, the terminal dashboard and the SDKs connect to it in these ways:
 
 - **SSH.** The client runs `ssh` to the server, with the command
   `sandpit system dial-stdio`. That command connects to the remote socket
@@ -996,6 +997,11 @@ CLI, the terminal dashboard and the SDKs connect to it in two ways:
 - **TLS.** The daemon listens on a TCP port with mutual TLS 1.3. Each
   client needs a client certificate of the daemon CA. The listener is off
   until you set `remote.tls.listen`.
+- **HTTP.** The daemon listens on a loopback address, and a tunnel or a
+  reverse proxy on the same computer brings the requests to it. The client
+  connects to an `https://` address, with extra headers when that server
+  needs them. The listener is off until you set `remote.http.listen`. The
+  CLI, the terminal dashboard and the Go SDK support it.
 
 Each remote request needs an API token. A token has one of three scopes:
 

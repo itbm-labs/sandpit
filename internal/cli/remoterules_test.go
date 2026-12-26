@@ -43,6 +43,8 @@ type mappedHarness struct {
 	secrets secrets.Store
 	mu      sync.Mutex
 	hosts   map[string]*clienttest.Server
+	// terminal, if set, replaces the terminal of the harness.
+	terminal Terminal
 }
 
 func newMappedHarness(t *testing.T) *mappedHarness {
@@ -111,6 +113,9 @@ func (mh *mappedHarness) run(args ...string) int {
 	d.HostSecrets = func(paths.Paths) (secrets.Store, error) { return mh.secrets, nil }
 	d.NewClient = func(host string) (*client.Client, error) { return mh.newClient(host) }
 	d.NewClientOptions = mh.newClient
+	if mh.terminal != nil {
+		d.Terminal = mh.terminal
+	}
 	a := newApp(d)
 	if mh.probes != nil {
 		a.probes = mh.probes

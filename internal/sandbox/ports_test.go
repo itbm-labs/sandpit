@@ -15,10 +15,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/neterr"
@@ -1154,6 +1156,60 @@ func TestLoadDropsOverlappingPorts(t *testing.T) {
 		if p.HostPort == 8080 {
 			t.Fatalf("the second sandbox kept the overlapping port: %+v", p)
 		}
+	}
+}
+
+// TestPortOfDaemon checks that a sandbox does not get a host address of the
+// daemon: not with a publish, not with a port that the daemon publishes
+// itself, and not from the state file at a restart. Else a program in the
+// sandbox could take the address before the daemon listens there, and get
+// the API tokens of the clients.
+func TestPortOfDaemon(t *testing.T) {
+	var daemonPort atomic.Uint32
+	reg := func() *portfwd.Registry {
+		r := portfwd.NewRegistry()
+		r.SetReserved(func(ip netip.Addr, port uint16) bool {
+			return ip.IsLoopback() && uint32(port) == daemonPort.Load()
+		})
+		return r
+	}
+	te := newTestEnv(t, func(_ *testEnv, o *Options) { o.PortRegistry = reg() })
+	te.autoPublish(config.AutoPublishOn)
+	mine, other := freePair(t)
+	sb, fp := te.portsBox("web")
+	if _, err := te.m.PublishPort(bg, sb.Name, portfwd.Mapping{HostPort: mine, GuestPort: 80}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := te.m.UnpublishPort(bg, sb.Name, nil, mine); err != nil {
+		t.Fatal(err)
+	}
+
+	daemonPort.Store(uint32(mine))
+	_, err := te.m.PublishPort(bg, sb.Name, portfwd.Mapping{HostPort: mine, GuestPort: 80})
+	if xerr := wantCode(t, err, CodeConflict); !strings.Contains(xerr.Message, "the Sandpit daemon uses the host address") {
+		t.Errorf("publish of the port of the daemon: %+v", xerr)
+	}
+	fp.set(lp(mine), lp(other))
+	te.waitListening(sb.Name, ListeningPort{GuestPort: mine, Process: "node"},
+		ListeningPort{GuestPort: other, Process: "node", Published: true})
+
+	// The user sets remote.http.listen to a port that a sandbox publishes.
+	// The daemon has the port after the restart.
+	daemonPort.Store(0)
+	fp.set()
+	te.waitListening(sb.Name)
+	if _, err := te.m.PublishPort(bg, sb.Name, portfwd.Mapping{HostPort: mine, GuestPort: 80}); err != nil {
+		t.Fatal(err)
+	}
+	if err := te.m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	daemonPort.Store(uint32(mine))
+	o := te.options()
+	o.PortRegistry = reg()
+	te.open(o)
+	if got := te.get(sb.Name); len(got.Ports) != 0 {
+		t.Errorf("the sandbox kept the port of the daemon: %+v", got.Ports)
 	}
 }
 

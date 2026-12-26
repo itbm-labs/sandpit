@@ -10,16 +10,16 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/api"
 )
 
-// The remote access of the daemon: the remote socket for SSH, and the TLS
-// listener with client certificates. GET /v1/system/remote describes
-// both. POST /v1/system/remote/tls-clients makes a token and a client
+// The remote access of the daemon: the remote socket for SSH, the TLS
+// listener with client certificates, and the HTTP listener on a loopback
+// address. GET /v1/system/remote describes them. POST /v1/system/remote/tls-clients makes a token and a client
 // certificate for it, and gives both once in a client bundle.
 
 // RemoteAccess gives the remote access of the daemon (Options.Remote).
 // The daemon implements it. The methods must be safe for concurrent use.
 type RemoteAccess interface {
-	// RemoteState returns the state of the remote socket and of the TLS
-	// listener.
+	// RemoteState returns the state of the remote socket, of the TLS
+	// listener and of the HTTP listener.
 	RemoteState() RemoteState
 	// IssueTLSClient makes a client certificate with the URI SAN
 	// sandpit:token:<tokenID>. The certificate ends at notAfter, or
@@ -59,6 +59,10 @@ type RemoteState struct {
 	// CanIssue is true when the daemon can make client certificates:
 	// the settings give no client CA of your own.
 	CanIssue bool
+	// HTTP is true when the HTTP listener runs (remote.http.listen).
+	HTTP bool
+	// HTTPListen is the address of the HTTP listener.
+	HTTPListen string
 }
 
 // TLSClientCert is a client certificate that RemoteAccess.IssueTLSClient
@@ -75,7 +79,7 @@ type TLSClientCert struct {
 }
 
 // remoteState returns the state of the remote access. With no
-// Options.Remote, both parts are off.
+// Options.Remote, all parts are off.
 func (s *server) remoteState() RemoteState {
 	if s.opts.Remote == nil {
 		return RemoteState{}
@@ -86,9 +90,12 @@ func (s *server) remoteState() RemoteState {
 // GetRemoteAccess implements api.ServerInterface.
 func (s *server) GetRemoteAccess(w http.ResponseWriter, _ *http.Request) {
 	st := s.remoteState()
-	out := api.RemoteAccess{Ssh: api.RemoteSSHAccess{Enabled: st.SSH}}
+	out := api.RemoteAccess{Ssh: api.RemoteSSHAccess{Enabled: st.SSH}, Http: &api.RemoteHTTPAccess{Enabled: st.HTTP}}
 	if st.SSH {
 		out.Ssh.Socket = ptrIf(st.Socket)
+	}
+	if st.HTTP {
+		out.Http.Listen = ptrIf(st.HTTPListen)
 	}
 	if st.TLS {
 		out.Tls = api.RemoteTLSAccess{

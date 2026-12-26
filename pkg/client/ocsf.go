@@ -202,11 +202,7 @@ func (s *RawEventStream) Next() (json.RawMessage, error) {
 		}
 		backoff = min(backoff*2, 5*time.Second)
 		if cerr := s.connect(); cerr != nil {
-			var ae *Error
-			if errors.As(cerr, &ae) && ae.Status >= 400 && ae.Status < 500 {
-				return nil, cerr
-			}
-			if errors.Is(cerr, ErrStreamClosed) || errors.Is(cerr, errNotOCSF) {
+			if refused(cerr) || errors.Is(cerr, ErrStreamClosed) || errors.Is(cerr, errNotOCSF) {
 				return nil, cerr
 			}
 			continue

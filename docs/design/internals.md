@@ -138,7 +138,7 @@ their job object, and Windows ends the job when the daemon ends.
   kit-grants.json       kit grants (trust data), mode 0600
   secret-helpers.json   helper and key of each helper secret, no values, mode 0600
   helpers/              default folder of the credential helpers
-  hosts.yaml            remote hosts of the CLI; no token or private key
+  hosts.yaml            remote hosts of the CLI; no token, private key or header value
   ssh/                  config, known_hosts and .lock of `sandpit editor` (CLI)
 <state>/
   oauth-placeholders.json
@@ -3973,14 +3973,15 @@ The handler of the daemon runs these steps for each request
 
 1. `logRequests` keeps the transport, the token ID and the route of the
    request. At the end of a remote request, it writes a log line.
-2. `refuseBrowsers` refuses a request with an `Origin` header or a
-   `Sec-Fetch-*` header.
-3. `authenticate` finds the principal: the transport of the connection
+2. `authenticate` finds the principal: the transport of the connection
    and the token in the header `Authorization: Bearer <token>`. The daemon
    never reads a token from a query. On the local socket, a request with
-   no token has the `admin` scope. On the remote socket and on the TLS
-   listener, each request needs a token. A missing or bad token gives 401
-   `unauthenticated`.
+   no token has the `admin` scope. On the remote socket, on the TLS
+   listener and on the HTTP listener, each request needs a token. A missing
+   or bad token gives 401 `unauthenticated`.
+3. `refuseBrowsers` refuses a request with an `Origin` header or a
+   `Sec-Fetch-*` header. It runs after the authentication, so the limit of
+   the failed authentications also counts a web page that has no token.
 4. The idempotency cache. It runs after the authentication, so a kept
    answer never goes to a caller that did not authenticate.
 5. The router, then `authorize`. A scope that is too low gives 403
@@ -3997,8 +3998,12 @@ Other rules of the authentication:
 - A revoke of a token cancels the requests of that token that still run.
 - 20 failed authentications from one source in one minute block that
   source for 30 seconds (503). A source is one address on the TLS
-  listener, or the remote socket as a whole. The local socket has no
-  limit.
+  listener, or the remote socket or the HTTP listener as a whole. The local
+  socket has no limit. Behind a tunnel, all clients have one address, and
+  each program on the computer can send bad tokens. So a block of the HTTP
+  listener does not refuse a request with a valid token. The log has one line
+  for the block. It has the requests that the block refuses only at the debug
+  level, so that a program with no token cannot fill the log.
 - A log line and a `token` event have at most the token ID, never the
   value. When a path looks like a token value, the log gets the route
   pattern in its place.
@@ -4011,6 +4016,22 @@ Other rules of the authentication:
   `sandpit system dial-stdio` as the user of the daemon. That command
   connects its standard input and output to the remote socket. The CLI and
   the three SDKs use the `ssh` program of the system for an `ssh://` host.
+- The HTTP listener runs when `remote.http.listen` is set. The settings
+  accept only a loopback address, and the daemon checks the address of the
+  open listener again. It has the same handler as the other listeners and
+  at most 256 open connections. The daemon knows nothing about the tunnel or
+  the reverse proxy in front of it, and reads none of its headers.
+- The daemon sends a WebSocket ping each 30 seconds on the HTTP listener
+  (`internal/server/keepopen.go`), because a tunnel or a proxy can close a
+  quiet connection. `pkg/client` does not answer the ping. The WebSocket
+  library sends the answer only when no write is blocked, and else it ends
+  the connection after 5 seconds. A slow upload would then fail. For the
+  same reason, the other transports get no ping: an older client answers it.
+- For an `https://` or an `http://` host, `pkg/client`
+  (`transport_http.go`) adds the extra headers of the user to each request
+  to that host. It finds the answers that do not come from the daemon: a
+  redirect, a web page, or an error with no JSON body of the API. They
+  become a `GatewayError`, or an `UnreachableError` for a status from 500.
 - The TLS listener runs when `remote.tls.listen` is set. It accepts only
   TLS 1.3 and a client certificate that the client CA signed. It has at
   most 64 open connections.
@@ -4026,15 +4047,19 @@ Other rules of the authentication:
   `sandpit:token:<token ID>`. On a connection with that certificate, the
   daemon accepts only the token with that ID.
 - The gateway refuses each connection from a sandbox to the port of the
-  TLS listener (rule `builtin:daemon-api`). The daemon gives the same
-  check to the sandbox manager (`sandbox.Options.ReservedPort`), which
-  refuses a TCP kit host port (`host-port@1`) to the listener.
-- The daemon reads `remote.ssh` and `remote.tls` only at its start. A
+  TLS listener or of the HTTP listener (rule `builtin:daemon-api`). The
+  port of the HTTP listener stays reserved when the listener does not
+  start. The daemon gives the same check to the sandbox manager
+  (`sandbox.Options.ReservedPort`), which refuses a TCP kit host port
+  (`host-port@1`) to the listeners.
+- The daemon reads `remote.ssh`, `remote.tls` and `remote.http` only at its
+  start. A
   remote part that does not start does not stop the daemon: the log tells
   why, and the local socket works.
 - The CLI keeps its hosts in `hosts.yaml` (package `hostcreds`), with no
-  token and no private key. The token and the client bundle of a host go
-  into the keychain with the service `sandpit-host`. When no keychain
+  token, no private key and no header value. The token, the client bundle and
+  the extra headers of a host go into the keychain with the service
+  `sandpit-host`. When no keychain
   works, they go into a secret file of their own, which the daemon never
   reads.
 
@@ -4730,7 +4755,7 @@ The user guide is [Agent status and notifications](../agent-status.md).
   can have started while no daemon ran.
 - The desktop app opens its event stream with `shows_notifications=true`.
   The daemon counts these streams. It ignores the parameter on the remote
-  socket and on the TLS listener.
+  socket, on the TLS listener and on the HTTP listener.
 - Package `hostnotify` shows a notification from the daemon. On Linux and
   BSD, it calls `org.freedesktop.Notifications` on the session bus, only
   through a Unix socket and with no autolaunch. On macOS, it runs

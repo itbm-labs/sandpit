@@ -461,11 +461,11 @@ func (m *manager) checkKitHostPort(kv *kitReverse, rm portfwd.ReverseMapping, ad
 				reason: fmt.Sprintf("The host address %s is a published port of sandbox %s. A host port cannot connect two sandboxes.", addr, cleanText(owner, 64))}
 		}
 	}
-	// The TLS listener of the daemon is TCP. As in the gateway, no
-	// approval opens it to a sandbox.
+	// The TLS listener and the HTTP listener of the daemon are TCP. As in
+	// the gateway, no approval opens them to a sandbox.
 	if rm.Proto == guestproto.ReverseTCP && m.reservedPort != nil && m.reservedPort(addr.Addr(), addr.Port()) {
 		return &hostPortDenied{rule: policy.RuleDaemonAPI,
-			reason: fmt.Sprintf("%s is the TLS listener of the Sandpit daemon. A sandbox cannot connect to the API of the Sandpit daemon.", addr)}
+			reason: fmt.Sprintf("%s is an address of the Sandpit daemon. A sandbox cannot connect to the API of the Sandpit daemon.", addr)}
 	}
 	return nil
 }

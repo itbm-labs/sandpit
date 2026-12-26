@@ -150,6 +150,8 @@ func TestNewHosts(t *testing.T) {
 		{host: "ssh://server", want: "ssh://server", remote: true, base: "http://sandpitd"},
 		{host: "ssh://me@server:2222/run/user/1000/sandpitd-remote.sock", want: "ssh://me@server:2222/run/user/1000/sandpitd-remote.sock", remote: true, base: "http://sandpitd"},
 		{host: "ssh://me@[2001:db8::1]:22/", want: "ssh://me@[2001:db8::1]:22", remote: true, base: "http://sandpitd"},
+		{host: "https://Server.example.com:443/", want: "https://Server.example.com", remote: true, base: "https://Server.example.com"},
+		{host: "http://[::1]:7780", want: "http://[::1]:7780", remote: true, base: "http://[::1]:7780"},
 	}
 	for _, tt := range tests {
 		c, err := New(tt.host)
@@ -161,7 +163,7 @@ func TestNewHosts(t *testing.T) {
 			t.Errorf("New(%q): host %q, remote %v, socket %q, base %q", tt.host, c.Host(), c.Remote(), c.Socket(), c.BaseURL())
 		}
 	}
-	if !IsRemoteHost(" ssh://x") || !IsRemoteHost("tcp://x:1") || IsRemoteHost("unix:///x") || IsRemoteHost("") {
+	if !IsRemoteHost(" ssh://x") || !IsRemoteHost("tcp://x:1") || !IsRemoteHost("https://x") || !IsRemoteHost("http://127.0.0.1:1") || IsRemoteHost("unix:///x") || IsRemoteHost("") {
 		t.Error("IsRemoteHost is wrong")
 	}
 	// A tcp:// host needs a client certificate.

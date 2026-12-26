@@ -71,7 +71,8 @@ type principalKey struct{}
 type principal struct {
 	// scope is read, run or admin.
 	scope string
-	// transport is TransportLocal, TransportSSH or TransportTLS.
+	// transport is TransportLocal, TransportSSH, TransportTLS
+	// or TransportHTTP.
 	transport string
 	// token is true when the request has a token.
 	token     bool

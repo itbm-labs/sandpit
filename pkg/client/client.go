@@ -16,6 +16,11 @@
 //     dial-stdio", which connects to the remote socket of the daemon.
 //   - "tcp://host:port" connects with mutual TLS 1.3. Give the client
 //     certificate with WithTLSBundle or WithTLSConfig.
+//   - "https://host[:port]" connects to the HTTP listener of the daemon
+//     through a tunnel or a reverse proxy, which has the certificate. Give
+//     the headers that this server needs with WithHeaders.
+//     "http://127.0.0.1:port" connects to the HTTP listener on this
+//     computer, or to an SSH tunnel to it.
 //
 // A remote daemon needs an API token: give it with WithToken. The client
 // sends the token in the Authorization header of each request, also on the
@@ -28,7 +33,9 @@
 // a process of another user on the socket is a *ForeignDaemonError. On
 // Windows, the process on the named pipe must also have all the access of
 // the user, so a jailed process of the user cannot act as the daemon. Over
-// SSH and TLS, ssh and the TLS verification identify the server.
+// SSH and TLS, ssh and the TLS verification identify the server. An
+// http:// host identifies no server: another program on this computer can
+// take the port when the daemon does not run.
 //
 //	c, err := client.New("")              // the default local daemon
 //	op, err := c.CreateSandbox(ctx, api.SandboxCreate{Agent: "claude", Workspace: &dir})
@@ -54,12 +61,15 @@ import (
 	"net/netip"
 	"net/url"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/coder/websocket"
 
 	"github.com/itbm-labs/sandpit/internal/neterr"
 	"github.com/itbm-labs/sandpit/internal/paths"
@@ -72,11 +82,11 @@ import (
 
 // ErrRemoteHost tells that a host value has a scheme that the client does
 // not know. New and SocketPath return an error that matches it with
-// errors.Is. (The name is older than the ssh:// and tcp:// transports.)
-var ErrRemoteHost = errors.New("unknown daemon host scheme; use unix://, npipe://, ssh:// or tcp://")
+// errors.Is. (The name is older than the transports of a remote daemon.)
+var ErrRemoteHost = errors.New("unknown daemon host scheme; use unix://, npipe://, ssh://, tcp://, https:// or http://")
 
 // errNoLocalSocket tells that a remote host has no local socket.
-var errNoLocalSocket = errors.New("a remote daemon host (ssh:// or tcp://) has no local socket")
+var errNoLocalSocket = errors.New("a remote daemon host (ssh://, tcp://, https:// or http://) has no local socket")
 
 // Error is an API error.
 type Error struct {
@@ -195,7 +205,9 @@ func (e *RequestError) Unwrap() error { return e.Err }
 // Lost tells if the connection broke after the client sent the request.
 func (e *RequestError) Lost() bool { return retryable(e.Err) }
 
-// UnreachableError tells that the client cannot connect to the daemon.
+// UnreachableError tells that the client cannot connect to the daemon. When
+// it wraps a GatewayError, a server in front of the daemon has no answer of
+// the daemon. The daemon can then have the request, but this is rare.
 type UnreachableError struct {
 	// Socket is the path of the API socket, the name of the named pipe on
 	// Windows, or the host of a remote daemon, for example
@@ -241,6 +253,14 @@ func causeText(err error) string {
 	if errors.As(err, &se) {
 		return se.Error()
 	}
+	var ge *GatewayError
+	if errors.As(err, &ge) {
+		return fmt.Sprintf("the server in front of it answered HTTP %d", ge.Status)
+	}
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "proxyconnect" {
+		return "the HTTP proxy of this computer: " + causeText(op.Err)
+	}
 	switch {
 	// On Windows, syscall.ENOENT is ERROR_FILE_NOT_FOUND, which the dial
 	// of a missing pipe also gives, so check for a pipe first.
@@ -253,7 +273,6 @@ func causeText(err error) string {
 	case neterr.Is(err, syscall.EACCES):
 		return "permission denied"
 	}
-	var op *net.OpError
 	if errors.As(err, &op) && op.Err != nil {
 		return op.Err.Error()
 	}
@@ -375,6 +394,11 @@ type Client struct {
 	tlsConfig  *tls.Config
 	sshCommand string
 	sshConns   int
+	// headers are the extra headers, headersErr the error of their text, and
+	// headersFrom the variable that they come from, or "".
+	headers     http.Header
+	headersErr  error
+	headersFrom string
 }
 
 // Option changes a Client.
@@ -449,6 +473,15 @@ func WithPollInterval(first, longest time.Duration) Option {
 // The form "tcp://host:port" selects a remote daemon over mutual TLS 1.3.
 // It needs WithTLSBundle or WithTLSConfig.
 //
+// The form "https://host[:port]" selects a remote daemon behind a tunnel or
+// a reverse proxy that sends the requests to the HTTP listener of the
+// daemon. The client checks the certificate with the CAs of the system, and
+// uses the proxy of HTTPS_PROXY. It sends the token and the headers of
+// WithHeaders only to this host, and follows no redirect. The form
+// "http://127.0.0.1:port" (also "[::1]" or "localhost") selects the HTTP
+// listener on this computer, or an SSH tunnel to it. Another address is
+// refused, because plain HTTP has no encryption.
+//
 // A remote daemon refuses a request with no token: use WithToken. A host
 // value with another scheme gives an error that matches ErrRemoteHost.
 //
@@ -469,8 +502,11 @@ func New(host string, opts ...Option) (*Client, error) {
 	if h.kind == hostLocal {
 		c.socket = h.socket
 	}
-	if h.kind == hostTCP {
+	switch h.kind {
+	case hostTCP:
 		c.base = "https://" + h.addr()
+	case hostHTTP:
+		c.base = h.String()
 	}
 	for _, o := range opts {
 		o(c)
@@ -502,6 +538,15 @@ func New(host string, opts ...Option) (*Client, error) {
 			}
 			c.hc = &http.Client{Transport: tlsTransport(h, cfg)}
 		}
+	case hostHTTP:
+		headers, err := c.extraHeaders()
+		if err != nil {
+			return nil, err
+		}
+		if c.hc == nil {
+			c.hc = &http.Client{Transport: httpTransport(h)}
+		}
+		c.hc = withGatewayClient(c.hc, h, headers)
 	default:
 		if c.hc == nil {
 			c.hc = &http.Client{Transport: unixTransport(h.socket)}
@@ -529,11 +574,17 @@ func New(host string, opts ...Option) (*Client, error) {
 	return c, nil
 }
 
-// IsRemoteHost tells if host selects a remote daemon: an ssh:// or a tcp://
-// host. It does not check the rest of the value.
+// remoteSchemes start the host values of a remote daemon.
+var remoteSchemes = []string{"ssh://", "tcp://", "https://", "http://"}
+
+// IsRemoteHost tells if host selects a remote daemon: an ssh://, a tcp://,
+// an https:// or an http:// host. It does not check the rest of the value.
+// An http:// host is a remote daemon too, although its address is on this
+// computer: an SSH tunnel can go to another computer, and the daemon treats
+// each client of the HTTP listener as a remote client.
 func IsRemoteHost(host string) bool {
 	h := strings.TrimSpace(host)
-	return strings.HasPrefix(h, "ssh://") || strings.HasPrefix(h, "tcp://")
+	return slices.ContainsFunc(remoteSchemes, func(s string) bool { return strings.HasPrefix(h, s) })
 }
 
 // SocketPath returns the socket path for a host value as New reads it. For
@@ -541,8 +592,8 @@ func IsRemoteHost(host string) bool {
 // user can own or change (*paths.UnsafeDirError), for example a
 // /tmp/sandpit-<uid> that another user made first. For a named pipe host
 // (Windows only), it returns the pipe name, for example
-// \\.\pipe\sandpitd-S-1-5-21-1-2-3-1001-0123abcd. A remote host (ssh:// or
-// tcp://) has no local socket, so SocketPath returns an error for it.
+// \\.\pipe\sandpitd-S-1-5-21-1-2-3-1001-0123abcd. A remote host (see
+// IsRemoteHost) has no local socket, so SocketPath returns an error for it.
 func SocketPath(host string) (string, error) {
 	h, err := parseHost(host)
 	if err != nil {
@@ -561,6 +612,7 @@ const (
 	hostLocal hostKind = iota // a Unix socket, or a named pipe on Windows
 	hostSSH                   // ssh and sandpit system dial-stdio
 	hostTCP                   // mutual TLS
+	hostHTTP                  // the HTTP listener, with https:// or http://
 )
 
 // daemonHost is a host value that parseHost checked.
@@ -571,12 +623,22 @@ type daemonHost struct {
 	socket string
 	// user is the SSH user, or empty for the default of ssh.
 	user string
-	// hostname is the server (hostSSH and hostTCP), with no brackets for an
-	// IPv6 address.
+	// hostname is the server (hostSSH, hostTCP and hostHTTP), with no
+	// brackets for an IPv6 address.
 	hostname string
-	// port is the port: empty for the default of ssh (hostSSH), and always
-	// set for hostTCP.
+	// port is the port: empty for the default of ssh (hostSSH) and of
+	// https:// (hostHTTP), and always set for hostTCP and for http://.
 	port string
+	// plain tells that a hostHTTP host has http://, not https://.
+	plain bool
+}
+
+// scheme returns the scheme of a hostHTTP host.
+func (h daemonHost) scheme() string {
+	if h.plain {
+		return "http://"
+	}
+	return "https://"
 }
 
 // Limits of the parts of a remote host value.
@@ -600,6 +662,8 @@ func (h daemonHost) String() string {
 		return s + h.socket
 	case hostTCP:
 		return "tcp://" + urlHost(h.hostname, h.port)
+	case hostHTTP:
+		return h.scheme() + urlHost(h.hostname, h.port)
 	}
 	if n := len(paths.PipePrefix); len(h.socket) > n && strings.EqualFold(h.socket[:n], paths.PipePrefix) {
 		return "npipe:////./pipe/" + h.socket[n:]
@@ -681,6 +745,8 @@ func parseHost(host string) (daemonHost, error) {
 		return parseSSHHost(h)
 	case strings.HasPrefix(h, "tcp://"):
 		return parseTCPHost(h)
+	case strings.HasPrefix(h, "https://"), strings.HasPrefix(h, "http://"):
+		return parseHTTPHost(h)
 	case strings.HasPrefix(h, "unix://"):
 		s, ok := socketFile(strings.TrimPrefix(h, "unix://"), runtime.GOOS == "windows")
 		if !ok {
@@ -701,7 +767,7 @@ func parseHost(host string) (daemonHost, error) {
 	if s, ok := socketFile(h, runtime.GOOS == "windows"); ok {
 		return daemonHost{kind: hostLocal, socket: s}, nil
 	}
-	return daemonHost{}, fmt.Errorf("bad host %s: %w (unix:///path, npipe:////./pipe/NAME on Windows, ssh://[user@]host[:port][/socket], tcp://host:port)", hostForMessage(h), ErrRemoteHost)
+	return daemonHost{}, fmt.Errorf("bad host %s: %w (unix:///path, npipe:////./pipe/NAME on Windows, ssh://[user@]host[:port][/socket], tcp://host:port, https://host[:port], http://127.0.0.1:port)", hostForMessage(h), ErrRemoteHost)
 }
 
 // socketFile checks the path of a socket file and returns it. The path is
@@ -730,7 +796,7 @@ func hostError(scheme, format string, args ...any) error {
 	return fmt.Errorf("bad %s host: %s", scheme, fmt.Sprintf(format, args...))
 }
 
-// parseRemoteURL parses an ssh:// or tcp:// value. It refuses the parts
+// parseRemoteURL parses the URL of a remote host. It refuses the parts
 // that no remote host has. The errors never have the value, because it can
 // have a password.
 func parseRemoteURL(h, scheme, form string) (*url.URL, error) {
@@ -1036,7 +1102,8 @@ func (c *Client) HTTPClient() *http.Client { return c.hc }
 
 // BaseURL returns the URL of the API, with no path: "http://sandpitd" for a
 // local socket and over SSH (the transport ignores the host name), and
-// "https://host:port" over TLS.
+// "https://host:port" over TLS. For an https:// or an http:// host, it is
+// Host.
 func (c *Client) BaseURL() string { return c.base }
 
 // Socket returns the path of the API socket, or the name of the named pipe
@@ -1044,11 +1111,12 @@ func (c *Client) BaseURL() string { return c.base }
 func (c *Client) Socket() string { return c.socket }
 
 // Host returns the host of the daemon in its normal form, for example
-// "unix:///run/user/1000/sandpit/sandpitd.sock", "ssh://me@server" or
-// "tcp://server:7443". It never has a password.
+// "unix:///run/user/1000/sandpit/sandpitd.sock", "ssh://me@server",
+// "tcp://server:7443" or "https://sandpit.example.com". It never has a
+// password.
 func (c *Client) Host() string { return c.host.String() }
 
-// Remote tells if the daemon is a remote daemon (ssh:// or tcp://).
+// Remote tells if the daemon is a remote daemon (see IsRemoteHost).
 func (c *Client) Remote() bool { return c.host.kind != hostLocal }
 
 // CloseIdleConnections closes the connections to the daemon that no
@@ -1064,6 +1132,32 @@ func (c *Client) wsURL(path string) string {
 	return "ws://" + strings.TrimPrefix(c.base, "http://") + path
 }
 
+// dialWebSocket opens a WebSocket on an API path.
+//
+// The client does not answer the pings of the daemon, which only keep a
+// tunnel or a proxy open. The library sends the answer in Read, and it can
+// send only when no Write is blocked. When a program in the sandbox reads its
+// input slowly, a Write blocks for a long time, and the answer would then
+// fail after 5 seconds and end the connection.
+func (c *Client) dialWebSocket(ctx context.Context, path string) (*websocket.Conn, error) {
+	hdr := http.Header{}
+	if c.userAgent != "" {
+		hdr.Set("User-Agent", c.userAgent)
+	}
+	conn, resp, err := websocket.Dial(ctx, c.wsURL(path), &websocket.DialOptions{
+		HTTPClient:     c.hc,
+		HTTPHeader:     hdr,
+		OnPingReceived: func(context.Context, []byte) bool { return false },
+	})
+	if err != nil {
+		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			return nil, readError(resp)
+		}
+		return nil, c.transportErr(err)
+	}
+	return conn, nil
+}
+
 // transportErr wraps an error that has no HTTP answer.
 func (c *Client) transportErr(err error) error {
 	if err == nil {
@@ -1072,6 +1166,10 @@ func (c *Client) transportErr(err error) error {
 	var u *UnreachableError
 	if errors.As(err, &u) {
 		return u
+	}
+	var ge *GatewayError
+	if errors.As(err, &ge) {
+		return ge
 	}
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return err
@@ -1252,10 +1350,16 @@ func idempotencyKey(ctx context.Context) string {
 }
 
 // retryable tells if a POST can go again with the same Idempotency-Key: the
-// connection broke after the client sent the request.
+// connection broke after the client sent the request. The connection between
+// the daemon and the server in front of it can break too. That server then
+// answers with a status such as 502.
 func retryable(err error) bool {
 	if err == nil {
 		return false
+	}
+	var ge *GatewayError
+	if errors.As(err, &ge) {
+		return ge.Status >= 500 && !ge.TimedOut()
 	}
 	var u *UnreachableError
 	if errors.As(err, &u) {

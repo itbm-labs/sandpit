@@ -324,3 +324,110 @@ func TestTLSListenerDaemonOwnClientCA(t *testing.T) {
 		t.Errorf("answer %d %+v", resp.StatusCode, e)
 	}
 }
+
+// TestHTTPListenerDaemon checks the HTTP listener of a daemon: its state in
+// GET /v1/system/remote, a request with no token, a client with a token, and
+// a request from a web page.
+func TestHTTPListenerDaemon(t *testing.T) {
+	useFileSecrets(t)
+	p := testPaths(t)
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	addr := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	writeTestSettings(t, p.SettingsFile(), "remote:\n  http:\n    listen: "+addr+"\n")
+	stop := startDaemon(t, p)
+	local := unixClient(p.Socket())
+
+	var ra api.RemoteAccess
+	if code := doJSON(t, local, http.MethodGet, "/v1/system/remote", "", nil, &ra); code != http.StatusOK {
+		t.Fatalf("remote access: %d", code)
+	}
+	if ra.Http == nil || !ra.Http.Enabled || ra.Http.Listen == nil || *ra.Http.Listen != addr || ra.Tls.Enabled {
+		t.Fatalf("remote access %+v", ra)
+	}
+	var created api.TokenCreated
+	if code := doJSON(t, local, http.MethodPost, "/v1/tokens", "", api.TokenCreate{Name: "phone", Scope: api.TokenScopeRead}, &created); code != http.StatusCreated {
+		t.Fatalf("create token: %d", code)
+	}
+
+	get := func(token string, hdr ...string) (int, []byte) {
+		t.Helper()
+		req, err := http.NewRequest(http.MethodGet, "http://"+addr+"/v1/system/info", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		for i := 0; i+1 < len(hdr); i += 2 {
+			req.Header.Set(hdr[i], hdr[i+1])
+		}
+		resp, err := (&http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, b
+	}
+	if code, _ := get(""); code != http.StatusUnauthorized {
+		t.Errorf("no token: %d, want 401", code)
+	}
+	if code, _ := get(created.Value, "Origin", "http://"+addr); code != http.StatusForbidden {
+		t.Errorf("a request from a web page: %d, want 403", code)
+	}
+	code, body := get(created.Value)
+	var info api.SystemInfo
+	if code != http.StatusOK || json.Unmarshal(body, &info) != nil {
+		t.Fatalf("with a token: %d %s", code, body)
+	}
+	if info.Client == nil || info.Client.Transport != api.ClientAccessTransportHTTP || info.Client.Scope != api.TokenScopeRead {
+		t.Errorf("client %+v, want the http transport and the read scope", info.Client)
+	}
+
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !logHas(t, p.DaemonLog(), "the HTTP listener listens", "") {
+		t.Error("the log has no line for the HTTP listener")
+	}
+	logText, err := os.ReadFile(p.DaemonLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(logText), created.Value) {
+		t.Error("the log has the token value")
+	}
+	if conn, err := net.DialTimeout("tcp", addr, 2*time.Second); err == nil {
+		conn.Close()
+		t.Error("the HTTP listener still accepts after the stop")
+	}
+}
+
+// TestHTTPListenerPortInUse checks that a daemon starts when another program
+// has the port of the HTTP listener. The listener is then off.
+func TestHTTPListenerPortInUse(t *testing.T) {
+	useFileSecrets(t)
+	p := testPaths(t)
+	if err := p.Ensure(); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	writeTestSettings(t, p.SettingsFile(), "remote:\n  http:\n    listen: "+ln.Addr().String()+"\n")
+	stop := startDaemon(t, p)
+	var ra api.RemoteAccess
+	if code := doJSON(t, unixClient(p.Socket()), http.MethodGet, "/v1/system/remote", "", nil, &ra); code != http.StatusOK || ra.Http == nil || ra.Http.Enabled || ra.Http.Listen != nil {
+		t.Errorf("remote access %d %+v", code, ra.Http)
+	}
+	if err := stop(); err != nil {
+		t.Fatal(err)
+	}
+	if !logHas(t, p.DaemonLog(), "the HTTP listener does not start; HTTP access to the daemon does not work until a restart", "") {
+		t.Error("the log has no error for the HTTP listener")
+	}
+}

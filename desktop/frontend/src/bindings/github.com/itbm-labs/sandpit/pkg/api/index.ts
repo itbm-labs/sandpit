@@ -141,6 +141,7 @@ export type {
     Port,
     ProcessInfo,
     RemoteAccess,
+    RemoteHTTPAccess,
     RemoteSSHAccess,
     RemoteTLSAccess,
     Resources,

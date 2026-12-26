@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -13,6 +14,12 @@ func TestReference(t *testing.T) {
 	var buf bytes.Buffer
 	if err := WriteReference(&buf, NewRootCommand(Deps{})); err != nil {
 		t.Fatal(err)
+	}
+	// A URL of an option is a form or an example, and not a link.
+	for line := range strings.Lines(buf.String()) {
+		if strings.HasPrefix(line, "| `--") && strings.Contains(line, " https://host[") {
+			t.Errorf("the page has a link to a host that does not exist: %s", line)
+		}
 	}
 	path := filepath.Join("..", "..", "docs", "cli.md")
 	if os.Getenv("SANDPIT_UPDATE_DOCS") == "1" {

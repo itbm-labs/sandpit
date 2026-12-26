@@ -273,6 +273,9 @@ func (f *remoteFake) GetSystemInfo(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		ca = &api.ClientAccess{Scope: ft.tok.Scope, Transport: api.ClientAccessTransportSSH, TokenId: &ft.tok.Id, TokenName: &ft.tok.Name}
 	}
+	if ok && r.TLS == nil && strings.Contains(r.RemoteAddr, ":") { // Not a Unix socket.
+		ca.Transport = api.ClientAccessTransportHTTP
+	}
 	if r.TLS != nil {
 		ca.Transport = api.ClientAccessTransportTLS
 		if len(r.TLS.PeerCertificates) > 0 {

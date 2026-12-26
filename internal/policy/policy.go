@@ -210,8 +210,8 @@ const (
 	// RuleDNSLimit is the rule ID of a DNS query for records other than
 	// addresses that is over the rate limit of the sandbox.
 	RuleDNSLimit = "builtin:dns-limit"
-	// RuleDaemonAPI denies sandbox traffic to the TLS listener of the
-	// daemon.
+	// RuleDaemonAPI denies sandbox traffic to the TLS listener and the HTTP
+	// listener of the daemon.
 	RuleDaemonAPI = "builtin:daemon-api"
 	// RuleOrgInvalid denies all traffic while the organisation policy is
 	// not valid or expired.

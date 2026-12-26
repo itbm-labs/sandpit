@@ -359,7 +359,8 @@ func (s *Server) principalOf(r *http.Request) (fakePrincipal, *api.Error) {
 
 // fillSystemInfoRemote sets the client access of the system information:
 // the scope of the request, the local transport, and the token when the
-// request has a token of the fake. The daemon ID stays as in s.Info.
+// request has a token of the fake. The daemon ID stays as in s.Info, and
+// also the transport when s.Info has the access of a client.
 // GetSystemInfo calls it with s.mu held.
 func (s *Server) fillSystemInfoRemote(out *api.SystemInfo, r *http.Request) {
 	p, ok := r.Context().Value(fakePrincipalKey{}).(fakePrincipal)
@@ -367,6 +368,9 @@ func (s *Server) fillSystemInfoRemote(out *api.SystemInfo, r *http.Request) {
 		p = fakePrincipal{scope: tokens.ScopeAdmin}
 	}
 	c := &api.ClientAccess{Scope: api.TokenScope(p.scope), Transport: api.ClientAccessTransportLocal}
+	if s.Info.Client != nil {
+		c.Transport = s.Info.Client.Transport
+	}
 	if p.tokenID != "" {
 		c.TokenId = ptr(p.tokenID)
 		c.TokenName = ptr(p.tokenName)

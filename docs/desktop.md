@@ -109,9 +109,9 @@ the `--host` option, as with `sandpit --host`.
 
 The app connects only to the local daemon of your user. It refuses a
 remote daemon: a `--host` value or a `SANDPIT_HOST` value that starts with
-`ssh://` or `tcp://`, or that is the name of a saved host of
-[`sandpit host`](cli.md#sandpit-host). The app then stops with exit code 2
-and tells which value to change. The name `local` selects the local
+`ssh://`, `tcp://`, `https://` or `http://`, or that is the name of a saved
+host of [`sandpit host`](cli.md#sandpit-host). The app then stops with exit
+code 2 and tells which value to change. The name `local` selects the local
 daemon, as in the CLI. To use a remote daemon, use the CLI with `--host`.
 Programs on other computers can still use the daemon of this computer.
 See [Remote access](#remote-access).
@@ -999,6 +999,10 @@ use the daemon of this computer:
   fingerprint of the client CA and the expiry of the server certificate.
   The daemon settings `remote.tls.listen` and `remote.tls.names` turn it
   on. See [configuration.md](configuration.md).
+- **HTTP** shows if the HTTP listener runs, and its address. The listener is
+  for a tunnel or a reverse proxy on this computer. The daemon setting
+  `remote.http.listen` turns it on. See
+  [Connect over HTTP](remote.md#connect-over-http).
 - **API tokens** lists the tokens of the daemon, with their scope, expiry,
   last use and roots. The daemon keeps only a hash of each token, so the
   app cannot show a token value.
@@ -1509,7 +1513,8 @@ With no tray, the app works without the icon:
   of MCP servers only as plain text. It never gets an OAuth token or the
   value of a header of an MCP server.
 - The app connects only to the local daemon of your user. It refuses an
-  `ssh://` or `tcp://` host and the name of a saved host.
+  `ssh://`, `tcp://`, `https://` or `http://` host, and the name of a saved
+  host.
 - The app never gets an API token value or a private key of a TLS client.
   It shows the tokens without their values, and it can revoke a token
   after a native dialog. Make tokens and client bundles with the CLI.

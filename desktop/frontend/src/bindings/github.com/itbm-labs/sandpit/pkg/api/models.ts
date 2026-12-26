@@ -765,13 +765,13 @@ export interface ClientAccess {
     "token_name"?: string | null;
 
     /**
-     * Transport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
+     * Transport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener. `http`: the HTTP listener.
      */
     "transport": ClientAccessTransport;
 }
 
 /**
- * ClientAccessTransport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
+ * ClientAccessTransport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener. `http`: the HTTP listener.
  */
 export enum ClientAccessTransport {
     /**
@@ -782,6 +782,7 @@ export enum ClientAccessTransport {
     /**
      * Defines values for ClientAccessTransport.
      */
+    ClientAccessTransportHTTP = "http",
     ClientAccessTransportLocal = "local",
     ClientAccessTransportSSH = "ssh",
     ClientAccessTransportTLS = "tls",
@@ -3131,8 +3132,27 @@ export interface ProcessInfo {
  * RemoteAccess defines model for RemoteAccess.
  */
 export interface RemoteAccess {
+    /**
+     * Http The HTTP listener. An older daemon does not have it.
+     */
+    "http"?: RemoteHTTPAccess | null;
     "ssh": RemoteSSHAccess;
     "tls": RemoteTLSAccess;
+}
+
+/**
+ * RemoteHTTPAccess The HTTP listener on a loopback address, for a tunnel or a reverse proxy.
+ */
+export interface RemoteHTTPAccess {
+    /**
+     * Enabled True when the HTTP listener runs (`remote.http.listen`).
+     */
+    "enabled": boolean;
+
+    /**
+     * Listen The loopback address of the listener, for example `127.0.0.1:7780`.
+     */
+    "listen"?: string | null;
 }
 
 /**

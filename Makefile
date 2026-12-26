@@ -347,7 +347,7 @@ sdk_venv = stamp='$(SDK_VENV)/.sandpit-installed'; \
 
 # sdk_clean_env removes the variables that select a daemon, so that an
 # SDK test never reaches a real daemon by mistake.
-sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_SSH_COMMAND
+sdk_clean_env = unset SANDPIT_HOST SANDPIT_TOKEN SANDPIT_TLS_BUNDLE SANDPIT_HEADERS SANDPIT_SSH_COMMAND
 
 # The documentation site (website/README.md). The generator goes into the
 # virtual environment DOCS_VENV, with the versions and the hashes of
