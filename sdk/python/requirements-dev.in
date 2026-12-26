@@ -11,7 +11,7 @@ httpcore2==2.16.2
 anyio==4.16.0
 attrs==26.1.0
 websockets==17.4
-ruff==0.17.6
-mypy==2.4.1
+ruff==0.17.8
+mypy==2.5.0
 pytest==9.2.0
-hypothesis==6.170.29
+hypothesis==6.177.3
