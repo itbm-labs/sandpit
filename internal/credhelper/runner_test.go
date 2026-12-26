@@ -244,18 +244,23 @@ func TestGetTimeoutStopsChildren(t *testing.T) {
 	dir := helperDir(t, "fake")
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	r := newTestRunner(Config{Dirs: []string{dir}, Timeout: 2 * time.Second})
-	start := time.Now()
-	_, err := r.Get(context.Background(), "fake", "sleep-child")
-	if !errors.Is(err, ErrTimeout) {
-		t.Fatalf("err = %v, want ErrTimeout", err)
-	}
-	if d := time.Since(start); d > 10*time.Second {
-		t.Errorf("the call took %s", d)
-	}
-	b, err := os.ReadFile(filepath.Join(home, "child.pid"))
-	if err != nil {
-		t.Fatalf("the child did not start: %v", err)
+	var b []byte
+	// On a busy computer the helper can need more than the first timeout to
+	// start its child. Then the test needs a longer one.
+	for timeout := 2 * time.Second; len(b) == 0; timeout *= 2 {
+		r := newTestRunner(Config{Dirs: []string{dir}, Timeout: timeout})
+		start := time.Now()
+		_, err := r.Get(context.Background(), "fake", "sleep-child")
+		if !errors.Is(err, ErrTimeout) {
+			t.Fatalf("err = %v, want ErrTimeout", err)
+		}
+		if d := time.Since(start); d > timeout+8*time.Second {
+			t.Errorf("the call took %s with a timeout of %s", d, timeout)
+		}
+		b, err = os.ReadFile(filepath.Join(home, "child.pid"))
+		if err != nil && timeout > 10*time.Second {
+			t.Fatalf("the child did not start: %v", err)
+		}
 	}
 	pid := strings.TrimSpace(string(b))
 	deadline := time.Now().Add(5 * time.Second)

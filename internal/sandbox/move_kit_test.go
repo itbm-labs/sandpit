@@ -198,6 +198,31 @@ func TestMoveKitSandbox(t *testing.T) {
 	}
 }
 
+// TestMoveTemplateHeld checks that an import keeps the template that the
+// target has, when a prune that began before the import ends during it: the
+// bundle does not have the template.
+func TestMoveTemplateHeld(t *testing.T) {
+	const name = "khold"
+	src, ref := newKitMoveSource(t, name)
+	dst := newMoveTarget(t, withKitGrants)
+	enableApprovals(dst)
+	asker := &fakeKitAsker{answer: approvals.KitAnswer{Decision: policy.Allow, Scope: approvals.ScopeOnce}}
+	dst.mi.askKit = asker.ask
+	dst.mi.opHook = func(kind, _, _ string) {
+		if kind == OpSandboxImport {
+			if _, err := dst.tpl.PruneComposed(nil); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	dst.mustOp(dst.m.PullKit(bg, ref))
+	startVolumeBox(dst, "other", ref)
+	plan, _, _ := moveSandbox(t, src, dst, name, ImportOptions{})
+	if plan.NeedsTemplate {
+		t.Fatal("the target does not have the template before the import")
+	}
+}
+
 func TestMoveKitApproval(t *testing.T) {
 	const name = "kask"
 	src, ref := newKitMoveSource(t, name)

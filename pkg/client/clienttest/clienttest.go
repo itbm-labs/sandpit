@@ -346,6 +346,8 @@ type Server struct {
 	// usageReport, usageQuery and budgets belong to usage.go.
 	usageReport api.UsageReport
 	usageItems  map[api.UsageGroup][]api.UsageItem
+	// sandboxDays has the days of a sandbox, by its ID.
+	sandboxDays map[string][]api.UsageItem
 	usageQuery  api.GetUsageParams
 	budgets     map[string]api.BudgetStatus
 	idSeq       int

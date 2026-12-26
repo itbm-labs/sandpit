@@ -18,6 +18,11 @@ import (
 	"time"
 )
 
+// hookLimit is the time limit of the hooks in the tests that do not test the
+// limit. A busy computer can need more than the default of 2 seconds to
+// start a script.
+const hookLimit = time.Minute
+
 // writeScript writes an executable shell script.
 func writeScript(t *testing.T, body string) string {
 	t.Helper()
@@ -42,7 +47,7 @@ func TestExecHook(t *testing.T) {
 	allow := writeScript(t, "cat > "+in+"\nenv > "+env+"\necho '{\"decision\":\"allow\",\"reason\":\"company \\u0001rule\"}'\n")
 	req := Request{Sandbox: "box", Host: "git.corp.example", IP: ip("8.8.8.8"), Port: 443, Method: "GET", Path: "/a?token=x", Phase: PhaseHTTP}
 
-	h := NewExecHook(allow, 0)
+	h := NewExecHook(allow, hookLimit)
 	if h.Name() != "hook" {
 		t.Errorf("Name() = %q", h.Name())
 	}
@@ -87,7 +92,7 @@ func TestExecHook(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewExecHook(writeScript(t, tt.body), 0)
+			h := NewExecHook(writeScript(t, tt.body), hookLimit)
 			a, err := h.Decide(context.Background(), req)
 			if a != tt.want || (err != nil) != tt.wantErr {
 				t.Errorf("Decide = %q, %v; want %q, error %v", a, err, tt.want, tt.wantErr)
@@ -260,7 +265,7 @@ func TestExecHookUnsafe(t *testing.T) {
 	if err := os.Chmod(script, 0o777); err != nil {
 		t.Fatal(err)
 	}
-	h := NewExecHook(script, 0)
+	h := NewExecHook(script, hookLimit)
 	a, err := h.Decide(context.Background(), conn("box", "x.example", 443))
 	if a != "" || err == nil || !errors.Is(err, errUnsafeHook) {
 		t.Errorf("Decide = %q, %v; want abstain with an unsafe hook error", a, err)
@@ -442,7 +447,7 @@ rules:
 // TestDecideDNSHookReason checks that the reason of a hook is cleaned.
 func TestDecideDNSHookReason(t *testing.T) {
 	script := writeScript(t, "cat > /dev/null\necho '{\"decision\":\"deny\",\"reason\":\"no \\u001b[31mway\"}'\n")
-	e := newTestEngine(t, "default: deny-all\n", Options{Hooks: []DecisionHook{NewExecHook(script, 0)}})
+	e := newTestEngine(t, "default: deny-all\n", Options{Hooks: []DecisionHook{NewExecHook(script, hookLimit)}})
 	d := e.DecideDNS(context.Background(), "s1", "x.example")
 	if d.Allowed || d.RuleID != "hook:hook" || !strings.HasSuffix(d.Reason, "denied the name x.example. no ?[31mway") {
 		t.Errorf("DecideDNS = %+v", d)

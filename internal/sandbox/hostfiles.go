@@ -204,7 +204,7 @@ func (m *manager) compareHostFiles(sb *Sandbox) {
 			switch {
 			case seen && prev.State == guardstore.StateOpen:
 				old = m.alertFile(prev, true)
-			case seen && prev.State == guardstore.StateAccepted && prev.LastAt.After(b.At):
+			case seen && prev.State == guardstore.StateAccepted && !prev.LastAt.Before(b.At):
 				old = m.alertFile(prev, false)
 			}
 			open := seen && prev.State == guardstore.StateOpen

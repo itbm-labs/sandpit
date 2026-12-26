@@ -88,6 +88,14 @@ func TestTasks(t *testing.T) {
 		return b != nil && *b == "sandpit/fix-login-1-claude"
 	})
 
+	// The daemon keeps a branch that has newer work, so the dashboard does not
+	// tell that the branch has the result.
+	newer := h.srv.Tasks()[0].Attempts[0].Result.Work
+	newer.Warnings = []string{"The branch sandpit/fix-login-1-claude has newer work of the sandbox."}
+	h.srv.SetNewerWork(newer)
+	h.press("p", "y")
+	h.waitText("The branch sandpit/fix-login-1-claude has newer work of the sandbox.")
+
 	// s stops only the selected attempt in the view of a task.
 	h.press("s")
 	h.waitText("Nothing to stop: the attempt 1 of the task fix-login ended.")

@@ -2854,7 +2854,7 @@ type CloneInfo struct {
 	// Head The commit ID of the HEAD of the clone.
 	Head *string `json:"head,omitempty"`
 
-	// Note Why the last check of the clone, or the last automatic fetch of its commits, did not work.
+	// Note Why the last check of the clone, or the last automatic fetch of its commits, did not work, or why there was no fetch.
 	Note *string `json:"note,omitempty"`
 
 	// Origin The URL of the remote `origin` in the clone, with no credentials. Not set when the clone got no `origin`.

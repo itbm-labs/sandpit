@@ -196,6 +196,8 @@ $ git fetch sandpit-<name>
 - For a stopped sandbox, `git fetch sandpit-<name>` gives the branches that
   Sandpit got at the stop. When Sandpit could not get them, the command
   tells you to start the sandbox first.
+- While a [task](parallel-agents.md#what-an-attempt-sees) runs, Sandpit does
+  not get the commits of its attempts. The task keeps the results.
 - To get the commits only with `git fetch`, set
   [`clone.auto_fetch`](configuration.md#keys) to `false`. Sandpit then only
   counts the commits.

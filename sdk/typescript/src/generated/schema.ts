@@ -4085,7 +4085,7 @@ export interface components {
              *     more than 200 branches.
              */
             readonly branches?: components["schemas"]["CloneBranch"][];
-            /** @description Why the last check of the clone, or the last automatic fetch of its commits, did not work. */
+            /** @description Why the last check of the clone, or the last automatic fetch of its commits, did not work, or why there was no fetch. */
             readonly note?: string;
         };
         /** @description The Git worktree of a sandbox. Set only when `SandboxCreate.worktree` gave the workspace. */

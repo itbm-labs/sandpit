@@ -147,6 +147,9 @@ func loadDemo(f *clienttest.Server, now time.Time) {
 		}
 		if h.decision == api.NetworkRecordDecisionDeny {
 			r.Reason = ptr("No rule allows this host.")
+			if h.rule == "r-user-2" {
+				r.Reason = ptr("Rule r-user-2 denies this host.")
+			}
 		}
 		f.LogRecords = append(f.LogRecords, r)
 	}
@@ -242,7 +245,7 @@ func addDemoUsage(f *clienttest.Server) {
 	item := func(requests, in, out, read int64, cost float64) api.UsageItem {
 		return api.UsageItem{Requests: requests, Tokens: api.UsageTokens{Input: in, Output: out, CacheRead: read, Total: in + out + read}, CostUsd: &cost}
 	}
-	var items, days []api.UsageItem
+	var items, days, claude []api.UsageItem
 	for _, s := range []struct {
 		name, id, agent string
 		item            api.UsageItem
@@ -261,11 +264,17 @@ func addDemoUsage(f *clienttest.Server) {
 		d := item(share*4, share*7_400, share*2_100, share*106_000, float64(share)*0.076)
 		d.Day = ptr(time.Now().UTC().AddDate(0, 0, i-6).Format(time.DateOnly))
 		days = append(days, d)
+		// The shares of all days are 64. The days of the first sandbox
+		// give its numbers of the report above.
+		c := item(share*170/64, share*310_000/64, share*96_000/64, share*5_200_000/64, float64(share)*3.83/64)
+		c.Day = d.Day
+		claude = append(claude, c)
 	}
 	f.SetUsage(api.UsageReport{Items: items, Total: item(256, 474_000, 136_000, 6_810_000, 4.86)})
 	f.SetUsageGroup(api.UsageGroupDay, days...)
+	f.SetSandboxDays(idClaude, claude...)
 	f.SetBudgetStatus(idClaude, api.BudgetStatus{
-		Budget:  api.Budget{CostUsd: ptr(5.0), Period: ptr(api.BudgetPeriodDay), Action: ptr(api.BudgetActionBlock)},
+		Budget:  api.Budget{CostUsd: ptr(5.0), Period: ptr(api.BudgetPeriodTotal), Action: ptr(api.BudgetActionBlock)},
 		Limited: true, Source: api.BudgetStatusSourceSandbox, UsedCostUsd: 3.83, UsedTokens: 5_606_000, UnpricedModels: []string{},
 	})
 }

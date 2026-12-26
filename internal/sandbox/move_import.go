@@ -929,8 +929,10 @@ func (m *manager) importSandbox(ctx context.Context, r io.Reader, o ImportOption
 		return nil, xerr
 	}
 	started := false
+	unhold := func() {} // the hold of the template that the store has
 	done := func() {
 		m.removeMoveStage(stage)
+		unhold()
 		release()
 	}
 	defer func() {
@@ -954,6 +956,20 @@ func (m *manager) importSandbox(ctx context.Context, r io.Reader, o ImportOption
 	}
 	if xerr := planError(plan); xerr != nil {
 		return nil, xerr
+	}
+	if !spec.needsTemplate {
+		// The import does not read the template of the bundle, and a bundle
+		// can come for a long time. The remove of the last sandbox that uses
+		// the template must not remove it before the import uses it.
+		_, free, err := m.tpl.Acquire(ctx, spec.digest)
+		switch {
+		case err == nil:
+			unhold = free
+		case errors.Is(err, templates.ErrNotFound):
+			spec.needsTemplate = true // removed after checkImport
+		default:
+			return nil, asError(err, CodeInternal)
+		}
 	}
 	st, err := stageBundle(ctx, stage, mr, spec)
 	if err != nil {

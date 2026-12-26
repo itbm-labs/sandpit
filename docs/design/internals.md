@@ -1900,7 +1900,8 @@ clone at a stop, before a forced remove of a running sandbox, and at
    the commits that no branch, no remote and no commit of the host has
    (`internal/sandbox/clonetags.go`). Such a tag, and a detached HEAD, get the
    name of an extra branch: `tags/<tag>` and `detached-HEAD`.
-3. When the host lacks a commit and `clone.auto_fetch` is on, one more script
+3. When the host lacks a commit and `clone.auto_fetch` is on, and the sandbox is
+   not an attempt of a task that runs (`Manager.SetCloneHold`), one more script
    writes a bundle into the Git folder of the clone. The script waits for a
    line on stdin, because the guest drops the output of a command that nobody
    reads. The bundle goes through a file and not through stdout, because an
@@ -4775,7 +4776,9 @@ middleware adds 401 `unauthenticated` and 403 `forbidden` with the reason
 - While a sandbox runs, the daemon is a client of the agent session, as
   `sandpit attach` is, but it sends no input. So the logs work with each guest
   agent. After a restart of the daemon, `state.json` tells which part of the
-  output that the guest agent kept is in the log already.
+  output that the guest agent kept is in the log already. The daemon waits until
+  this part is there, also when the guest stops for a long time in the middle of
+  it. Thus a slow guest does not give the same lines two times.
 - `internal/termlog` is a small terminal. A line goes to the log when it cannot
   change any more: when it scrolls off the screen, or at once for a program that
   only writes lines. When a program clears the screen and writes all its output
@@ -4851,8 +4854,8 @@ the same rule:
   error have at most the token ID. No error of `tokens`, `remotetls` or
   `hostcreds` has a token value, a private key or a client bundle.
 - Kits: no log, event or error has an argument value, a hook output or a
-  credential value. An error gives the kit reference, the number of the
-  hook and its exit code.
+  credential value. An error gives the kit reference, the phase and the
+  number of the hook, and its exit code.
 - MCP: the broker and `sandpit mcp serve` never log a request body, a
   result body, a tool argument or a header value.
 - Credential helpers: the daemon never logs the standard output of a

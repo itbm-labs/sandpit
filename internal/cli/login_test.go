@@ -540,6 +540,51 @@ func TestSecretLoginJSON(t *testing.T) {
 	}
 }
 
+// TestSecretLoginPlainStore checks the warning for a secret file that is not
+// encrypted: a login gives it one time, on stderr, and no other store gives it.
+func TestSecretLoginPlainStore(t *testing.T) {
+	const warning = "Warning: the secret file of the daemon is not encrypted. "
+	h := newHarness(t)
+	// Over SSH, the login of openai uses the device method, which opens no
+	// browser.
+	overSSH(h)
+	args := func(format string, set bool) []string {
+		if set {
+			return []string{"--format", format, "secret", "set", "openai", "--oauth"}
+		}
+		return []string{"--format", format, "secret", "login", "openai"}
+	}
+	for store, want := range map[string]int{"file": 1, "keychain": 0, "file+systemd-creds": 0, "file+dpapi": 0} {
+		h.srv.Lock()
+		h.srv.Info.SecretStore = store
+		h.srv.Unlock()
+		for _, set := range []bool{false, true} {
+			h.mustRun(0, args("table", set)...)
+			if n := strings.Count(h.errs(), warning); n != want || strings.Contains(h.out(), "Warning") {
+				t.Errorf("%s: %d warnings, want %d: stdout %q, stderr %q", store, n, want, h.out(), h.errs())
+			}
+			h.mustRun(0, args("json", set)...)
+			if n := strings.Count(h.errs(), warning); n != want {
+				t.Errorf("%s: JSON: %d warnings, want %d: %q", store, n, want, h.errs())
+			}
+			for line := range strings.Lines(h.out()) {
+				if !json.Valid([]byte(line)) {
+					t.Errorf("%s: stdout has a line that is not JSON: %q", store, line)
+				}
+			}
+		}
+	}
+
+	// A login that fails stores nothing, so it gives no warning.
+	h.srv.Lock()
+	h.srv.Info.SecretStore = "file"
+	h.srv.Unlock()
+	h.stdin = strings.NewReader("")
+	if code := h.run("secret", "login", "anthropic", "--method", "manual"); code != 125 || strings.Contains(h.errs(), warning) {
+		t.Errorf("failed login: exit %d, stderr %q", code, h.errs())
+	}
+}
+
 func TestSecretLoginErrors(t *testing.T) {
 	h := newHarness(t)
 	overSSH(h)
