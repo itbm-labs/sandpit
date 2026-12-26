@@ -244,8 +244,7 @@ func TestDeriveRefresh(t *testing.T) {
 	}
 
 	// The same base: the template is up to date.
-	// The clock of Windows can stand still for 16 ms.
-	waittest.Until(t, "a later time", func() bool { return time.Now().After(old.PulledAt) })
+	waittest.Later(t)
 	o.Refresh = true
 	same, err := s.Derive(t.Context(), o, nil)
 	if err != nil || same.Digest != old.Digest || !same.PulledAt.After(old.PulledAt) {
@@ -384,6 +383,7 @@ func TestDeriveLocalBase(t *testing.T) {
 	}
 	build("one")
 	check(false, "one")
+	waittest.Later(t)
 	build("two")
 	check(false, "one")
 	check(true, "two")

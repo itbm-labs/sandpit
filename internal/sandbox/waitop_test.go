@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // waitCall calls WaitOperation in a goroutine.
@@ -82,7 +84,7 @@ func TestWaitOperation(t *testing.T) {
 	if err != nil || got.Revision != last.Revision {
 		t.Fatalf("no change: %+v, %v", got, err)
 	}
-	if d := time.Since(start); d < 50*time.Millisecond {
+	if d := time.Since(start); d < 50*time.Millisecond-waittest.ClockStep {
 		t.Errorf("the wait ended after %s, want 50 ms", d)
 	}
 

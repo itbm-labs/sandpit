@@ -5,6 +5,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 func TestBusFilterAndReplay(t *testing.T) {
@@ -50,6 +52,7 @@ func TestBusReplayAfterRestart(t *testing.T) {
 	}
 	// A restart takes much longer than this.
 	time.Sleep(2 * time.Millisecond)
+	waittest.Later(t)
 	b := NewBus(10)
 	var want []int64
 	for i := 0; i < 3; i++ {

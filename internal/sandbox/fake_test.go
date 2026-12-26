@@ -1384,7 +1384,7 @@ func (c *callTimes) checkBackoff(t *testing.T, first time.Duration) {
 	eventually(t, "4 calls", func() bool { return len(c.all()) >= 4 })
 	times := c.all()
 	for i, want := 1, first; i < 4; i, want = i+1, 2*want {
-		if d := times[i].Sub(times[i-1]); d < want {
+		if d := times[i].Sub(times[i-1]); d < want-waittest.ClockStep {
 			t.Errorf("call %d came %v after the last one, want %v or more", i+1, d, want)
 		}
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/gitsnap"
 	"github.com/itbm-labs/sandpit/internal/guestproto"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // checkpoint makes a checkpoint and waits for it.
@@ -25,6 +26,8 @@ func (te *testEnv) checkpoint(req CheckpointRequest) *Checkpoint {
 	if o.Kind != OpCheckpointCreate || o.Checkpoint == nil {
 		te.t.Fatalf("operation = %+v", o)
 	}
+	// The next checkpoint comes after this one in the list.
+	waittest.Later(te.t)
 	return o.Checkpoint
 }
 

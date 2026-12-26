@@ -279,6 +279,7 @@ func TestPullLayout(t *testing.T) {
 	}
 
 	// A tag with a full reference name matches by its tag.
+	waittest.Later(t)
 	t3, err := s.Pull(context.Background(), "oci-layout:"+src+":v2", nil)
 	if err != nil {
 		t.Fatal(err)

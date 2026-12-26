@@ -592,6 +592,7 @@ func TestFileEventsCap(t *testing.T) {
 		t.Error("a stop removed the file-events limitation")
 	}
 	fe.setSettings(func(s *config.Settings) { s.FileEvents.MaxWatches = 100 })
+	waittest.Later(t) // the time of a start names it
 	te.mustOp(te.m.Start(context.Background(), sb.ID))
 	fe.waitReplay(filepath.Join(ws, "c"), "c.txt", "c/c.txt")
 	if fe.limited(sb.ID) {
