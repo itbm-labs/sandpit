@@ -358,7 +358,8 @@ the server must start with `https://`.
 
 The daemon keeps the tokens in the secret store on the host, with the
 name `mcp-oauth.<scope>.<name>`. It refreshes them there. A sandbox never
-gets the tokens.
+gets the tokens. When the store is a file that is not encrypted, the command
+warns you. See [Secret store](credentials.md#secret-store).
 
 The login methods are `browser` and `manual`. The default is `manual` in
 an SSH session, on Linux with no display and on a remote host. The

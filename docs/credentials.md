@@ -1804,7 +1804,8 @@ and `GET /v1/system/info` show the store that the daemon uses.
 - On a headless server, the store is a file. Protect the home folder of the
   user. Do not put it in backups that other people can read. When the store
   is `file`, `sandpit secret set`, `set-custom`, `import` and `login` warn
-  you. `sandpit doctor` tells how to get a store that is encrypted.
+  you, and `sandpit mcp login` too. `sandpit doctor` tells how to get a store
+  that is encrypted.
 
 A secret can also get its value from a credential helper. The value then
 stays in your password manager or secret manager, and the store keeps only

@@ -1669,7 +1669,11 @@ func (a *app) mcpLogin(cmd *cobra.Command, name string, o loginOpts) error {
 		return err
 	}
 	if a.jsonOut() {
-		return a.printJSONLine(final)
+		if err := a.printJSONLine(final); err != nil {
+			return err
+		}
+		a.loginStoreWarning(ctx, c)
+		return nil
 	}
 	msg := fmt.Sprintf("Logged in to the MCP server %s for %s", name, mcpScopeText(scope))
 	if l := final.Login; l != nil && str(l.AccountEmail) != "" {
@@ -1679,6 +1683,7 @@ func (a *app) mcpLogin(cmd *cobra.Command, name string, o loginOpts) error {
 		return err
 	}
 	a.infof("The tokens stay on the host. The gateway uses them from the next request of a sandbox.")
+	a.loginStoreWarning(ctx, c)
 	return nil
 }
 
