@@ -12,6 +12,7 @@ import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "re
 import { AgentBadge } from "../../components/AgentBadge.tsx";
 import { jobPath } from "../../components/JobWatch.tsx";
 import { Menu } from "../../components/Menu.tsx";
+import { PathText } from "../../components/PathText.tsx";
 import { ProgressBar } from "../../components/ProgressBar.tsx";
 import { StateBadge } from "../../components/StateBadge.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
@@ -19,7 +20,7 @@ import { formatBytes, formatPercent, nameClass } from "../../lib/format.ts";
 import { isDone, type JobItem, jobName, jobPercent, phaseTitle, phaseWord, progressText, sandboxJob } from "../../lib/jobs.ts";
 import { href, pathFor } from "../../lib/router.ts";
 import type { api, SandboxRow } from "../../lib/services.ts";
-import { cleanText, Limits } from "../../lib/text.ts";
+import { cleanText } from "../../lib/text.ts";
 import { columnsFor, dropColumns, type ListView, maxDrop, nextSort, setListView, type SortKey } from "./list.ts";
 import { type Action, canDo, editorTitle, hostFolder, Offline, startOrStop } from "./model.ts";
 import "./sandboxes.css";
@@ -249,9 +250,7 @@ function JobRow({ job, columns, onJob, offline }: JobRowProps) {
       </td>
       {columns.includes("folder") ? (
         <td>
-          <span className="cell-clip mono">
-            <Untrusted value={job.folder} max={Limits.path} empty="No folder" />
-          </span>
+          <PathText value={job.folder} empty="No folder" />
         </td>
       ) : null}
       {columns.includes("backend") ? <td className="muted">-</td> : null}
@@ -345,9 +344,7 @@ function Row({ row, columns, job, onJob, busy, onAction, selected, onSelect, ssh
       </td>
       {columns.includes("folder") ? (
         <td data-testid="sandbox-folder">
-          <span className="cell-clip mono">
-            <Untrusted value={folder} max={Limits.path} empty="No folder" />
-          </span>
+          <PathText value={folder} empty="No folder" />
         </td>
       ) : null}
       {columns.includes("backend") ? (

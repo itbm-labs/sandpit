@@ -66,6 +66,22 @@ test("the columns with the least value go away in a narrow window", async ({ pag
   await expect(heads).toHaveText(["Name", "Agent", "Workspace", "Backend", "State", "CPU", "Memory", "Actions"]);
 });
 
+test("a long folder keeps its last part, and a short one stays whole", async ({ page }) => {
+  await page.setViewportSize({ width: 1100, height: 700 });
+  await page.goto("/#/sandboxes");
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(4);
+  await page.evaluate(() => {
+    const s = window.__sandpitMock!.state().sandboxes;
+    s[0].workspace = "/home/dev/src/company/services/payments-api";
+    s[1].workspace = "/srv/web";
+  });
+  await page.getByRole("button", { name: "Refresh" }).click();
+  const cut = (path: string) => page.getByTitle(path, { exact: true }).locator(".untrusted").evaluateAll((parts) => parts.map((x) => x.scrollWidth > x.clientWidth));
+  await expect(page.getByTitle("/home/dev/src/company/services/payments-api")).toBeVisible();
+  expect(await cut("/home/dev/src/company/services/payments-api")).toEqual([true, false]);
+  expect(await cut("/srv/web")).toEqual([false, false]);
+});
+
 test("long names stay whole, and do not break the buttons of a row", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 600 });
   await page.goto("/#/settings/app");

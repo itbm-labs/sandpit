@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAgo, formatBytes, formatPercent, formatTime, nameClass, plural } from "./format.ts";
+import { formatAgo, formatBytes, formatPercent, formatTime, nameClass, plural, splitPath } from "./format.ts";
 
 describe("format", () => {
   it("formats bytes", () => {
@@ -48,5 +48,18 @@ describe("format", () => {
   it("keeps a long name whole in a table", () => {
     expect(nameClass("claude-sandpit")).toBe("cell-clip name");
     expect(nameClass("claude-authentication-service-two")).toBe("cell-clip name long");
+  });
+
+  it.each([
+    ["/home/dev/src/web", "/home/dev/src/", "web"],
+    ["/home/dev/src/web/", "/home/dev/src/", "web/"],
+    ["C:\\Users\\dev\\web", "C:\\Users\\dev\\", "web"],
+    ["/web", "/", "web"],
+    ["web", "", "web"],
+    ["/", "", "/"],
+    ["//", "/", "/"],
+    ["", "", ""],
+  ])("splits the path %j", (path, head, tail) => {
+    expect(splitPath(path)).toEqual([head, tail]);
   });
 });

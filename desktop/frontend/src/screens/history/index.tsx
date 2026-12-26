@@ -9,6 +9,7 @@ import { Ago } from "../../components/Ago.tsx";
 import { ErrorNote } from "../../components/ErrorNote.tsx";
 import { Menu } from "../../components/Menu.tsx";
 import { Page } from "../../components/Page.tsx";
+import { PathText } from "../../components/PathText.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { attempt } from "../../lib/call.ts";
 import { useDaemon } from "../../lib/daemon.ts";
@@ -200,9 +201,7 @@ function HistoryList() {
                           </span>
                         </td>
                         <td>
-                          <span className="cell-clip mono" title={cleanText(e.workspace, Limits.path) || undefined}>
-                            <Untrusted value={e.workspace} max={Limits.path} empty="-" />
-                          </span>
+                          <PathText value={e.workspace} empty="-" />
                         </td>
                         <td>
                           <Ago value={e.updated_at} />

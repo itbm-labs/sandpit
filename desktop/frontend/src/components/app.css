@@ -985,6 +985,31 @@ table.table {
   overflow-wrap: break-word;
 }
 
+/* A path that is too long loses its start. The last part gives way only when
+   it is wider than the column. --tail is the width of the last part in
+   characters (PathText.tsx). The two parts are not flex items, because a
+   copied path would then have a line break. */
+.cell-clip.path {
+  text-overflow: clip;
+}
+
+.path-head,
+.path-tail {
+  display: inline-block;
+  vertical-align: bottom;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The extra width is for the rounding: a path that fits stays whole. */
+.path-head {
+  max-width: max(0px, 100% - var(--tail) * 1ch + 0.1px);
+}
+
+.path-tail {
+  max-width: 100%;
+}
+
 /* A text that a user must read, for example a rule: at most three lines. */
 .cell-wrap {
   display: -webkit-box;
