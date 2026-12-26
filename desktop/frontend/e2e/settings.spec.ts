@@ -84,6 +84,7 @@ test("the Remote access part shows the access and revokes a token", async ({ pag
   await expect(page.getByTestId("remote-ssh-state")).toHaveAttribute("data-on", "yes");
   await expect(page.getByTestId("remote-tls-state")).toHaveAttribute("data-on", "yes");
   await expect(page.getByTestId("remote-tls")).toContainText("0.0.0.0:7443");
+  await expect(page.getByTestId("remote-http")).toContainText("127.0.0.1:7780");
   await expect(page.getByTestId("remote-commands")).toContainText("sandpit token create NAME --scope SCOPE");
   await page.screenshot({ path: "test-results/screens/settings-remote.png", fullPage: true });
   await page.getByRole("button", { name: "Revoke the token laptop" }).click();

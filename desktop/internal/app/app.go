@@ -127,18 +127,19 @@ func init() {
 	application.RegisterEvent[services.ApprovalQueue](services.EventApprovals)
 }
 
-// ErrRemoteHost tells that a daemon host is a remote daemon: an ssh:// or
-// a tcp:// host, or the name of a saved host of the CLI (sandpit host).
+// ErrRemoteHost tells that a daemon host is a remote daemon: a host of
+// client.IsRemoteHost, or the name of a saved host of the CLI (sandpit
+// host).
 // The desktop app connects only to the local daemon of this user, so that
 // no token or TLS key goes into the app.
-var ErrRemoteHost = errors.New("the desktop app connects only to the local daemon of this user, not to a remote daemon (an ssh:// or tcp:// host, or a saved host of sandpit host)")
+var ErrRemoteHost = errors.New("the desktop app connects only to the local daemon of this user, not to a remote daemon (an ssh://, tcp://, https:// or http:// host, or a saved host of sandpit host)")
 
 // CheckLocalHost checks that a daemon host selects a local daemon: no
 // host, the name "local" (the local daemon, as in the CLI), a unix:// or a
-// npipe:// host, or a socket path. It refuses an ssh:// or a tcp:// host,
-// also with upper case letters in the scheme, and the name of a saved host
-// of the CLI, which is always a remote daemon, with ErrRemoteHost. The
-// error does not quote the host.
+// npipe:// host, or a socket path. It refuses an ssh://, a tcp://, an
+// https:// or an http:// host, also with upper case letters in the scheme,
+// and the name of a saved host of the CLI, which is always a remote daemon,
+// with ErrRemoteHost. The error does not quote the host.
 func CheckLocalHost(host string) error {
 	h := strings.TrimSpace(host)
 	if client.IsRemoteHost(strings.ToLower(h)) || isSavedHostName(h) {
@@ -149,7 +150,7 @@ func CheckLocalHost(host string) error {
 
 // isSavedHostName tells if a host value is the name of a saved host of the
 // CLI: a value that is not "local" and has no ":", "/" or "\" (the rule of
-// "sandpit --host"). "sandpit host add" saves only ssh:// and tcp:// hosts.
+// "sandpit --host"). "sandpit host add" saves only remote hosts.
 func isSavedHostName(h string) bool {
 	return h != "" && h != editor.LocalHost && !strings.ContainsAny(h, `:/\`)
 }

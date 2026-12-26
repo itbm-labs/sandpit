@@ -247,7 +247,7 @@ describe("App part", () => {
 });
 
 describe("Remote access part", () => {
-  it("shows the remote socket, the TLS listener and the tokens", async () => {
+  it("shows the remote socket, the TLS listener, the HTTP listener and the tokens", async () => {
     renderPart("remote");
     await waitFor(() => expect(screen.getAllByTestId("remote-token").length).toBe(3));
     expect(screen.getByTestId("remote-ssh-state").dataset.on).toBe("yes");
@@ -258,6 +258,8 @@ describe("Remote access part", () => {
     expect(tls.textContent).toContain("workstation.example.net, 192.0.2.10");
     expect(screen.getByTestId("remote-tls-ca").textContent).toContain("5f:3a:9c");
     expect(screen.getByTestId("remote-tls-custom").textContent).toContain("The daemon made its CA");
+    expect(screen.getByTestId("remote-http-state").dataset.on).toBe("yes");
+    expect(screen.getByTestId("remote-http").textContent).toContain("127.0.0.1:7780");
     const rows = screen.getAllByTestId("remote-token");
     expect(rows.map((r) => r.dataset.id)).toEqual(["tok-4d5e6f", "tok-7a8b9c", "tok-1a2b3c"]);
     expect(rows[0].textContent).toContain("ci-runner");
@@ -282,6 +284,13 @@ describe("Remote access part", () => {
     const custom = await screen.findByTestId("remote-tls-custom");
     expect(custom.textContent).toContain("Your own certificate files");
     expect(custom.textContent).toContain("With your own client CA (remote.tls.client_ca_file)");
+  });
+
+  it("shows no HTTP listener for an older daemon", async () => {
+    delete mockState().remote.http;
+    renderPart("remote");
+    await screen.findByTestId("remote-tls");
+    expect(screen.queryByTestId("remote-http")).toBeNull();
   });
 
   it("revokes a token", async () => {
@@ -311,6 +320,7 @@ describe("Remote access part", () => {
     expect(screen.getByTestId("remote-ssh-state").dataset.on).toBe("no");
     expect(screen.getByTestId("remote-tls-state").dataset.on).toBe("no");
     expect(screen.queryByTestId("remote-tls-custom")).toBeNull();
+    expect(screen.getByTestId("remote-http-state").dataset.on).toBe("no");
     unmount();
     resetMock("down", { opDelay: 0 });
     renderPart("remote");

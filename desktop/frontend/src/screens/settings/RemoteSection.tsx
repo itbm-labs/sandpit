@@ -1,6 +1,6 @@
 // The Remote access part of the Settings screen: the remote socket for
-// clients over SSH, the TLS listener and the API tokens of the daemon. The
-// part shows them and can revoke a token. The Go side asks the user in a
+// clients over SSH, the TLS listener, the HTTP listener and the API tokens of
+// the daemon. The part shows them and can revoke a token. The Go side asks the user in a
 // native dialog before it revokes a token. The app does not make tokens or
 // client certificates: the user runs the sandpit command-line tool for
 // that, so that no token value and no private key goes into the app. All
@@ -152,13 +152,14 @@ export function RemoteSection() {
 
   const ssh = remote?.ssh;
   const tls = remote?.tls;
+  const http = remote?.http;
   const list = tokens ?? [];
 
   return (
     <section className="settings-part" aria-labelledby={`${ids}-title`} data-testid="settings-remote">
       <h2 id={`${ids}-title`}>Remote access</h2>
       <p className="muted">
-        Programs on other computers can use the daemon over SSH or over TLS. Each request from them needs an API token. This app itself
+        Programs on other computers can use the daemon over SSH, over TLS, or through a tunnel to its HTTP listener. Each request from them needs an API token. This app itself
         connects only to the daemon of this user on this computer.
       </p>
 
@@ -239,6 +240,31 @@ export function RemoteSection() {
             daemon settings <span className="mono">remote.tls.listen</span> and <span className="mono">remote.tls.names</span> turn the listener
             on. Compare the CA fingerprint with the fingerprint in the client bundle.
           </p>
+
+          {http ? (
+            <>
+              <h3>HTTP</h3>
+              <dl className="settings-facts" data-testid="remote-http">
+                <dt>Listener</dt>
+                <dd>
+                  <OnOff on={http.enabled} testId="remote-http-state" />
+                </dd>
+                {http.listen ? (
+                  <>
+                    <dt>Address</dt>
+                    <dd className="mono">
+                      <Untrusted value={http.listen} max={Limits.short} />
+                    </dd>
+                  </>
+                ) : null}
+              </dl>
+              <p className="help">
+                The listener is only for programs on this computer, such as a tunnel or a reverse proxy. A client on another computer connects to
+                the address of the tunnel with <span className="mono">--host https://HOST</span> and a token. The daemon setting{" "}
+                <span className="mono">remote.http.listen</span> turns the listener on.
+              </p>
+            </>
+          ) : null}
         </>
       ) : null}
 
