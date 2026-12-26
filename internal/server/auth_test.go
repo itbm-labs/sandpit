@@ -30,13 +30,14 @@ import (
 )
 
 // tokenHarness is a harness with a token store, and test servers for the
-// remote socket (TransportSSH) and the TLS listener.
+// remote socket (TransportSSH), the TLS listener and the HTTP listener.
 type tokenHarness struct {
 	*harness
 	store *tokens.Store
 	clock *fakeClock
 	ssh   *httptest.Server
 	tls   *httptest.Server
+	http  *httptest.Server
 }
 
 // fakeClock is a clock that tests move.
@@ -79,6 +80,10 @@ func newTokenHarness(t *testing.T, opts ...harnessOpt) *tokenHarness {
 	th.tls.TLS = &tls.Config{ClientAuth: tls.RequestClientCert, MinVersion: tls.VersionTLS13}
 	th.tls.StartTLS()
 	t.Cleanup(th.tls.Close)
+	th.http = httptest.NewUnstartedServer(hnd)
+	th.http.Config.ConnContext = ConnContext(TransportHTTP)
+	th.http.Start()
+	t.Cleanup(th.http.Close)
 	return th
 }
 
@@ -134,6 +139,11 @@ func (th *tokenHarness) sendClient(transport string, client *http.Client, method
 		base = th.tls.URL
 		if client == nil {
 			client = th.tls.Client()
+		}
+	case TransportHTTP:
+		base = th.http.URL
+		if client == nil {
+			client = th.http.Client()
 		}
 	default:
 		th.t.Fatalf("unknown transport %q", transport)
@@ -614,6 +624,119 @@ func TestAuthBlocksSource(t *testing.T) {
 	}
 	if a := th.send(TransportLocal, "GET", "/v1/system/health", "", nil); a.status != http.StatusOK {
 		t.Errorf("local: status %d", a.status)
+	}
+}
+
+// All clients of the HTTP listener have the address of this computer, so bad
+// tokens of one client must not stop another client with a valid token.
+func TestAuthBlockHTTPKeepsValidTokens(t *testing.T) {
+	th := newTokenHarness(t)
+	alerts, unsubscribe := th.bus.Subscribe(events.Filter{Types: []string{events.TypeAlert}})
+	defer unsubscribe()
+	refused, unsubscribeTokens := th.bus.Subscribe(events.Filter{Types: []string{events.TypeToken}})
+	defer unsubscribeTokens()
+	const path = "/v1/system/health"
+	_, value := th.token("ok", tokens.ScopeRead)
+	for i := range authMaxFailures {
+		if a := th.send(TransportHTTP, "GET", path, "bad-token", nil); a.status != http.StatusUnauthorized {
+			t.Fatalf("failure %d: status %d", i+1, a.status)
+		}
+	}
+	// The block stops each request with no valid token.
+	for _, bad := range []string{"", "bad-token", wrongSecretOf(value)} {
+		a := th.send(TransportHTTP, "GET", path, bad, nil)
+		if e := a.apiError(t); a.status != http.StatusServiceUnavailable || e.Code != "unavailable" || a.header.Get("Retry-After") != "30" {
+			t.Errorf("blocked source: status %d %+v Retry-After %q", a.status, e, a.header.Get("Retry-After"))
+		}
+	}
+	if a := th.send(TransportHTTP, "GET", path, value, nil); a.status != http.StatusOK {
+		t.Errorf("a valid token during the block: status %d %s", a.status, a.body)
+	}
+	select {
+	case e := <-alerts:
+		al, ok := e.Data.(events.Alert)
+		if !ok || al.Kind != events.AlertAuthBlocked || al.Details["transport"] != TransportHTTP || al.Details["source"] != "http" {
+			t.Errorf("alert %+v", e.Data)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("no auth-blocked alert")
+	}
+	// A request that the block stops makes no event and no log line.
+	n := 0
+	for len(refused) > 0 {
+		<-refused
+		n++
+	}
+	if n != authMaxFailures {
+		t.Errorf("%d token events, want %d", n, authMaxFailures)
+	}
+	if got := strings.Count(th.logs.String(), "refused an API request: authentication failed"); got != authMaxFailures {
+		t.Errorf("%d log lines, want %d", got, authMaxFailures)
+	}
+	// A token that the daemon revoked does not work during the block.
+	if a := th.send(TransportLocal, "DELETE", "/v1/tokens/ok", "", nil); a.status != http.StatusNoContent {
+		t.Fatalf("revoke: status %d", a.status)
+	}
+	if a := th.send(TransportHTTP, "GET", path, value, nil); a.status != http.StatusServiceUnavailable {
+		t.Errorf("a revoked token during the block: status %d", a.status)
+	}
+}
+
+// A program with no token must not fill the log: the log has no line at the
+// info level for a request that the limiter refuses. A web page with no token
+// counts as a failed authentication.
+func TestAuthBlockLimitsLog(t *testing.T) {
+	th := newTokenHarness(t)
+	const more = 30
+	for i := range authMaxFailures + more {
+		want := http.StatusUnauthorized
+		if i >= authMaxFailures {
+			want = http.StatusServiceUnavailable
+		}
+		if a := th.send(TransportHTTP, "GET", "/v1/system/health", "", nil, "Origin", "https://evil.example"); a.status != want {
+			t.Fatalf("request %d: status %d, want %d", i+1, a.status, want)
+		}
+	}
+	n := 0
+	for line := range strings.Lines(th.logs.String()) {
+		if !strings.Contains(line, `"level":"DEBUG"`) {
+			n++
+		}
+	}
+	// Two lines for each failure, and one line for the block.
+	if want := 2*authMaxFailures + 1; n != want {
+		t.Errorf("%d log lines above the debug level, want %d", n, want)
+	}
+}
+
+func TestHTTPTransportNeedsToken(t *testing.T) {
+	th := newTokenHarness(t)
+	if a := th.send(TransportHTTP, "GET", "/v1/system/info", "", nil); a.status != http.StatusUnauthorized {
+		t.Errorf("no token: status %d", a.status)
+	}
+	tok, value := th.token("laptop", tokens.ScopeAdmin)
+	a := th.send(TransportHTTP, "GET", "/v1/system/info", value, nil)
+	var info api.SystemInfo
+	if err := json.Unmarshal(a.body, &info); err != nil {
+		t.Fatal(err)
+	}
+	if c := info.Client; c == nil || c.Scope != "admin" || c.Transport != api.ClientAccessTransportHTTP || deref(c.TokenId) != tok.ID {
+		t.Errorf("client %+v", info.Client)
+	}
+	// The scope of the token decides, and headers of a proxy change nothing.
+	_, read := th.token("reader", tokens.ScopeRead)
+	if a := th.send(TransportHTTP, "GET", "/v1/tokens", read, nil, "X-Forwarded-For", "127.0.0.1", "Cf-Access-Authenticated-User-Email", "me@example.com"); a.status != http.StatusForbidden {
+		t.Errorf("tokens with the read scope: status %d", a.status)
+	}
+	if a := th.send(TransportHTTP, "GET", "/v1/tokens", value, nil); a.status != http.StatusOK {
+		t.Errorf("tokens with the admin scope: status %d", a.status)
+	}
+	if a := th.send(TransportHTTP, "GET", "/v1/system/info", value, nil, "Origin", "https://evil.example"); a.status != http.StatusForbidden {
+		t.Errorf("a web page: status %d", a.status)
+	}
+	// Each request on the listener is in the log at the info level.
+	if !strings.Contains(th.logs.String(), `"transport":"http"`) || strings.Contains(th.logs.String(), value) {
+		t.Error("the log has no line for the HTTP listener, or it has the token value")
 	}
 }
 

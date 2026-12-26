@@ -9,8 +9,8 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 )
 
-// The remote socket, the TLS listener and the driver plug-ins are restart
-// keys. The keys of the MCP gateway, the event sinks, the rate limits and
+// The remote socket, the TLS listener, the HTTP listener and the driver
+// plug-ins are restart keys. The keys of the MCP gateway, the event sinks, the rate limits and
 // the credential helpers apply with no restart.
 func TestChangedRestartKeysRemoteAndPlugins(t *testing.T) {
 	off, on := false, true
@@ -34,6 +34,7 @@ func TestChangedRestartKeysRemoteAndPlugins(t *testing.T) {
 			s.Remote.TLS.CertFile, s.Remote.TLS.KeyFile = "/etc/sandpit/server.pem", "/etc/sandpit/server.key"
 		}, []string{"remote.tls"}},
 		{"own client CA", func(s *config.Settings) { s.Remote.TLS.ClientCAFile = "/etc/sandpit/clients.pem" }, []string{"remote.tls"}},
+		{"HTTP listen", func(s *config.Settings) { s.Remote.HTTP.Listen = "127.0.0.1:7780" }, []string{"remote.http"}},
 		{"plug-in digest", func(s *config.Settings) { s.Drivers.Plugins[0].SHA256 = strings.Repeat("cd", 32) }, []string{"drivers.plugins"}},
 		{"plug-in arguments", func(s *config.Settings) { s.Drivers.Plugins[0].Args = nil }, []string{"drivers.plugins"}},
 		{"no plug-ins", func(s *config.Settings) { s.Drivers.Plugins = nil }, []string{"drivers.plugins"}},
@@ -42,8 +43,9 @@ func TestChangedRestartKeysRemoteAndPlugins(t *testing.T) {
 			s.Network.UpstreamCAFile = "/etc/ssl/company.pem"
 			s.Remote.SSH = &off
 			s.Remote.TLS = config.RemoteTLS{}
+			s.Remote.HTTP.Listen = "127.0.0.1:7780"
 			s.Drivers.Plugins = append(s.Drivers.Plugins, config.DriverPlugin{Name: "b", Path: "/b", SHA256: sum})
-		}, []string{"decision_hooks", "network.upstream_ca_file", "remote.ssh", "remote.tls", "drivers.plugins"}},
+		}, []string{"decision_hooks", "network.upstream_ca_file", "remote.ssh", "remote.tls", "remote.http", "drivers.plugins"}},
 		{"live keys", func(s *config.Settings) {
 			s.MCP.Gateway = &off
 			s.MCP.CallTimeout = config.Duration(5 * time.Minute)

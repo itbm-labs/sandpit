@@ -20,6 +20,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/remotetls"
 	"github.com/itbm-labs/sandpit/internal/secrets"
+	"github.com/itbm-labs/sandpit/internal/server"
 	"github.com/itbm-labs/sandpit/internal/tokens"
 	"github.com/itbm-labs/sandpit/pkg/api"
 	"github.com/itbm-labs/sandpit/pkg/client"
@@ -80,13 +81,94 @@ func TestReservedPort(t *testing.T) {
 			}
 		})
 	}
+	// A sandbox cannot publish a port on all addresses when the listener has
+	// one of them.
+	one := &remote{}
+	one.res.Store(reservationFor("10.1.2.3:7443"))
+	for addr, want := range map[string]bool{
+		"0.0.0.0:7443": true, "[::]:7443": true, "10.1.2.3:7443": true, "127.0.0.1:7443": false, "0.0.0.0:7444": false,
+	} {
+		ap := netip.MustParseAddrPort(addr)
+		if got := one.reservedHostAddr(ap.Addr(), ap.Port()); got != want {
+			t.Errorf("reservedHostAddr(%s) = %v, want %v", addr, got, want)
+		}
+	}
 	// With no TLS listener, nothing is reserved.
 	r := &remote{}
+	if r.reservedHostAddr(netip.MustParseAddr("0.0.0.0"), 7443) {
+		t.Error("a host address is reserved with no TLS listener")
+	}
 	if r.reserved(netip.MustParseAddr("127.0.0.1"), 7443) {
 		t.Error("reserved with no TLS listener")
 	}
 	if r.reserved(netip.Addr{}, 7443) {
 		t.Error("reserved for no address")
+	}
+}
+
+// TestReservedPortHTTP checks the addresses that the gateway refuses for the
+// HTTP listener: each loopback address and the unspecified address, together
+// with the addresses of the TLS listener. The port stays reserved when the
+// listener does not run.
+func TestReservedPortHTTP(t *testing.T) {
+	for _, listen := range []string{"127.0.0.1:7780", "[::1]:7780"} {
+		var s config.Settings
+		s.Remote.HTTP.Listen = listen
+		r := newRemote(s, testPaths(t), secrets.NewMemory(), slog.New(slog.DiscardHandler))
+		for addr, want := range map[string]bool{
+			"127.0.0.1:7780": true, "127.5.5.5:7780": true, "[::1]:7780": true, "[::ffff:127.0.0.1]:7780": true,
+			"0.0.0.0:7780": true, "[::]:7780": true,
+			"10.1.2.3:7780": false, "8.8.8.8:7780": false, "127.0.0.1:7781": false, "127.0.0.1:0": false, "127.0.0.1:7443": false,
+		} {
+			ap := netip.MustParseAddrPort(addr)
+			if got := r.reserved(ap.Addr(), ap.Port()); got != want {
+				t.Errorf("listen %s: reserved(%s) = %v, want %v", listen, addr, got, want)
+			}
+		}
+		if r.reserved(netip.Addr{}, 7780) {
+			t.Error("reserved for no address")
+		}
+		// The TLS listener on another port is reserved too.
+		r.res.Store(reservationFor("127.0.0.1:7443"))
+		if !r.reserved(netip.MustParseAddr("127.0.0.1"), 7443) || !r.reserved(netip.MustParseAddr("127.0.0.1"), 7780) {
+			t.Error("the gateway does not refuse both listeners")
+		}
+	}
+}
+
+// TestHTTPListener checks the HTTP listener and its state, and that it never
+// listens on an address that other computers can reach.
+func TestHTTPListener(t *testing.T) {
+	r := &remote{log: slog.New(slog.DiscardHandler), http: "127.0.0.1:0"}
+	if st := r.RemoteState(); st.HTTP || st.HTTPListen != "" {
+		t.Fatalf("state before the listen %+v", st)
+	}
+	ls := r.listeners()
+	if len(ls) != 1 || ls[0].transport != server.TransportHTTP || ls[0].tls {
+		t.Fatalf("listeners %+v", ls)
+	}
+	st := r.RemoteState()
+	ap, err := netip.ParseAddrPort(st.HTTPListen)
+	if err != nil || !st.HTTP || ap.Port() == 0 || !ap.Addr().IsLoopback() || st.TLS || st.SSH {
+		t.Fatalf("state %+v", st)
+	}
+	if !r.reserved(ap.Addr(), ap.Port()) {
+		t.Error("the gateway does not refuse the real port of the listener")
+	}
+	if err := ls[0].ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if st := r.RemoteState(); st.HTTP || st.HTTPListen != "" {
+		t.Errorf("state after the close %+v", st)
+	}
+	if !r.reserved(ap.Addr(), ap.Port()) {
+		t.Error("the port is not reserved after the close")
+	}
+
+	// The settings refuse such an address already.
+	open := &remote{log: slog.New(slog.DiscardHandler), http: "0.0.0.0:0"}
+	if ls := open.listeners(); len(ls) != 0 || open.RemoteState().HTTP {
+		t.Errorf("the HTTP listener is open to other computers: %+v", ls)
 	}
 }
 

@@ -61,7 +61,7 @@ import (
 //     A running sandbox keeps the values of its start.
 //   - At the next start of the daemon. The daemon reads its restart keys
 //     (decision_hooks, network.upstream_ca_file, remote.ssh, the
-//     remote.tls keys and drivers.plugins) only when it starts. The
+//     remote.tls and remote.http keys, and drivers.plugins) only when it starts. The
 //     daemon log tells when a reload changes one of them.
 //
 // SetApprovals, SetDefaults, SetMCPGateway, SetAgentVersion, SetAgentConfig

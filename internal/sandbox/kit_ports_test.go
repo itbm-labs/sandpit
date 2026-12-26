@@ -348,7 +348,7 @@ func TestCheckKitHostPort(t *testing.T) {
 	m.reservedPort = func(ip netip.Addr, port uint16) bool { return ip.IsLoopback() && port == 5432 }
 	m.portReg = portfwd.NewRegistry()
 	err = m.checkKitHostPort(kv, rm, addr)
-	if !errors.As(err, &d) || d.rule != policy.RuleDaemonAPI || !strings.Contains(d.reason, "TLS listener") {
+	if !errors.As(err, &d) || d.rule != policy.RuleDaemonAPI || !strings.Contains(d.reason, "is an address of the Sandpit daemon") {
 		t.Fatalf("the TLS listener of the daemon: %v", err)
 	}
 	if err := m.checkKitHostPort(kv, udp, addr); err != nil {

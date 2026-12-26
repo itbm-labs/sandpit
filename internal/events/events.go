@@ -333,6 +333,9 @@ const (
 	TokenTransportSSH = "ssh"
 	// TokenTransportTLS is the TLS listener of the daemon.
 	TokenTransportTLS = "tls"
+	// TokenTransportHTTP is the HTTP listener of the daemon, on a loopback
+	// address.
+	TokenTransportHTTP = "http"
 )
 
 // TokenEvent is the data of a TypeToken event. It never contains the value
@@ -348,7 +351,7 @@ type TokenEvent struct {
 	// Scope is the scope of the token: read, run or admin.
 	Scope string `json:"scope,omitempty"`
 	// Transport is the transport of the request: TokenTransportLocal,
-	// TokenTransportSSH or TokenTransportTLS.
+	// TokenTransportSSH, TokenTransportTLS or TokenTransportHTTP.
 	Transport string `json:"transport,omitempty"`
 }
 

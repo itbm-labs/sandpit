@@ -465,7 +465,7 @@ func tokenEvent(raw []byte, e events.Event, m Meta, src source) (Record, bool) {
 	switch t.Transport {
 	case events.TokenTransportLocal:
 		rec.IsRemote = boolPtr(false)
-	case events.TokenTransportSSH, events.TokenTransportTLS:
+	case events.TokenTransportSSH, events.TokenTransportTLS, events.TokenTransportHTTP:
 		rec.IsRemote = boolPtr(true)
 	}
 	rec.Unmapped = &Unmapped{Sandpit: tokenExtra{

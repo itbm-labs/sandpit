@@ -163,6 +163,7 @@ var keyInfo = map[string]struct {
 	"remote.tls.cert_file":            {AppliesRestart, "The PEM file of your own server certificate."},
 	"remote.tls.key_file":             {AppliesRestart, "The PEM file of the private key of your own server certificate."},
 	"remote.tls.client_ca_file":       {AppliesRestart, "The PEM file of your own CA for client certificates."},
+	"remote.http.listen":              {AppliesRestart, "The loopback address of the HTTP listener, for a tunnel or a reverse proxy. Empty means no listener."},
 	"mcp.gateway":                     {AppliesStart, "Turn on the MCP gateway in the sandbox."},
 	"mcp.call_timeout":                {AppliesNow, "The longest time of one MCP request."},
 	"mcp.max_result":                  {AppliesNow, "The largest result of one MCP request."},

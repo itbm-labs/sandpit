@@ -219,7 +219,8 @@ type daemon struct {
 	mcp *mcpgw.Service
 	// sysProxy are the proxy settings of the system, or nil.
 	sysProxy *sysProxyCache
-	// remote is the remote socket and the TLS listener (remote.go).
+	// remote is the remote socket, the TLS listener and the HTTP listener
+	// (remote.go).
 	remote *remote
 	// plugins are the driver plug-ins (drivers_plugin.go). close stops
 	// them after the manager.
@@ -319,9 +320,10 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	if err != nil {
 		return nil, fmt.Errorf("load the Sandpit CA: %w", err)
 	}
-	// The remote socket and the TLS listener. The keys of the TLS
-	// listener are in the system scope of the store, as the key of the
-	// Sandpit CA. The gateway refuses guest connections to the listener.
+	// The remote socket, the TLS listener and the HTTP listener. The keys
+	// of the TLS listener are in the system scope of the store, as the key
+	// of the Sandpit CA. The gateway refuses guest connections to the
+	// listeners.
 	d.remote = newRemote(settings, p, d.store, log.With("part", "remote"))
 
 	d.bus = events.NewBus(eventHistory)
@@ -426,6 +428,9 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 	// refuses guest connections to them, so that there is no route
 	// between sandboxes.
 	ports := portfwd.NewRegistry()
+	// A sandbox cannot publish a port on an address of the daemon. The
+	// sandboxes open their ports before the daemon opens its listeners.
+	ports.SetReserved(d.remote.reservedHostAddr)
 
 	// The OAuth logins of the agents. The real tokens stay on the host:
 	// the guests get placeholders, and the gateway puts the real tokens
@@ -567,8 +572,8 @@ func assemble(ctx context.Context, p paths.Paths, log *slog.Logger) (_ *daemon, 
 		Accounts: accounts,
 		// The same registry as the gateway.
 		PortRegistry: ports,
-		// The same TLS listener check as the gateway, for the kit host
-		// ports.
+		// The same check of the listeners of the daemon as the gateway,
+		// for the kit host ports.
 		ReservedPort: d.remote.reserved,
 		// Each signature with a forwarded SSH key of a sandbox that asks
 		// first is an ssh-sign approval. While the organisation policy
@@ -1280,8 +1285,8 @@ func (d *daemon) serve(ctx context.Context, inst *instance, logHandler slog.Hand
 	defer cancelBase()
 	// One HTTP server for each listener, all with the same handler. Each
 	// connection of the local socket is local: a request with no token
-	// gets the admin scope. Each request on the remote socket and on the
-	// TLS listener needs a token.
+	// gets the admin scope. Each request on the remote socket, on the TLS
+	// listener and on the HTTP listener needs a token.
 	listeners := []apiListener{{ln: pl, transport: server.TransportLocal}}
 	if d.remote != nil {
 		listeners = append(listeners, d.remote.listeners()...)
@@ -1366,8 +1371,9 @@ loop:
 // decision_hooks go into the policy engine and network.upstream_ca_file
 // goes into the gateway when the daemon starts, and these parts have no
 // way to change them later. The daemon opens the remote socket
-// (remote.ssh) and the TLS listener (the remote.tls keys), and starts the
-// driver plug-ins (drivers.plugins), only when it starts.
+// (remote.ssh), the TLS listener (the remote.tls keys) and the HTTP listener
+// (the remote.http keys), and starts the driver plug-ins (drivers.plugins),
+// only when it starts.
 var restartKeys = []struct {
 	key  string
 	same func(a, b config.Settings) bool
@@ -1376,6 +1382,7 @@ var restartKeys = []struct {
 	{"network.upstream_ca_file", func(a, b config.Settings) bool { return a.Network.UpstreamCAFile == b.Network.UpstreamCAFile }},
 	{"remote.ssh", func(a, b config.Settings) bool { return a.RemoteSSHEnabled() == b.RemoteSSHEnabled() }},
 	{"remote.tls", func(a, b config.Settings) bool { return a.Remote.TLS.Equal(b.Remote.TLS) }},
+	{"remote.http", func(a, b config.Settings) bool { return a.Remote.HTTP == b.Remote.HTTP }},
 	{"drivers.plugins", func(a, b config.Settings) bool {
 		return slices.EqualFunc(a.Drivers.Plugins, b.Drivers.Plugins, config.DriverPlugin.Equal)
 	}},

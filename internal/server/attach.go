@@ -66,6 +66,7 @@ func (s *server) AttachExec(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	ws.SetReadLimit(guestproto.MaxFrame)
+	defer s.keepOpen(r, ws)()
 	res := bridgeAttach(r.Context(), ws, guest, s.log.With("exec", id))
 	s.log.Debug("attach ended", "exec", id, "result", res)
 }

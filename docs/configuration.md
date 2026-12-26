@@ -148,7 +148,7 @@ A reload does not change these keys:
 
 - `decision_hooks`
 - `network.upstream_ca_file`
-- `remote.ssh` and the `remote.tls` keys
+- `remote.ssh`, the `remote.tls` keys and `remote.http.listen`
 - `drivers.plugins`
 
 If you change one of these keys, restart the daemon. Until the restart,
@@ -267,6 +267,8 @@ remote:
   ssh: true
   tls:
     listen: ""           # for example 0.0.0.0:7443
+  http:
+    listen: ""           # for example 127.0.0.1:7780
 mcp:
   gateway: true
   call_timeout: 60s
@@ -385,6 +387,7 @@ detach_keys: ctrl-p,ctrl-q
 | `remote.tls.names` | empty | The DNS names and IP addresses of the server certificate that the daemon makes, at most 32. Empty means the host name. A change applies at the next start of the daemon. |
 | `remote.tls.cert_file`, `remote.tls.key_file` | empty | The PEM files of your own server certificate and its private key. Set both or neither. Empty means that the daemon makes its own CA and server certificate. It writes the certificates to `<data>/remote-tls/` and keeps the private keys in the secret store. Give absolute paths. A change applies at the next start of the daemon. |
 | `remote.tls.client_ca_file` | empty | The PEM file of your own CA for client certificates. Empty means the CA of the daemon. With your own CA, the daemon cannot make client certificates. Give an absolute path. A change applies at the next start of the daemon. |
+| `remote.http.listen` | empty | The address of the HTTP listener of the daemon, for a tunnel or a reverse proxy on the same computer, for example `127.0.0.1:7780`. It must be a loopback address (`127.0.0.1` or `[::1]`) and a port from 1 to 65535. Empty means no HTTP listener. The listener has no encryption, and each request needs a token. A change applies at the next start of the daemon. See [Connect over HTTP](remote.md#connect-over-http). |
 | `mcp.gateway` | `true` | Turn on the MCP gateway in each sandbox. A change applies at the next start of a sandbox. See [The MCP gateway](#the-mcp-gateway). |
 | `mcp.call_timeout` | `60s` | The longest time of one MCP request to a server, from 1 second to 10 minutes. A change has an effect at once. |
 | `mcp.max_result` | `4MiB` | The largest result of one MCP request that the gateway sends to a sandbox, from `1KiB` to `32MiB`. A change has an effect at once. |
@@ -616,16 +619,22 @@ See [Remote daemons](remote.md).
   server.
 - `remote.tls.listen` turns on the TLS listener. The listener uses TLS 1.3.
   Each connection needs a client certificate.
-- Each request on the remote socket or on the TLS listener needs a token.
+- `remote.http.listen` turns on the HTTP listener, for a tunnel or a
+  reverse proxy on the same computer. The listener has no encryption, so
+  the key accepts only a loopback address. See
+  [Connect over HTTP](remote.md#connect-over-http).
+- Each request on the remote socket, on the TLS listener or on the HTTP
+  listener needs a token.
   Make tokens with `sandpit token create`. See
   [Tokens and scopes](remote.md#tokens-and-scopes).
 - With no `remote.tls.cert_file`, the daemon makes its own CA and server
   certificate. Make a client bundle with
   `sandpit system tls client create NAME`. See
   [Connect over TLS](remote.md#connect-over-tls).
-- A sandbox cannot connect to the address of the TLS listener. The gateway
-  refuses the connection with the rule `builtin:daemon-api`. The daemon
-  also refuses a kit host port (`host-port@1`) to the TLS listener.
+- A sandbox cannot connect to the address of the TLS listener or of the
+  HTTP listener. The gateway refuses the connection with the rule
+  `builtin:daemon-api`. The daemon also refuses a kit host port
+  (`host-port@1`) to these listeners.
 - A change of a `remote` key applies at the next start of the daemon.
 
 ### The MCP gateway
@@ -1062,7 +1071,7 @@ read the XDG variables there.
 | `<config>/agents/` | The [agent files](agents.md#your-own-agents), one `NAME.yaml` for each agent of your own. You can edit them. |
 | `<config>/hooks/` | A place for your lifecycle hook scripts. |
 | `<config>/tokens.json` | The API tokens of the daemon: the ID, the name, the scope and a SHA-256 hash of each token, with no token value. Mode 0600. |
-| `<config>/hosts.yaml` | The remote hosts of the CLI: the name and the URL of each host, and the references of its credentials in the secret store. It holds no token or private key. |
+| `<config>/hosts.yaml` | The remote hosts of the CLI: the name and the URL of each host, the names of its extra headers, and the references of its credentials in the secret store. It holds no token, private key or header value. |
 | `<config>/host-secrets.json`, `<config>/host-secrets-index.json` | The credentials of the saved hosts when the keychain does not work, mode 0600, and the names of these credentials. |
 | `<config>/mcp.yaml` | The MCP server definitions, with no secret values. Mode 0600. |
 | `<config>/kit-grants.json` | The kit grants: the permissions of each kit that you approved. Mode 0600. |
@@ -1146,8 +1155,9 @@ not start, and the error tells the limit.
 | --- | --- |
 | `SANDPIT_TOKEN` | The API token for a remote daemon. It replaces the saved token of the host. See [Remote daemons](remote.md). |
 | `SANDPIT_TLS_BUNDLE` | The client bundle file of a `tcp://` daemon. It replaces the saved bundle of the host. |
+| `SANDPIT_HEADERS` | The extra headers for the server in front of an `https://` or an `http://` daemon, with one `Name: value` on each line. They replace the saved headers of the host. See [Connect over HTTP](remote.md#connect-over-http). |
 | `SANDPIT_SSH_COMMAND` | The `ssh` program for an `ssh://` daemon. The default is `ssh` in `PATH`. |
-| `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. `sandpit daemon start` and `stop` manage only the local daemon, so they refuse another socket: set `SANDPIT_RUNTIME_DIR` instead. An `ssh://` or `tcp://` value, or the name of a saved host, selects a remote daemon (see [`sandpit host`](cli.md#sandpit-host)). The desktop app refuses a remote daemon (see [desktop.md](desktop.md#start-the-app-for-the-first-time)). |
+| `SANDPIT_HOST` | The daemon that the CLI uses, the same as `--host`. `sandpit daemon start` and `stop` manage only the local daemon, so they refuse another socket: set `SANDPIT_RUNTIME_DIR` instead. An `ssh://`, `tcp://`, `https://` or `http://` value, or the name of a saved host, selects a remote daemon (see [`sandpit host`](cli.md#sandpit-host)). The desktop app refuses a remote daemon (see [desktop.md](desktop.md#start-the-app-for-the-first-time)). |
 | `SANDPIT_INSTALL_URL` | Another address of the releases, for [the installer script](install.md#install-with-one-command) and [`sandpit upgrade`](install.md#update-sandpit). It must use `https`. |
 | `SANDPIT_AUTOSTART` | With the value `0`, `false`, `no` or `off`, the CLI does not start the local daemon for a command that needs it. See [Daemon](concepts.md#daemon). |
 | `SANDPIT_E2E_RUNSC` | The `runsc` binary for the end-to-end tests. The default is `runsc` in `PATH`. A path that is not an executable file counts as no `runsc` (see `SANDPIT_E2E_REQUIRE`). For contributors only. |

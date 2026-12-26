@@ -248,16 +248,22 @@ func (g *fakeGuest) serve(c net.Conn) {
 // attachHarness gives the fake manager a guest that serves each attach.
 func attachHarness(t *testing.T) (*harness, *fakeGuest, string) {
 	h := newHarness(t)
-	mgr := h.withFakeManager()
-	mgr.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box"})
-	mgr.execs["0123456789ab.000000000001"] = &sandbox.Exec{ID: "0123456789ab.000000000001", SandboxID: "0123456789ab", Cmd: []string{"cat"}}
 	g := newFakeGuest()
+	return h, g, addAttachExec(h.withFakeManager(), g)
+}
+
+// addAttachExec adds a sandbox with one command session to mgr. The guest g
+// serves each attach. It returns the ID of the session.
+func addAttachExec(mgr *fakeManager, g *fakeGuest) string {
+	const id = "0123456789ab.000000000001"
+	mgr.add(&sandbox.Sandbox{ID: "0123456789ab", Name: "box"})
+	mgr.execs[id] = &sandbox.Exec{ID: id, SandboxID: "0123456789ab", Cmd: []string{"cat"}}
 	mgr.attach = func(string) (net.Conn, error) {
 		a, b := net.Pipe()
 		go g.serve(b)
 		return a, nil
 	}
-	return h, g, "0123456789ab.000000000001"
+	return id
 }
 
 func dialAttach(t *testing.T, h *harness, id string, hdr http.Header) (*websocket.Conn, *http.Response, error) {

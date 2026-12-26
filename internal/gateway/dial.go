@@ -146,8 +146,8 @@ func errUpstreamLimit() *dialDenied {
 //     With no host name, it sends CONNECT for the address. For networks
 //     where only the proxy resolves names, see proxyresolve.go.
 //   - On all these paths, it refuses the host address of a published port
-//     (see publishedDenied) and the address of the TLS listener of the
-//     daemon (see daemonAPIDenied), also when a rule allows the address.
+//     (see publishedDenied) and the address of a listener of the daemon
+//     (see daemonAPIDenied), also when a rule allows the address.
 //
 // Each connection counts against the upstream connection limit of the
 // sandbox until it closes.
@@ -289,7 +289,7 @@ func (g *gw) resolveChecked(ctx context.Context, sb *Sandbox, host string, port 
 
 // checkAddrs is resolveChecked for the addresses of host that the gateway
 // already has. It also drops the host address of each published port and
-// the address of the TLS listener of the daemon.
+// the addresses of the listeners of the daemon.
 func (g *gw) checkAddrs(ctx context.Context, sb *Sandbox, host string, port uint16, addrs []netip.Addr) ([]netip.Addr, error) {
 	var keep []netip.Addr
 	var dropped netip.Addr
@@ -503,7 +503,7 @@ func rebindDenied(host string, a netip.Addr) *dialDenied {
 var hostServiceAddr = netip.AddrFrom4([4]byte{127, 0, 0, 1})
 
 // hostPortDenied returns the error for a connection to ip and port when
-// they are the address of the TLS listener of the daemon (see
+// they are the address of a listener of the daemon (see
 // daemonAPIDenied) or the host address of a published port (see
 // publishedDenied), or nil. No rule can allow either of them.
 func (g *gw) hostPortDenied(host string, ip netip.Addr, port uint16) *dialDenied {
@@ -514,8 +514,8 @@ func (g *gw) hostPortDenied(host string, ip netip.Addr, port uint16) *dialDenied
 }
 
 // daemonAPIDenied returns the error for a connection to ip and port when
-// Options.ReservedPort tells that they go to the TLS listener of the
-// daemon, or nil. A sandbox must never send requests to the daemon API.
+// Options.ReservedPort tells that they go to the TLS listener or the HTTP
+// listener of the daemon, or nil. A sandbox must never send requests to the daemon API.
 // host is as for publishedDenied.
 func (g *gw) daemonAPIDenied(host string, ip netip.Addr, port uint16) *dialDenied {
 	if g.opts.ReservedPort == nil || !ip.IsValid() || !g.opts.ReservedPort(ip, port) {
@@ -526,11 +526,11 @@ func (g *gw) daemonAPIDenied(host string, ip netip.Addr, port uint16) *dialDenie
 	var reason string
 	switch host {
 	case netconf.HostName:
-		reason = fmt.Sprintf("%s:%d is the TLS listener of the Sandpit daemon. %s", netconf.HostName, port, why)
+		reason = fmt.Sprintf("%s:%d is an address of the Sandpit daemon. %s", netconf.HostName, port, why)
 	case "":
-		reason = fmt.Sprintf("%s is the TLS listener of the Sandpit daemon. %s", addr, why)
+		reason = fmt.Sprintf("%s is an address of the Sandpit daemon. %s", addr, why)
 	default:
-		reason = fmt.Sprintf("%s resolves to %s, and %s is the TLS listener of the Sandpit daemon. %s", host, ip, addr, why)
+		reason = fmt.Sprintf("%s resolves to %s, and %s is an address of the Sandpit daemon. %s", host, ip, addr, why)
 	}
 	return &dialDenied{ruleID: policy.RuleDaemonAPI, reason: reason}
 }
