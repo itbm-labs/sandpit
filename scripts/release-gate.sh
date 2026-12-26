@@ -17,6 +17,10 @@
 # this push must also be green. When GitHub runs a workflow again (Re-run
 # failed jobs), only the last result counts.
 #
+# The run of e2e-vz.yml has the result "cancelled" when one Mac of GitHub
+# stopped, also when its tests passed on another Mac later. For such a run,
+# the result of its last job counts: that job reads the results of all tests.
+#
 # The script needs the GitHub CLI (gh) with the permission to read the
 # contents and the workflow runs (GH_TOKEN), and GITHUB_REPOSITORY
 # (OWNER/NAME). RELEASE_GATE_POLL is the time between two requests in seconds.
@@ -72,6 +76,15 @@ runs() {
 	printf '%s\n' "$all" | sort -k1,1nr | awk 'NF && !seen[$2]++ { print $2, $3, $4, $5 }'
 }
 
+# mac_tests_passed tells if the last job of the run of e2e-vz.yml with the
+# address $1 is green. The job does not run when a person cancels the run.
+mac_tests_passed() {
+	jobs=$(gh api --paginate "repos/$repo/actions/runs/${1##*/}/jobs?per_page=100" \
+		--jq '.jobs[] | [.name, (.conclusion // "-")] | @tsv') ||
+		return 1
+	printf '%s\n' "$jobs" | grep -qx "End-to-end tests (vz)	success"
+}
+
 end=$(($(date +%s) + minutes * 60))
 errors=0
 while :; do
@@ -92,6 +105,9 @@ while :; do
 		if [ "$status" != completed ]; then
 			waiting="$waiting $file"
 			continue
+		fi
+		if [ "$file $result" = "e2e-vz.yml cancelled" ] && mac_tests_passed "$url"; then
+			result=success
 		fi
 		case "$result" in
 		success | skipped | neutral) ;;
@@ -115,6 +131,9 @@ done
 
 while read -r file status result url; do
 	case "$optional" in *" $file "*) ;; *) continue ;; esac
+	if [ "$file $status $result" = "e2e-vz.yml completed cancelled" ] && mac_tests_passed "$url"; then
+		result=success
+	fi
 	if [ "$status $result" != "completed success" ]; then
 		echo "::warning title=$file is not green::$file ($status, $result) does not stop this release, because it tests nothing of it: $url"
 	fi
