@@ -12,12 +12,17 @@
 //     goroutines show: N callers wait in a function, or a function has
 //     returned everywhere.
 //
+// ReadFile reads a file that the code under test can replace at that moment.
+//
 // Only tests import this package.
 package waittest
 
 import (
+	"errors"
+	"os"
 	"runtime"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -46,6 +51,32 @@ func Until(t testing.TB, what string, cond func() bool) {
 	if !until(Limit, cond) {
 		t.Fatalf("%s: still not true after %v", what, Limit)
 	}
+}
+
+// ReadFile gives the content of the file p, which another goroutine or
+// program can replace at that moment. Windows refuses to open the file for the
+// short time of such a rename. ReadFile then tries again. The test fails when
+// it cannot read the file.
+func ReadFile(t testing.TB, p string) string {
+	t.Helper()
+	var b []byte
+	var err error
+	until(Limit, func() bool {
+		b, err = os.ReadFile(p)
+		return !inUse(runtime.GOOS, err)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// inUse tells if the open of a file on the system goos failed because a
+// program renames, removes or locks the file. The two numbers are
+// ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION of Windows. On other
+// systems, they are other errors.
+func inUse(goos string, err error) bool {
+	return goos == "windows" && (errors.Is(err, syscall.Errno(5)) || errors.Is(err, syscall.Errno(32)))
 }
 
 // until calls cond until it is true, and tells if it was true in limit.

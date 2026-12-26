@@ -16,6 +16,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/fswatch"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 type alertLog struct {
@@ -176,11 +177,7 @@ func (l *alertLog) run(t *testing.T, g *GitGuard) {
 
 func mustRead(t *testing.T, p string) string {
 	t.Helper()
-	b, err := os.ReadFile(p)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
+	return waittest.ReadFile(t, p)
 }
 
 func mode(t *testing.T, p string) os.FileMode {
