@@ -55,6 +55,9 @@ type Registry struct {
 	mu     sync.Mutex
 	byPort map[uint16][]record
 
+	// reserved is the function of SetReserved, or nil.
+	reserved func(ip netip.Addr, port uint16) bool
+
 	// local reports whether an address is an address of this host. Nil
 	// means isLocalAddr. Tests replace it.
 	local func(netip.Addr) bool
@@ -62,6 +65,28 @@ type Registry struct {
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry { return &Registry{} }
+
+// SetReserved sets the function that tells if a host address belongs to a
+// listener of the daemon, for example to the HTTP listener of the API.
+// Reserve, ReserveFree and ReserveTransient then refuse the address, also
+// while the listener does not listen. Else a program in a sandbox could take
+// the address before the daemon does, and get the requests with the API
+// tokens of the clients. Nil reserves no address.
+func (r *Registry) SetReserved(reserved func(ip netip.Addr, port uint16) bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.reserved = reserved
+}
+
+// checkReservedLocked returns an error for a mapping with an address of
+// SetReserved.
+func (r *Registry) checkReservedLocked(m Mapping) error {
+	if r.reserved == nil || !r.reserved(m.HostIP, m.HostPort) {
+		return nil
+	}
+	return errConflict("Use another host port. The settings remote.http.listen and remote.tls.listen give the addresses of the daemon.",
+		"the Sandpit daemon uses the host address %s", m.HostAddr())
+}
 
 // Reserve records m for the sandbox owner. It validates m first (see
 // Mapping.Validate), and sets CreatedAt to the current time when it is
@@ -72,8 +97,9 @@ func NewRegistry() *Registry { return &Registry{} }
 //
 // Reserve returns an error that wraps ErrConflict when m overlaps a
 // mapping of another sandbox, when m overlaps another mapping of the same
-// sandbox, and when the sandbox already has MaxMappings mappings. The hint
-// of the error gives the "sandpit port rm" command for the old mapping.
+// sandbox, when m has an address of the daemon (SetReserved), and when the
+// sandbox already has MaxMappings mappings. The hint of the error gives the
+// "sandpit port rm" command for the old mapping.
 func (r *Registry) Reserve(owner Owner, m Mapping) (Mapping, bool, error) {
 	if owner.ID == "" {
 		return Mapping{}, false, errInvalid("", "a port mapping needs a sandbox ID")
@@ -84,6 +110,9 @@ func (r *Registry) Reserve(owner Owner, m Mapping) (Mapping, bool, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.checkReservedLocked(m); err != nil {
+		return Mapping{}, false, err
+	}
 	for _, rec := range r.byPort[m.HostPort] {
 		if !rec.m.Overlaps(m) {
 			continue
@@ -150,6 +179,9 @@ func (r *Registry) ReserveTransient(owner Owner, m Mapping) (release func(), err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.checkReservedLocked(m); err != nil {
+		return nil, err
+	}
 	for _, rec := range r.byPort[m.HostPort] {
 		if !rec.m.Overlaps(m) {
 			continue

@@ -212,9 +212,10 @@ func portErrMessage(err error) (msg, hint string) {
 }
 
 // reservePorts reserves the published ports of a sandbox that the manager
-// loads. A port that overlaps a port of a sandbox that the manager loaded
-// first is dropped with a warning: only an edit by hand of a state file
-// gives this.
+// loads. It drops a port with a warning when the registry refuses it: the
+// port has an address of the daemon, because the user changed the setting of
+// a listener, or it overlaps a port of a sandbox that the manager loaded
+// first. Only an edit by hand of a state file gives an overlap.
 func (m *manager) reservePorts(sb *Sandbox) {
 	owner := portfwd.Owner{ID: sb.ID, Name: sb.Name}
 	kept := sb.Ports[:0]
@@ -225,7 +226,7 @@ func (m *manager) reservePorts(sb *Sandbox) {
 		}
 		rec, _, err := m.portReg.Reserve(owner, p)
 		if err != nil {
-			m.log.Warn("a published port of the state file overlaps the port of another sandbox; the manager drops it",
+			m.log.Warn("the host address of a published port is not free; the sandbox no longer publishes the port",
 				"sandbox", sb.Name, "port", p.String(), "err", cleanText(err.Error(), maxErrText))
 			continue
 		}
