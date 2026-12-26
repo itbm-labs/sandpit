@@ -20,6 +20,13 @@ func TestParseHost(t *testing.T) {
 		{"tcp://server:7443", daemonHost{kind: hostTCP, hostname: "server", port: "7443"}},
 		{"tcp://[::1]:7443/", daemonHost{kind: hostTCP, hostname: "::1", port: "7443"}},
 		{" tcp://192.0.2.1:1 ", daemonHost{kind: hostTCP, hostname: "192.0.2.1", port: "1"}},
+		{"https://sandpit.example.com", daemonHost{kind: hostHTTP, hostname: "sandpit.example.com"}},
+		{"https://sandpit.example.com:443/", daemonHost{kind: hostHTTP, hostname: "sandpit.example.com"}},
+		{"https://[2001:db8::1]:8443", daemonHost{kind: hostHTTP, hostname: "2001:db8::1", port: "8443"}},
+		{"http://127.0.0.1:7780", daemonHost{kind: hostHTTP, hostname: "127.0.0.1", port: "7780", plain: true}},
+		{"http://127.8.9.1:80/", daemonHost{kind: hostHTTP, hostname: "127.8.9.1", port: "80", plain: true}},
+		{"http://[::1]:7780", daemonHost{kind: hostHTTP, hostname: "::1", port: "7780", plain: true}},
+		{"http://LocalHost:7780", daemonHost{kind: hostHTTP, hostname: "LocalHost", port: "7780", plain: true}},
 	}
 	for _, tt := range good {
 		got, err := parseHost(tt.in)
@@ -66,6 +73,26 @@ func TestParseHost(t *testing.T) {
 		"tcp://" + strings.Repeat("a", maxHostname+1) + ":1",
 		"SSH://server",
 		"http://server",
+		"http://server:7780",
+		"http://192.0.2.1:7780",
+		"http://0.0.0.0:7780",
+		"http://[::]:7780",
+		"http://[::ffff:127.0.0.1]:7780",
+		"http://127.1:7780",
+		"http://localhost.example.com:7780",
+		"http://127.0.0.1.example.com:7780",
+		"http://127.0.0.1",
+		"http://127.0.0.1:",
+		"http://127.0.0.1:0",
+		"https://me@server",
+		"https://me:hunter2@server",
+		"https://server/path",
+		"https://server?x=1",
+		"https://server#x",
+		"https://server:99999",
+		"https://-server",
+		"https://",
+		"HTTPS://server",
 	}
 	for _, in := range bad {
 		got, err := parseHost(in)
@@ -88,6 +115,7 @@ func FuzzParseHost(f *testing.F) {
 		"tcp://server:7443", "tcp://[::1]:1", "unix:///run/x.sock", "/run/y.sock",
 		`unix://C:\run\x.sock`, "unix:///C:/run/x.sock", `C:\x.sock`,
 		"npipe:////./pipe/x", "ssh://-x", "ssh://me:pw@server", "tcp://server", "foo://x",
+		"https://server", "https://server:443/", "https://[::1]:8443", "http://127.0.0.1:7780", "http://localhost:80", "https://me:pw@server",
 	} {
 		f.Add(s)
 	}
@@ -133,6 +161,13 @@ func FuzzParseHost(f *testing.F) {
 		case hostTCP:
 			if h.hostname == "" || !validPort(h.port) || strings.HasPrefix(h.hostname, "-") {
 				t.Fatalf("tcp host %q: %+v", s, h)
+			}
+		case hostHTTP:
+			if h.hostname == "" || strings.HasPrefix(h.hostname, "-") || h.port != "" && !validPort(h.port) {
+				t.Fatalf("https host %q: %+v", s, h)
+			}
+			if h.plain && (!loopbackName(h.hostname) || h.port == "") {
+				t.Fatalf("http host %q: %+v", s, h)
 			}
 		}
 		again, err := parseHost(h.String())

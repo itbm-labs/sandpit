@@ -3,9 +3,12 @@ package hostcreds
 import (
 	"bytes"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,7 +66,7 @@ func TestAddListGetRemove(t *testing.T) {
 		t.Fatalf("List = %+v, %q, %v", hosts, current, err)
 	}
 	got, err := s.Get("prod")
-	if err != nil || got != h {
+	if err != nil || !reflect.DeepEqual(got, h) {
 		t.Errorf("Get = %+v, %v; want %+v", got, err, h)
 	}
 	if _, err := s.Get("nope"); !errors.Is(err, ErrNotFound) {
@@ -140,7 +143,7 @@ func TestAddRefuses(t *testing.T) {
 		{"local", Host{Name: "local", URL: "ssh://x"}, Credentials{Token: testToken}, "host name"},
 		{"leading dot", Host{Name: ".x", URL: "ssh://x"}, Credentials{Token: testToken}, "host name"},
 		{"long name", Host{Name: strings.Repeat("a", 65), URL: "ssh://x"}, Credentials{Token: testToken}, "host name"},
-		{"unix URL", Host{Name: "x", URL: "unix:///run/s.sock"}, Credentials{Token: testToken}, "ssh:// or tcp://"},
+		{"unix URL", Host{Name: "x", URL: "unix:///run/s.sock"}, Credentials{Token: testToken}, "https://host[:port]"},
 		{"password", Host{Name: "x", URL: "ssh://me:pw@server"}, Credentials{Token: testToken}, "password"},
 		{"tcp user", Host{Name: "x", URL: "tcp://me@server:1"}, Credentials{Token: testToken}, "user"},
 		{"tcp no port", Host{Name: "x", URL: "tcp://server"}, Credentials{Token: testToken}, "port"},
@@ -148,6 +151,14 @@ func TestAddRefuses(t *testing.T) {
 		{"query", Host{Name: "x", URL: "ssh://server?x=1"}, Credentials{Token: testToken}, "query"},
 		{"no credentials", Host{Name: "x", URL: "ssh://server"}, Credentials{}, "token or a client bundle"},
 		{"ssh bundle", Host{Name: "x", URL: "ssh://server"}, Credentials{Bundle: []byte("{}")}, "only a tcp://"},
+		{"https user", Host{Name: "x", URL: "https://me@server"}, Credentials{Token: testToken}, "user"},
+		{"https password", Host{Name: "x", URL: "https://me:pw@server"}, Credentials{Token: testToken}, "password"},
+		{"https path", Host{Name: "x", URL: "https://server/x"}, Credentials{Token: testToken}, "path"},
+		{"http to a server", Host{Name: "x", URL: "http://server:7780"}, Credentials{Token: testToken}, "only for this computer"},
+		{"http no port", Host{Name: "x", URL: "http://127.0.0.1"}, Credentials{Token: testToken}, "needs a port"},
+		{"headers only", Host{Name: "x", URL: "https://server"}, Credentials{Headers: map[string]string{"X-A": "pw"}}, "token or a client bundle"},
+		{"ssh headers", Host{Name: "x", URL: "ssh://server"}, Credentials{Token: testToken, Headers: map[string]string{"X-A": "pw"}}, "only an https://"},
+		{"bad header", Host{Name: "x", URL: "https://server"}, Credentials{Token: testToken, Headers: map[string]string{"X A": "pw"}}, "name of a header"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := s.Add(tc.h, tc.c)
@@ -164,6 +175,54 @@ func TestAddRefuses(t *testing.T) {
 	}
 }
 
+// The extra headers of an https:// host go in the secret store. The hosts
+// file has only their names.
+func TestHeaders(t *testing.T) {
+	s, mem := newTestStore(t)
+	headers := map[string]string{"Cf-Access-Client-Secret": "hunter2", "Cf-Access-Client-Id": "laptop.access"}
+	h, err := s.Add(Host{Name: "home", URL: "HTTPS://Sandpit.Example.com:443/"}, Credentials{Token: testToken, Headers: headers})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.URL != "https://sandpit.example.com" || h.Headers != "host/home.headers" ||
+		!slices.Equal(h.HeaderNames, []string{"Cf-Access-Client-Id", "Cf-Access-Client-Secret"}) {
+		t.Errorf("Add = %+v", h)
+	}
+	data, err := os.ReadFile(s.Path())
+	if err != nil || bytes.Contains(data, []byte("hunter2")) || bytes.Contains(data, []byte("laptop.access")) {
+		t.Errorf("the hosts file has a value of a header, or %v:\n%s", err, data)
+	}
+	got, err := s.Get("home")
+	if err != nil || !reflect.DeepEqual(got, h) {
+		t.Errorf("Get = %+v, %v; want %+v", got, err, h)
+	}
+	if c, err := s.Credentials(got); err != nil || c.Token != testToken || !maps.Equal(c.Headers, headers) {
+		t.Errorf("Credentials = %+v, %v", c, err)
+	}
+	if f, ok, err := s.Find("https://sandpit.example.com:443"); err != nil || !ok || f.Name != "home" {
+		t.Errorf("Find = %+v, %v, %v", f, ok, err)
+	}
+
+	// Another content of the secret store gives an error with no value.
+	for _, v := range []string{`{"Cf-Access-Client-Id":"hunter2"}`, `{"Cf-Access-Client-Id":hunter2}`} {
+		if err := mem.Set("host", "home.headers", []byte(v)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.Credentials(got); err == nil || !strings.Contains(err.Error(), "not valid") || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("Credentials with bad headers: %v", err)
+		}
+	}
+	if _, err := s.Remove("home"); err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := mem.List(); len(list) != 0 {
+		t.Errorf("the secret store keeps %v", list)
+	}
+	if _, err := s.Credentials(got); !errors.Is(err, ErrNoCredentials) {
+		t.Errorf("Credentials after Remove: %v", err)
+	}
+}
+
 // A failed write of the hosts file removes the credentials again.
 func TestAddUndo(t *testing.T) {
 	mem := secrets.NewMemory()
@@ -174,7 +233,7 @@ func TestAddUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := New(path, func() (secrets.Store, error) { return mem, nil })
-	if _, err := s.Add(Host{Name: "prod", URL: "ssh://server"}, Credentials{Token: testToken}); err == nil {
+	if _, err := s.Add(Host{Name: "prod", URL: "https://server"}, Credentials{Token: testToken, Headers: map[string]string{"X-A": "1"}}); err == nil {
 		t.Fatal("Add over a folder worked")
 	}
 	if list, _ := mem.List(); len(list) != 0 {
@@ -224,9 +283,15 @@ hosts:
     url: tcp://10.0.0.5:7443
     tls: host/edge.tls
     added_at: 2026-12-14T10:00:00Z
+  - name: home
+    url: https://sandpit.example.com
+    token: host/home.token
+    headers: host/home.headers
+    header_names: [Cf-Access-Client-Id, Cf-Access-Client-Secret]
+    added_at: 2026-12-14T10:00:00Z
 `
 	f, err := Parse([]byte(good))
-	if err != nil || f.Current != "prod" || len(f.Hosts) != 2 {
+	if err != nil || f.Current != "prod" || len(f.Hosts) != 3 {
 		t.Fatalf("Parse = %+v, %v", f, err)
 	}
 	if f, err := Parse(nil); err != nil || len(f.Hosts) != 0 || f.Version != FileVersion {
@@ -244,6 +309,11 @@ hosts:
 		"normal form":  {"version: 1\nhosts:\n- {name: a, url: 'ssh://S/', token: host/a.token}\n", "normal form"},
 		"bad scope":    {"version: 1\nhosts:\n- {name: a, url: 'ssh://s', token: host/a.token, scope: root}\n", "scope"},
 		"control char": {"version: 1\nhosts:\n- {name: a, url: 'ssh://s', token: host/a.token, token_name: \"a\\x1b[2J\"}\n", "token name"},
+		"headers ref":  {"version: 1\nhosts:\n- {name: a, url: 'https://s', token: host/a.token, headers: host/b.headers, header_names: [X-A]}\n", "reference"},
+		"no names":     {"version: 1\nhosts:\n- {name: a, url: 'https://s', token: host/a.token, headers: host/a.headers}\n", "names of headers"},
+		"names only":   {"version: 1\nhosts:\n- {name: a, url: 'https://s', token: host/a.token, header_names: [X-A]}\n", "reference"},
+		"name order":   {"version: 1\nhosts:\n- {name: a, url: 'https://s', token: host/a.token, headers: host/a.headers, header_names: [X-B, X-A]}\n", "in order"},
+		"headers ssh":  {"version: 1\nhosts:\n- {name: a, url: 'ssh://s', token: host/a.token, headers: host/a.headers, header_names: [X-A]}\n", "only an https://"},
 		"too large":    {strings.Repeat("#", MaxFileSize+1), "larger"},
 	} {
 		if _, err := Parse([]byte(tc.in)); err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -290,13 +360,18 @@ func TestNormalURL(t *testing.T) {
 		"tcp://host.example:7443/":     "tcp://host.example:7443",
 		"  tcp://host.example:7443  ":  "tcp://host.example:7443",
 		"ssh://me@server.example:2222": "ssh://me@server.example:2222",
+		"HTTPS://Host.Example:443/":    "https://host.example",
+		"https://host.example:8443":    "https://host.example:8443",
+		"https://[2001:DB8::1]":        "https://[2001:db8::1]",
+		"http://LOCALHOST:7780/":       "http://localhost:7780",
+		"http://127.0.0.1:443":         "http://127.0.0.1:443",
 	} {
 		got, err := NormalURL(in)
 		if err != nil || got != want {
 			t.Errorf("NormalURL(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, in := range []string{"", "server", "unix:///x", "http://x", "ssh://", "ssh://:22", "ssh://x:", "ssh://x#f", "ssh://a b", "ssh://ü", "tcp://x"} {
+	for _, in := range []string{"", "server", "unix:///x", "http://x", "http://x:1", "http://0.0.0.0:1", "http://[::ffff:127.0.0.1]:1", "https://x/y", "https://me@x", "https://x?y", "ssh://", "ssh://:22", "ssh://x:", "ssh://x#f", "ssh://a b", "ssh://ü", "tcp://x"} {
 		if _, err := NormalURL(in); err == nil {
 			t.Errorf("NormalURL(%q) works", in)
 		}

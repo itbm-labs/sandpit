@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"sync"
 	"time"
@@ -87,17 +86,9 @@ type Session struct {
 // to copy stdin and output. Use Wait to get the exit code. Cancel ctx or
 // call Close to end the attach; the session keeps running in the sandbox.
 func (c *Client) Attach(ctx context.Context, execID string, opts AttachOptions) (*Session, error) {
-	u := c.wsURL("/v1/execs/" + url.PathEscape(execID) + "/attach")
-	hdr := http.Header{}
-	if c.userAgent != "" {
-		hdr.Set("User-Agent", c.userAgent)
-	}
-	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.hc, HTTPHeader: hdr})
+	conn, err := c.dialWebSocket(ctx, "/v1/execs/"+url.PathEscape(execID)+"/attach")
 	if err != nil {
-		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
-			return nil, readError(resp)
-		}
-		return nil, c.transportErr(err)
+		return nil, err
 	}
 	conn.SetReadLimit(maxFrame)
 	sctx, cancel := context.WithCancel(ctx)

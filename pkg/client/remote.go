@@ -7,10 +7,10 @@ import (
 )
 
 // This file has the calls of the remote access of the daemon: the remote
-// socket for SSH and the TLS listener.
+// socket for SSH, the TLS listener and the HTTP listener.
 
-// RemoteAccess gets the state of the remote socket and of the TLS
-// listener.
+// RemoteAccess gets the state of the remote socket, of the TLS listener and
+// of the HTTP listener. A daemon of an earlier version gives no Http.
 func (c *Client) RemoteAccess(ctx context.Context) (*api.RemoteAccess, error) {
 	resp, err := c.api.GetRemoteAccessWithResponse(ctx)
 	if err != nil {

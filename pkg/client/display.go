@@ -3,7 +3,6 @@ package client
 import (
 	"context"
 	"net"
-	"net/http"
 	"net/url"
 
 	"github.com/coder/websocket"
@@ -50,17 +49,9 @@ func (c *Client) SandboxDisplay(ctx context.Context, id string) (*api.SandboxDis
 // DialDisplay has returned, the end of ctx does not close the connection.
 // Close the connection when you are done.
 func (c *Client) DialDisplay(ctx context.Context, id string) (net.Conn, error) {
-	u := c.wsURL("/v1/sandboxes/" + url.PathEscape(id) + "/display/connect")
-	hdr := http.Header{}
-	if c.userAgent != "" {
-		hdr.Set("User-Agent", c.userAgent)
-	}
-	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.hc, HTTPHeader: hdr})
+	conn, err := c.dialWebSocket(ctx, "/v1/sandboxes/"+url.PathEscape(id)+"/display/connect")
 	if err != nil {
-		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
-			return nil, readError(resp)
-		}
-		return nil, c.transportErr(err)
+		return nil, err
 	}
 	return websocket.NetConn(context.WithoutCancel(ctx), conn, websocket.MessageBinary), nil
 }

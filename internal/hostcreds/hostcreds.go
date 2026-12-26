@@ -1,8 +1,9 @@
 // Package hostcreds keeps the remote daemon hosts of the CLI and their
 // credentials.
 //
-// A saved host has a name and a URL: ssh://[user@]host[:port][/socket] or
-// tcp://host:port. The hosts file (paths.Paths.HostsFile, hosts.yaml) holds
+// A saved host has a name and a URL: ssh://[user@]host[:port][/socket],
+// tcp://host:port, https://host[:port], or http://host:port for this
+// computer. The hosts file (paths.Paths.HostsFile, hosts.yaml) holds
 // the name and the URL of each host, the current host, and the references
 // of the credentials in the secret store. It holds no token and no private
 // key.
@@ -14,20 +15,25 @@
 // daemon of the same user never lists or reads them. The token of a host is
 // the secret "host/<name>.token". The client bundle of a tcp:// host (the CA
 // certificate, the client certificate, its private key and a token) is the
-// secret "host/<name>.tls".
+// secret "host/<name>.tls". The extra headers of an https:// or an http://
+// host are the secret "host/<name>.headers"; the hosts file has only their
+// names.
 //
 // The CLI does not lock the hosts file. Two changes at the same time can
 // lose one of them.
 //
-// No error of this package contains a token value, a private key or a
-// bundle.
+// No error of this package contains a token value, a private key, a bundle
+// or the value of a header.
 package hostcreds
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -66,6 +72,10 @@ const (
 	// MaxTokenName is the largest number of bytes of the name of a token
 	// on the server (the limit of the daemon).
 	MaxTokenName = 64
+	// MaxHeaders is the largest number of extra headers of a host, and
+	// MaxHeaderName the largest number of bytes of the name of a header.
+	MaxHeaders    = 16
+	MaxHeaderName = 128
 )
 
 // The errors of this package. Use errors.Is to test for them.
@@ -88,7 +98,8 @@ type Host struct {
 	// It is not Local.
 	Name string `yaml:"name" json:"name"`
 	// URL is the address of the daemon in its normal form (NormalURL):
-	// ssh://[user@]host[:port][/socket] or tcp://host:port.
+	// ssh://[user@]host[:port][/socket], tcp://host:port,
+	// https://host[:port] or http://host:port.
 	URL string `yaml:"url" json:"url"`
 	// Token is the reference of the token in the secret store
 	// ("host/<name>.token"), or empty when the host has no token of its
@@ -97,6 +108,13 @@ type Host struct {
 	// TLS is the reference of the client bundle in the secret store
 	// ("host/<name>.tls"), or empty. Only a tcp:// host has a bundle.
 	TLS string `yaml:"tls,omitempty" json:"tls,omitempty"`
+	// Headers is the reference of the extra headers in the secret store
+	// ("host/<name>.headers"), or empty. Only an https:// or an http://
+	// host has headers.
+	Headers string `yaml:"headers,omitempty" json:"headers,omitempty"`
+	// HeaderNames are the sorted names of the extra headers. They are
+	// public.
+	HeaderNames []string `yaml:"header_names,omitempty" json:"header_names,omitempty"`
 	// TokenID and TokenName identify the token on the server, so that
 	// the user can revoke it there. They are public.
 	TokenID   string `yaml:"token_id,omitempty" json:"token_id,omitempty"`
@@ -114,6 +132,9 @@ type Credentials struct {
 	// Bundle is the client bundle file of a tcp:// host (format
 	// sandpit-tls-client/1), or nil.
 	Bundle []byte
+	// Headers are the extra headers of an https:// or an http:// host: the
+	// value of each name.
+	Headers map[string]string
 }
 
 // File is the content of the hosts file.
@@ -214,10 +235,20 @@ func ValidName(name string) bool {
 // quote the name, because a user can give a token by mistake.
 var errName = fmt.Errorf("a host name has 1 to %d characters (a to z, 0 to 9, \".\", \"_\" and \"-\"), starts with a letter or a digit, and is not %q", MaxNameLength, Local)
 
+// hasHeaders tells if a host with the URL u can have extra headers: an
+// https:// or an http:// host.
+func hasHeaders(u string) bool {
+	return strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")
+}
+
+// urlForms are the forms of a host URL, for messages.
+const urlForms = "ssh://[user@]host[:port][/socket], tcp://host:port, https://host[:port], or http://127.0.0.1:port for this computer"
+
 // NormalURL checks a host URL and returns its normal form: the scheme and
-// the host name in lower case, and no "/" path. It accepts
-// ssh://[user@]host[:port][/socket] and tcp://host:port. It refuses a
-// password, a query and a fragment. The errors never contain the URL,
+// the host name in lower case, no "/" path, and no default port of
+// https://. It accepts ssh://[user@]host[:port][/socket], tcp://host:port,
+// https://host[:port], and http://host:port with a host name of this
+// computer. It refuses a password, a query and a fragment. The errors never contain the URL,
 // because it can contain a password. The SDK (package client) checks the
 // other parts when the CLI connects.
 func NormalURL(raw string) (string, error) {
@@ -232,12 +263,12 @@ func NormalURL(raw string) (string, error) {
 	}
 	scheme, _, ok := strings.Cut(s, "://")
 	scheme = strings.ToLower(scheme)
-	if !ok || (scheme != "ssh" && scheme != "tcp") {
-		return "", errors.New("a saved host needs an ssh:// or tcp:// URL: ssh://[user@]host[:port][/socket] or tcp://host:port")
+	if !ok || !slices.Contains([]string{"ssh", "tcp", "https", "http"}, scheme) {
+		return "", errors.New("a saved host needs one of these URLs: " + urlForms)
 	}
 	u, err := url.Parse(scheme + s[len(scheme):])
 	if err != nil || u.Opaque != "" || u.Host == "" || u.Hostname() == "" {
-		return "", errors.New("the host URL is not valid: use ssh://[user@]host[:port][/socket] or tcp://host:port")
+		return "", errors.New("the host URL is not valid: use " + urlForms)
 	}
 	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.ContainsAny(s, "?#") {
 		return "", errors.New("the host URL must not have a query or a fragment")
@@ -253,6 +284,9 @@ func NormalURL(raw string) (string, error) {
 		if scheme == "tcp" {
 			return "", errors.New("a tcp:// URL must not have a user: the client bundle identifies you")
 		}
+		if scheme != "ssh" {
+			return "", fmt.Errorf("the %s:// URL of a host must not have a user: the token identifies you", scheme)
+		}
 		out += u.User.Username() + "@"
 	}
 	host := strings.ToLower(u.Host)
@@ -265,6 +299,20 @@ func NormalURL(raw string) (string, error) {
 			return "", errors.New("a tcp:// URL needs a port: tcp://host:port")
 		}
 		return out + host, nil
+	case "https", "http":
+		if u.Path != "" && u.Path != "/" {
+			return "", fmt.Errorf("the %s:// URL of a host must not have a path", scheme)
+		}
+		if scheme == "https" {
+			return out + strings.TrimSuffix(host, ":443"), nil
+		}
+		if !loopback(u.Hostname()) {
+			return "", errors.New("an http:// URL is only for this computer (127.0.0.1, [::1] or localhost), because it has no encryption; use https:// for another computer")
+		}
+		if u.Port() == "" {
+			return "", errors.New("an http:// URL needs a port: http://127.0.0.1:port")
+		}
+		return out + host, nil
 	}
 	p := u.EscapedPath()
 	if p == "/" {
@@ -273,12 +321,25 @@ func NormalURL(raw string) (string, error) {
 	return out + host + p, nil
 }
 
+// loopback tells if a host name is this computer: localhost, or a loopback
+// address. The SDK checks the same.
+func loopback(name string) bool {
+	if strings.EqualFold(name, "localhost") {
+		return true
+	}
+	a, err := netip.ParseAddr(name)
+	return err == nil && a.IsLoopback() && !a.Is4In6()
+}
+
 // TokenRef returns the reference of the token of a host in the secret
 // store.
 func TokenRef(name string) string { return SecretScope + "/" + name + ".token" }
 
 // TLSRef returns the reference of the client bundle of a host.
 func TLSRef(name string) string { return SecretScope + "/" + name + ".tls" }
+
+// HeadersRef returns the reference of the extra headers of a host.
+func HeadersRef(name string) string { return SecretScope + "/" + name + ".headers" }
 
 // splitRef returns the scope and the name of a reference.
 func splitRef(ref string) (scope, name string) {
@@ -367,6 +428,9 @@ func checkHost(h Host) error {
 	if h.Token == "" && h.TLS == "" {
 		return errors.New("the host has no credentials")
 	}
+	if err := checkHeaderNames(h); err != nil {
+		return err
+	}
 	if len(h.TokenID) > 64 || len(h.TokenName) > MaxTokenName || !printable(h.TokenID) || !printable(h.TokenName) {
 		return errors.New("the token ID or the token name is not valid")
 	}
@@ -374,6 +438,32 @@ func checkHost(h Host) error {
 	case "", "read", "run", "admin":
 	default:
 		return errors.New("the scope must be read, run or admin")
+	}
+	return nil
+}
+
+// checkHeaderNames checks the reference and the names of the extra headers
+// of a host. The SDK checks the names and the values again.
+func checkHeaderNames(h Host) error {
+	if h.Headers == "" && len(h.HeaderNames) == 0 {
+		return nil
+	}
+	if !hasHeaders(h.URL) {
+		return errors.New("only an https:// or an http:// host has extra headers")
+	}
+	if h.Headers != HeadersRef(h.Name) {
+		return fmt.Errorf("the reference of the headers must be %s", HeadersRef(h.Name))
+	}
+	if n := len(h.HeaderNames); n == 0 || n > MaxHeaders {
+		return fmt.Errorf("a host with extra headers has 1 to %d names of headers", MaxHeaders)
+	}
+	for i, n := range h.HeaderNames {
+		if n == "" || len(n) > MaxHeaderName || !printable(n) {
+			return errors.New("the name of a header is not valid")
+		}
+		if i > 0 && h.HeaderNames[i-1] >= n {
+			return errors.New("the names of the headers must be in order, and each name only one time")
+		}
 	}
 	return nil
 }
@@ -519,12 +609,23 @@ func (s *Store) Add(h Host, c Credentials) (Host, error) {
 	if len(c.Bundle) > 0 && !strings.HasPrefix(h.URL, "tcp://") {
 		return Host{}, errors.New("only a tcp:// host has a client bundle")
 	}
-	h.Token, h.TLS = "", ""
+	if len(c.Headers) > 0 && !hasHeaders(h.URL) {
+		return Host{}, errors.New("only an https:// or an http:// host has extra headers")
+	}
+	h.Token, h.TLS, h.Headers, h.HeaderNames = "", "", "", nil
 	if c.Token != "" {
 		h.Token = TokenRef(h.Name)
 	}
 	if len(c.Bundle) > 0 {
 		h.TLS = TLSRef(h.Name)
+	}
+	var headers []byte
+	if len(c.Headers) > 0 {
+		h.Headers = HeadersRef(h.Name)
+		h.HeaderNames = slices.Sorted(maps.Keys(c.Headers))
+		if headers, err = json.Marshal(c.Headers); err != nil {
+			return Host{}, errors.New("the extra headers are not valid")
+		}
 	}
 	if h.AddedAt.IsZero() {
 		h.AddedAt = s.now().UTC().Truncate(time.Second)
@@ -558,7 +659,7 @@ func (s *Store) Add(h Host, c Credentials) (Host, error) {
 	for _, item := range []struct {
 		ref   string
 		value []byte
-	}{{h.Token, []byte(c.Token)}, {h.TLS, c.Bundle}} {
+	}{{h.Token, []byte(c.Token)}, {h.TLS, c.Bundle}, {h.Headers, headers}} {
 		if item.ref == "" {
 			continue
 		}
@@ -603,7 +704,7 @@ func (s *Store) Remove(name string) (Host, error) {
 	if err != nil {
 		return h, fmt.Errorf("host %s is removed, but its credentials stay in the secret store: %w", name, err)
 	}
-	for _, ref := range []string{h.Token, h.TLS} {
+	for _, ref := range []string{h.Token, h.TLS, h.Headers} {
 		if ref == "" {
 			continue
 		}
@@ -669,6 +770,16 @@ func (s *Store) Credentials(h Host) (Credentials, error) {
 			return Credentials{}, err
 		}
 		c.Bundle = v
+	}
+	if h.Headers != "" {
+		v, err := get(h.Headers)
+		if err != nil {
+			return Credentials{}, err
+		}
+		// The error of the JSON parser can quote a part of a value.
+		if err := json.Unmarshal(v, &c.Headers); err != nil || !slices.Equal(slices.Sorted(maps.Keys(c.Headers)), h.HeaderNames) {
+			return Credentials{}, fmt.Errorf("host %s: the extra headers in the secret store are not valid", h.Name)
+		}
 	}
 	return c, nil
 }

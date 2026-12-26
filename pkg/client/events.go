@@ -198,11 +198,7 @@ func (s *EventStream) Next() (api.Event, error) {
 			backoff = 5 * time.Second
 		}
 		if cerr := s.connect(); cerr != nil {
-			var ae *Error
-			if errors.As(cerr, &ae) && ae.Status >= 400 && ae.Status < 500 {
-				return api.Event{}, cerr
-			}
-			if errors.Is(cerr, ErrStreamClosed) {
+			if refused(cerr) || errors.Is(cerr, ErrStreamClosed) {
 				return api.Event{}, cerr
 			}
 			continue
@@ -221,6 +217,18 @@ func (s *EventStream) Close() error {
 		s.body, s.reader = nil, nil
 	}
 	return nil
+}
+
+// refused tells if the daemon, or the server in front of it, refused a
+// request. An event stream does not connect again after it, because the
+// answer stays the same until the user changes something.
+func refused(err error) bool {
+	var ae *Error
+	if errors.As(err, &ae) {
+		return ae.Status >= 400 && ae.Status < 500
+	}
+	var ge *GatewayError
+	return errors.As(err, &ge) && ge.Status < 500
 }
 
 func decodeEvent(msg sseMessage) (api.Event, bool, error) {

@@ -5,10 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"net/http"
 	"net/url"
-
-	"github.com/coder/websocket"
 
 	"github.com/itbm-labs/sandpit/internal/wsstream"
 )
@@ -45,17 +42,9 @@ func (c *Client) DialPort(ctx context.Context, id string, port int) (PortConn, e
 	if port < 1 || port > 65535 {
 		return nil, fmt.Errorf("the port must be from 1 to 65535, not %d", port)
 	}
-	u := c.wsURL(fmt.Sprintf("/v1/sandboxes/%s/guest-ports/%d/connect", url.PathEscape(id), port))
-	hdr := http.Header{}
-	if c.userAgent != "" {
-		hdr.Set("User-Agent", c.userAgent)
-	}
-	conn, resp, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: c.hc, HTTPHeader: hdr})
+	conn, err := c.dialWebSocket(ctx, fmt.Sprintf("/v1/sandboxes/%s/guest-ports/%d/connect", url.PathEscape(id), port))
 	if err != nil {
-		if resp != nil && resp.StatusCode != http.StatusSwitchingProtocols {
-			return nil, readError(resp)
-		}
-		return nil, c.transportErr(err)
+		return nil, err
 	}
 	return wsstream.New(context.WithoutCancel(ctx), conn), nil
 }

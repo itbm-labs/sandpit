@@ -11,6 +11,7 @@ import (
 func FuzzParseHostsFile(f *testing.F) {
 	f.Add([]byte("version: 1\ncurrent: prod\nhosts:\n- {name: prod, url: 'ssh://me@server', token: host/prod.token, scope: run}\n"))
 	f.Add([]byte("version: 1\nhosts:\n- {name: edge, url: 'tcp://10.0.0.5:7443', tls: host/edge.tls}\n"))
+	f.Add([]byte("version: 1\nhosts:\n- {name: home, url: 'https://h', token: host/home.token, headers: host/home.headers, header_names: [X-A]}\n"))
 	f.Add([]byte("version: 1\nhosts: []\n"))
 	f.Add([]byte(""))
 	f.Add([]byte("version: 1\nhosts:\n- {name: a, url: 'ssh://s', token: host/b.token}\n"))

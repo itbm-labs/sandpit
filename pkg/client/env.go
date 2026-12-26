@@ -18,6 +18,9 @@ const (
 	// EnvSSHCommand is the path of the ssh program for an ssh:// host
 	// (WithSSHCommand): one program, with no arguments.
 	EnvSSHCommand = "SANDPIT_SSH_COMMAND"
+	// EnvHeaders has the extra headers for an https:// or an http:// host
+	// (WithHeaders): one "Name: value" on each line.
+	EnvHeaders = "SANDPIT_HEADERS"
 )
 
 // NewFromEnv returns a client for the host in SANDPIT_HOST, with the
@@ -31,9 +34,9 @@ func NewFromEnv(opts ...Option) (*Client, error) {
 }
 
 // OptionsFromEnv returns the options that the variables SANDPIT_TOKEN,
-// SANDPIT_TLS_BUNDLE and SANDPIT_SSH_COMMAND give. getenv reads a variable,
-// for example os.Getenv. An empty variable gives no option. The token has
-// no spaces at its start and at its end.
+// SANDPIT_TLS_BUNDLE, SANDPIT_SSH_COMMAND and SANDPIT_HEADERS give. getenv
+// reads a variable, for example os.Getenv. An empty variable gives no
+// option. The token has no spaces at its start and at its end.
 func OptionsFromEnv(getenv func(string) string) []Option {
 	var opts []Option
 	if v := strings.TrimSpace(getenv(EnvToken)); v != "" {
@@ -44,6 +47,9 @@ func OptionsFromEnv(getenv func(string) string) []Option {
 	}
 	if v := getenv(EnvSSHCommand); v != "" {
 		opts = append(opts, WithSSHCommand(v))
+	}
+	if v := getenv(EnvHeaders); strings.TrimSpace(v) != "" {
+		opts = append(opts, withEnvHeaders(v))
 	}
 	return opts
 }
