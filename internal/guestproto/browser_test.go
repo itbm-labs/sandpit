@@ -365,6 +365,37 @@ func TestAgentFileRule(t *testing.T) {
 	}
 }
 
+// A guest agent refuses a file with an object that has the same key two
+// times. Thus a merge value cannot have such an object.
+func TestAgentFileRepeatedKey(t *testing.T) {
+	for v, repeats := range map[string]bool{
+		`{"a":1,"b":{"a":1},"c":[{"a":1},{"a":1}]}`: false,
+		`["a","a",{"a":"a","b":"a"}]`:               false,
+		`{"a":{"a":{"a":1e999}},"b":[[],{}]}`:       false,
+		`"a"`:                                       false,
+		` null `:                                    false,
+		`{"a":1,"a":1}`:                             true,
+		`{"":[],"":true}`:                           true,
+		`{"a":{"b":[]},"a":{}}`:                     true,
+		`[[{"x":{"b":1,"c":[{}],"b":2}}]]`:          true,
+		`{"a":1,"\u0061":2}`:                        true,
+		`{"\ud800":1,"\udc00":2}`:                   true,
+	} {
+		for _, rule := range []string{"", AgentFileRuleDefaults, AgentFileRuleCreate} {
+			f := AgentFile{Path: "a.json", Merge: map[string]json.RawMessage{"k": json.RawMessage(v)}, Rule: rule}
+			if v == ` null ` && rule == AgentFileRuleDefaults {
+				continue
+			}
+			switch err := f.Validate(); {
+			case !repeats && err != nil:
+				t.Errorf("%s with the rule %q: %v", v, rule, err)
+			case repeats && (err == nil || !strings.Contains(err.Error(), "the same key two times")):
+				t.Errorf("%s with the rule %q: got %v", v, rule, err)
+			}
+		}
+	}
+}
+
 // The agent files go in Config.Files and Request.Files with the JSON names
 // of the protocol.
 func TestAgentFileJSON(t *testing.T) {

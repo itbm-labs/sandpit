@@ -318,8 +318,9 @@ func (f AgentFile) UnderPath() []string {
 //     of valid UTF-8 with no control character, is clean, and has no "."
 //     or ".." name.
 //   - Merge has at least one key. Each key is valid UTF-8 and not empty,
-//     and each value is valid JSON. The keys and the values together have
-//     at most MaxAgentFileSize bytes.
+//     and each value is valid JSON with no object that has the same key
+//     two times. The keys and the values together have at most
+//     MaxAgentFileSize bytes.
 //   - Marker has at most 128 bytes of valid UTF-8 with no control
 //     character.
 //   - Mode has only permission bits (0o777).
@@ -361,6 +362,9 @@ func (f AgentFile) Validate() error {
 		}
 		if !json.Valid(v) {
 			return fmt.Errorf("%q: the value of a merge key is not valid JSON", f.Path)
+		}
+		if jsonRepeatsKey(v) {
+			return fmt.Errorf("%q: an object in the value of a merge key has the same key two times", f.Path)
 		}
 		size += len(k) + len(v)
 	}
@@ -481,6 +485,48 @@ func jsonDepth(v json.RawMessage) int {
 		}
 	}
 	return deepest
+}
+
+// jsonRepeatsKey tells if an object in the valid JSON value v has the same
+// key two times. The guest agent would write such a value, but refuse the
+// file at the next merge.
+func jsonRepeatsKey(v json.RawMessage) bool {
+	// An open object has the keys that came. An open array has nil.
+	type level struct {
+		keys  map[string]bool
+		value bool // the next token is the value of a key
+	}
+	var open []level
+	dec := json.NewDecoder(bytes.NewReader(v))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false
+		}
+		if tok == json.Delim('}') || tok == json.Delim(']') {
+			open = open[:len(open)-1]
+			continue
+		}
+		if len(open) > 0 && open[len(open)-1].keys != nil {
+			top := &open[len(open)-1]
+			if !top.value {
+				key, _ := tok.(string)
+				if top.keys[key] {
+					return true
+				}
+				top.keys[key], top.value = true, true
+				continue
+			}
+			top.value = false
+		}
+		switch tok {
+		case json.Delim('{'):
+			open = append(open, level{keys: map[string]bool{}})
+		case json.Delim('['):
+			open = append(open, level{})
+		}
+	}
 }
 
 // isAgentFileName tells if s is a name of AgentFile.Under or a merge key
