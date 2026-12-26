@@ -97,6 +97,8 @@ type stack struct {
 	ts atomic.Pointer[tstack.Stack]
 	// stream is the stream link of LinkStream, from New on.
 	stream *streamLink
+	// nic is the endpoint of the NIC: the filter on the guest link.
+	nic tstack.LinkEndpoint
 
 	started atomic.Bool
 
@@ -244,6 +246,14 @@ func (s *stack) run(ctx context.Context) error {
 	s.mu.Unlock()
 	ts.Close()
 	s.wg.Wait()
+	if s.link == LinkFDBased {
+		// On a computer with one processor, the read loop of this link gives
+		// the frames to the stack itself. ts.Wait holds the lock of the gVisor
+		// stack while it waits for the read loop, and the read loop can need
+		// that lock for its last frame: then neither ends. So stop the read
+		// loop first. The other links do not wait there (see dgramLink.Wait).
+		s.nic.Attach(nil)
+	}
 	ts.Wait()
 	// ts.Wait removes the NIC and closes its link endpoint. The stream link
 	// owns its connection, so make sure that it is closed when Run
@@ -313,7 +323,8 @@ func (s *stack) build() (*tstack.Stack, error) {
 	// The NIC starts disabled, and build enables it last. A frame that
 	// comes before then is dropped. It never meets a NIC that has only a
 	// part of its settings.
-	if e := ts.CreateNICWithOptions(nicID, newFilter(link, s), tstack.NICOptions{Disabled: true}); e != nil {
+	s.nic = newFilter(link, s)
+	if e := ts.CreateNICWithOptions(nicID, s.nic, tstack.NICOptions{Disabled: true}); e != nil {
 		// The stack does not own a link that is not on a NIC.
 		link.Close()
 		return fail("create NIC", e)
