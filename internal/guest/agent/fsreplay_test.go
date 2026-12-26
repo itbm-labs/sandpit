@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"os"
@@ -421,9 +422,9 @@ func TestFSReplayEvents(t *testing.T) {
 // refuses to open it for writing (ETXTBSY). It skips a running program that
 // it does not know.
 func TestFSReplayRunningProgram(t *testing.T) {
-	src, err := exec.LookPath("sleep")
+	src, err := exec.LookPath("sh")
 	if err != nil {
-		t.Skip("no sleep program")
+		t.Skip("no shell")
 	}
 	ws := t.TempDir()
 	data, err := os.ReadFile(src)
@@ -432,17 +433,30 @@ func TestFSReplayRunningProgram(t *testing.T) {
 	}
 	prog := filepath.Join(ws, "prog")
 	writeTestFile(t, prog, string(data), 0o755)
-	cmd := exec.Command(prog, "30")
-	// One program can have the code of all the commands, and find the command
-	// from its name.
-	cmd.Args[0] = "sleep"
+	// The shell writes a line when it runs, and then waits for its input. A
+	// copy of "sleep" does not do for this test: in Ubuntu 26.04, one program
+	// has the code of all the commands. It finds the command from the name of
+	// its file, so that a copy with another name ends at once.
+	cmd := exec.Command(prog, "-c", "echo; read x")
+	cmd.Args[0] = "sh"
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
-		t.Skipf("cannot start a copy of sleep: %v", err)
+		t.Skipf("cannot start a copy of the shell: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = cmd.Process.Kill()
+		in.Close()
 		_ = cmd.Wait()
 	})
+	if _, err := io.ReadFull(out, make([]byte, 1)); err != nil {
+		t.Skipf("a copy of the shell does not run: %v", err)
+	}
 	f, err := os.OpenFile(prog, os.O_WRONLY, 0)
 	if err == nil {
 		f.Close()
