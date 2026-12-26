@@ -165,6 +165,9 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     `ci.yml` and for each other workflow that ran for the push of this commit
     to `main`, and stops the release when one of them is not green. While
     `SANDPIT_RELEASE_DARWIN` is not `true`, `e2e-vz.yml` gives only a warning.
+    GitHub shows a run of `e2e-vz.yml` as cancelled when one of its Macs
+    stopped. For such a run, the script uses the result of the last job,
+    `End-to-end tests (vz)`.
 14. Digests of the base templates (`base-digests`): before the builds, the
     job runs `make base-digests` and checks the cosign signature of each
     image. The builds pin the base templates to these digests with

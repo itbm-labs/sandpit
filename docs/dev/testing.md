@@ -421,7 +421,8 @@ For this reason, `e2e-vz.yml` runs the tests in rounds, with the program
 - A test that failed does not run again.
 - The last job, `End-to-end tests (vz)`, writes a summary with the failed
   tests and the tests with no result. It fails when a test failed, or when
-  more than 10 % of the tests have no result.
+  more than 10 % of the tests have no result. Read the result of this job, not
+  the result of the run: GitHub shows the run as cancelled when a Mac stopped.
 
 A self-hosted Mac runs all tests in one group.
 
