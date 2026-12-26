@@ -174,35 +174,57 @@ func TestBuilderNoCache(t *testing.T) {
 // TestBuilderLeaseEnds checks that the manager ends the build of a client
 // that stopped with no release (a closed terminal, SIGKILL).
 func TestBuilderLeaseEnds(t *testing.T) {
+	// A busy computer can stop the test for longer than the lease, so that
+	// the client of the test renews it too late. The test then tries again
+	// with a longer lease.
+	for lease := 600 * time.Millisecond; !checkLeaseEnds(t, lease); lease *= 4 {
+		if lease > 5*time.Second {
+			t.Fatalf("the test cannot renew a lease of %v in time", lease)
+		}
+	}
+}
+
+// checkLeaseEnds is TestBuilderLeaseEnds with one lease time. It returns
+// false when it renewed the lease too late.
+func checkLeaseEnds(t *testing.T, lease time.Duration) bool {
 	te := newTestEnv(t)
 	kept := te.builder(1)
 	temp := te.builder(2)
 	// The short lease starts at the next renewal: a create can take longer.
-	const lease = 600 * time.Millisecond
 	te.mi.mu.Lock()
 	te.mi.leaseSecond = lease / 30
 	te.mi.mu.Unlock()
-	renew := func(sb *Sandbox, client int) {
-		t.Helper()
-		if err := te.m.RenewLease(sb.ID, testLease(client)); err != nil {
+	if err := te.m.RenewLease(temp.ID, testLease(2)); err != nil {
+		t.Fatalf("renew: %v", err)
+	}
+	// The renewals of the first client keep its builder. renewed is a time
+	// before the last one.
+	renewed := time.Now()
+	late := func() bool { return time.Since(renewed) >= lease }
+	for start := time.Now(); te.has(temp.ID) || time.Since(start) < 2*lease; time.Sleep(50 * time.Millisecond) {
+		now := time.Now()
+		if err := te.m.RenewLease(kept.ID, testLease(1)); err != nil {
+			if late() {
+				return false
+			}
 			t.Fatalf("renew: %v", err)
 		}
-	}
-	renew(temp, 2)
-	// The renewals of the first client keep its builder.
-	for start := time.Now(); te.has(temp.ID) || time.Since(start) < 2*lease; time.Sleep(50 * time.Millisecond) {
-		renew(kept, 1)
+		renewed = now
 		if time.Since(start) > 30*time.Second {
 			t.Fatal("the builder of a client that stopped stays")
 		}
 	}
 	if sb := te.get(kept.ID); sb.State != StateRunning {
+		if late() {
+			return false
+		}
 		t.Errorf("the builder of a client that renews its lease is %s", sb.State)
 	}
 	eventually(t, "the stop of the builder with a cache", func() bool {
 		sb := te.get(kept.ID)
 		return sb.State == StateStopped && !sb.Builder.InUse
 	})
+	return true
 }
 
 // TestBuilderLeaseEndsInCreate checks that the end of the lease also stops a
