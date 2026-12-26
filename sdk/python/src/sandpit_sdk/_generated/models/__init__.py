@@ -199,6 +199,7 @@ from .process_info import ProcessInfo
 from .reload_part import ReloadPart
 from .reload_result import ReloadResult
 from .remote_access import RemoteAccess
+from .remote_http_access import RemoteHTTPAccess
 from .remote_ssh_access import RemoteSSHAccess
 from .remote_tls_access import RemoteTLSAccess
 from .resources import Resources
@@ -536,6 +537,7 @@ __all__ = (
     "ReloadPart",
     "ReloadResult",
     "RemoteAccess",
+    "RemoteHTTPAccess",
     "RemoteSSHAccess",
     "RemoteTLSAccess",
     "Resources",

@@ -342,6 +342,7 @@ func (e CheckpointReason) Valid() bool {
 
 // Defines values for ClientAccessTransport.
 const (
+	ClientAccessTransportHTTP  ClientAccessTransport = "http"
 	ClientAccessTransportLocal ClientAccessTransport = "local"
 	ClientAccessTransportSSH   ClientAccessTransport = "ssh"
 	ClientAccessTransportTLS   ClientAccessTransport = "tls"
@@ -350,6 +351,8 @@ const (
 // Valid indicates whether the value is a known member of the ClientAccessTransport enum.
 func (e ClientAccessTransport) Valid() bool {
 	switch e {
+	case ClientAccessTransportHTTP:
+		return true
 	case ClientAccessTransportLocal:
 		return true
 	case ClientAccessTransportSSH:
@@ -2803,11 +2806,11 @@ type ClientAccess struct {
 	TokenId   *string    `json:"token_id,omitempty"`
 	TokenName *string    `json:"token_name,omitempty"`
 
-	// Transport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
+	// Transport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener. `http`: the HTTP listener.
 	Transport ClientAccessTransport `json:"transport"`
 }
 
-// ClientAccessTransport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
+// ClientAccessTransport `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener. `http`: the HTTP listener.
 type ClientAccessTransport string
 
 // CloneBranch defines model for CloneBranch.
@@ -4687,8 +4690,19 @@ type ReloadResult struct {
 
 // RemoteAccess defines model for RemoteAccess.
 type RemoteAccess struct {
-	Ssh RemoteSSHAccess `json:"ssh"`
-	Tls RemoteTLSAccess `json:"tls"`
+	// Http The HTTP listener. An older daemon does not have it.
+	Http *RemoteHTTPAccess `json:"http,omitempty"`
+	Ssh  RemoteSSHAccess   `json:"ssh"`
+	Tls  RemoteTLSAccess   `json:"tls"`
+}
+
+// RemoteHTTPAccess The HTTP listener on a loopback address, for a tunnel or a reverse proxy.
+type RemoteHTTPAccess struct {
+	// Enabled True when the HTTP listener runs (`remote.http.listen`).
+	Enabled bool `json:"enabled"`
+
+	// Listen The loopback address of the listener, for example `127.0.0.1:7780`.
+	Listen *string `json:"listen,omitempty"`
 }
 
 // RemoteSSHAccess defines model for RemoteSSHAccess.
@@ -10250,9 +10264,9 @@ type ClientInterface interface {
 	// counts. It has no secrets, no names of sandboxes and no data of
 	// users.
 	//
-	// Only the local socket has this operation. On the remote socket and
-	// on the TLS listener, the answer is `forbidden`. While the daemon
-	// records a CPU profile, another one gives `conflict`.
+	// Only the local socket has this operation. On the remote socket, on
+	// the TLS listener and on the HTTP listener, the answer is
+	// `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
 	//
 	// Corresponds with GET /v1/system/profile (the `GetDaemonProfile` operationId).
 	GetDaemonProfile(ctx context.Context, params *GetDaemonProfileParams, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -10268,7 +10282,7 @@ type ClientInterface interface {
 	// Corresponds with POST /v1/system/reload (the `ReloadDaemon` operationId).
 	ReloadDaemon(ctx context.Context, params *ReloadDaemonParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// GetRemoteAccess Get the state of the remote socket and the TLS listener.
+	// GetRemoteAccess Get the state of the remote socket, the TLS listener and the HTTP listener.
 	//
 	// Corresponds with GET /v1/system/remote (the `GetRemoteAccess` operationId).
 	GetRemoteAccess(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -14314,9 +14328,9 @@ func (c *Client) ListDriverPlugins(ctx context.Context, reqEditors ...RequestEdi
 // counts. It has no secrets, no names of sandboxes and no data of
 // users.
 //
-// Only the local socket has this operation. On the remote socket and
-// on the TLS listener, the answer is `forbidden`. While the daemon
-// records a CPU profile, another one gives `conflict`.
+// Only the local socket has this operation. On the remote socket, on
+// the TLS listener and on the HTTP listener, the answer is
+// `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
 //
 // Corresponds with GET /v1/system/profile (the `GetDaemonProfile` operationId).
 func (c *Client) GetDaemonProfile(ctx context.Context, params *GetDaemonProfileParams, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -14352,7 +14366,7 @@ func (c *Client) ReloadDaemon(ctx context.Context, params *ReloadDaemonParams, r
 	return c.Client.Do(req)
 }
 
-// GetRemoteAccess Get the state of the remote socket and the TLS listener.
+// GetRemoteAccess Get the state of the remote socket, the TLS listener and the HTTP listener.
 //
 // Corresponds with GET /v1/system/remote (the `GetRemoteAccess` operationId).
 func (c *Client) GetRemoteAccess(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
@@ -25315,9 +25329,9 @@ type ClientWithResponsesInterface interface {
 	// counts. It has no secrets, no names of sandboxes and no data of
 	// users.
 	//
-	// Only the local socket has this operation. On the remote socket and
-	// on the TLS listener, the answer is `forbidden`. While the daemon
-	// records a CPU profile, another one gives `conflict`.
+	// Only the local socket has this operation. On the remote socket, on
+	// the TLS listener and on the HTTP listener, the answer is
+	// `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -25337,7 +25351,7 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with POST /v1/system/reload (the `ReloadDaemon` operationId).
 	ReloadDaemonWithResponse(ctx context.Context, params *ReloadDaemonParams, reqEditors ...RequestEditorFn) (*ReloadDaemonResponse, error)
 
-	// GetRemoteAccessWithResponse Get the state of the remote socket and the TLS listener.
+	// GetRemoteAccessWithResponse Get the state of the remote socket, the TLS listener and the HTTP listener.
 	//
 	// Returns a wrapper object for the known response body format(s).
 	//
@@ -36051,9 +36065,9 @@ func (c *ClientWithResponses) ListDriverPluginsWithResponse(ctx context.Context,
 // counts. It has no secrets, no names of sandboxes and no data of
 // users.
 //
-// Only the local socket has this operation. On the remote socket and
-// on the TLS listener, the answer is `forbidden`. While the daemon
-// records a CPU profile, another one gives `conflict`.
+// Only the local socket has this operation. On the remote socket, on
+// the TLS listener and on the HTTP listener, the answer is
+// `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -36085,7 +36099,7 @@ func (c *ClientWithResponses) ReloadDaemonWithResponse(ctx context.Context, para
 	return ParseReloadDaemonResponse(rsp)
 }
 
-// GetRemoteAccessWithResponse Get the state of the remote socket and the TLS listener.
+// GetRemoteAccessWithResponse Get the state of the remote socket, the TLS listener and the HTTP listener.
 //
 // Returns a wrapper object for the known response body format(s).
 //
@@ -42108,7 +42122,7 @@ type ServerInterface interface {
 	// ReloadDaemon Read the settings and the policy again.
 	// (POST /v1/system/reload)
 	ReloadDaemon(w http.ResponseWriter, r *http.Request, params ReloadDaemonParams)
-	// GetRemoteAccess Get the state of the remote socket and the TLS listener.
+	// GetRemoteAccess Get the state of the remote socket, the TLS listener and the HTTP listener.
 	// (GET /v1/system/remote)
 	GetRemoteAccess(w http.ResponseWriter, r *http.Request)
 	// CreateTLSClient Make a client certificate and a token for the TLS listener.

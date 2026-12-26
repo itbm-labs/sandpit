@@ -45,7 +45,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | RemoteAccess]:
-    """Get the state of the remote socket and the TLS listener.
+    """Get the state of the remote socket, the TLS listener and the HTTP listener.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -68,7 +68,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | RemoteAccess | None:
-    """Get the state of the remote socket and the TLS listener.
+    """Get the state of the remote socket, the TLS listener and the HTTP listener.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -87,7 +87,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[Error | RemoteAccess]:
-    """Get the state of the remote socket and the TLS listener.
+    """Get the state of the remote socket, the TLS listener and the HTTP listener.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -108,7 +108,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
 ) -> Error | RemoteAccess | None:
-    """Get the state of the remote socket and the TLS listener.
+    """Get the state of the remote socket, the TLS listener and the HTTP listener.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

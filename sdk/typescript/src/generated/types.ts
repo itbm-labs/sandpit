@@ -428,6 +428,9 @@ export type ReloadResult = components["schemas"]["ReloadResult"];
 /** The schema RemoteAccess of the API. */
 export type RemoteAccess = components["schemas"]["RemoteAccess"];
 
+/** The schema RemoteHTTPAccess of the API. */
+export type RemoteHTTPAccess = components["schemas"]["RemoteHTTPAccess"];
+
 /** The schema RemoteSSHAccess of the API. */
 export type RemoteSSHAccess = components["schemas"]["RemoteSSHAccess"];
 

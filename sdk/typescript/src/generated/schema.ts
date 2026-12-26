@@ -1880,9 +1880,9 @@ export interface paths {
          *     counts. It has no secrets, no names of sandboxes and no data of
          *     users.
          *
-         *     Only the local socket has this operation. On the remote socket and
-         *     on the TLS listener, the answer is `forbidden`. While the daemon
-         *     records a CPU profile, another one gives `conflict`.
+         *     Only the local socket has this operation. On the remote socket, on
+         *     the TLS listener and on the HTTP listener, the answer is
+         *     `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
          */
         get: operations["getDaemonProfile"];
         put?: never;
@@ -2881,7 +2881,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get the state of the remote socket and the TLS listener. */
+        /** Get the state of the remote socket, the TLS listener and the HTTP listener. */
         get: operations["getRemoteAccess"];
         put?: never;
         post?: never;
@@ -7012,10 +7012,10 @@ export interface components {
         /** @description How the client of this request is connected, and its scope. */
         ClientAccess: {
             /**
-             * @description `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
+             * @description `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener. `http`: the HTTP listener.
              * @enum {string}
              */
-            transport: "local" | "ssh" | "tls";
+            transport: "local" | "ssh" | "tls" | "http";
             scope: components["schemas"]["TokenScope"];
             token_id?: string;
             token_name?: string;
@@ -7051,9 +7051,18 @@ export interface components {
             /** @description True when the settings give your own certificate files. Then the daemon cannot make client certificates. */
             custom: boolean;
         };
+        /** @description The HTTP listener on a loopback address, for a tunnel or a reverse proxy. */
+        RemoteHTTPAccess: {
+            /** @description True when the HTTP listener runs (`remote.http.listen`). */
+            enabled: boolean;
+            /** @description The loopback address of the listener, for example `127.0.0.1:7780`. */
+            listen?: string;
+        };
         RemoteAccess: {
             ssh: components["schemas"]["RemoteSSHAccess"];
             tls: components["schemas"]["RemoteTLSAccess"];
+            /** @description The HTTP listener. An older daemon does not have it. */
+            http?: components["schemas"]["RemoteHTTPAccess"];
         };
         TLSClientCreate: {
             /** @description The name of the token and of the certificate. */

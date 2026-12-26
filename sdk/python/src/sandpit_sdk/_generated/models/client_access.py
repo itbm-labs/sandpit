@@ -19,6 +19,7 @@ class ClientAccess:
 
     Attributes:
         transport (ClientAccessTransport): `local`: the local socket. `ssh`: the remote socket. `tls`: the TLS listener.
+            `http`: the HTTP listener.
         scope (TokenScope): The scope of a token: `read` < `run` < `admin`. Only `admin` can change policy or secrets.
         token_id (str | Unset):
         token_name (str | Unset):

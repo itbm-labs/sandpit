@@ -70,9 +70,9 @@ def sync_detailed(
     counts. It has no secrets, no names of sandboxes and no data of
     users.
 
-    Only the local socket has this operation. On the remote socket and
-    on the TLS listener, the answer is `forbidden`. While the daemon
-    records a CPU profile, another one gives `conflict`.
+    Only the local socket has this operation. On the remote socket, on
+    the TLS listener and on the HTTP listener, the answer is
+    `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
 
     Args:
         kind (GetDaemonProfileKind | Unset):  Default: GetDaemonProfileKind.PROFILE_CPU.
@@ -111,9 +111,9 @@ def sync(
     counts. It has no secrets, no names of sandboxes and no data of
     users.
 
-    Only the local socket has this operation. On the remote socket and
-    on the TLS listener, the answer is `forbidden`. While the daemon
-    records a CPU profile, another one gives `conflict`.
+    Only the local socket has this operation. On the remote socket, on
+    the TLS listener and on the HTTP listener, the answer is
+    `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
 
     Args:
         kind (GetDaemonProfileKind | Unset):  Default: GetDaemonProfileKind.PROFILE_CPU.
@@ -147,9 +147,9 @@ async def asyncio_detailed(
     counts. It has no secrets, no names of sandboxes and no data of
     users.
 
-    Only the local socket has this operation. On the remote socket and
-    on the TLS listener, the answer is `forbidden`. While the daemon
-    records a CPU profile, another one gives `conflict`.
+    Only the local socket has this operation. On the remote socket, on
+    the TLS listener and on the HTTP listener, the answer is
+    `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
 
     Args:
         kind (GetDaemonProfileKind | Unset):  Default: GetDaemonProfileKind.PROFILE_CPU.
@@ -186,9 +186,9 @@ async def asyncio(
     counts. It has no secrets, no names of sandboxes and no data of
     users.
 
-    Only the local socket has this operation. On the remote socket and
-    on the TLS listener, the answer is `forbidden`. While the daemon
-    records a CPU profile, another one gives `conflict`.
+    Only the local socket has this operation. On the remote socket, on
+    the TLS listener and on the HTTP listener, the answer is
+    `forbidden`. While the daemon records a CPU profile, another one gives `conflict`.
 
     Args:
         kind (GetDaemonProfileKind | Unset):  Default: GetDaemonProfileKind.PROFILE_CPU.
