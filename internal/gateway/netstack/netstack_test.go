@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -199,7 +200,11 @@ func (h *harness) guestStackOn(link tstack.LinkEndpoint) *tstack.Stack {
 		{Destination: subnet, NIC: 1},
 		{Destination: header.IPv4EmptySubnet, Gateway: tcpip.AddrFrom4(netconf.GatewayIP.As4()), NIC: 1},
 	})
-	h.t.Cleanup(gs.Destroy)
+	h.t.Cleanup(func() {
+		gs.Close()
+		link.Attach(nil) // before Wait, as in stack.run
+		gs.Wait()
+	})
 	return gs
 }
 
@@ -738,6 +743,74 @@ func testRunTwice(t *testing.T, link LinkKind) {
 	}
 	if err := h.st.Run(context.Background()); err == nil {
 		t.Fatal("second Run did not fail")
+	}
+}
+
+// TestRunEndsDuringFrame checks that Run returns when the read loop of the
+// link has a frame of the guest while the stack ends. The stack needs its lock
+// for the answer to the frame. With more than one processor, the read loop of
+// the fdbased link gives the frames to other goroutines.
+func TestRunEndsDuringFrame(t *testing.T) {
+	procs := runtime.GOMAXPROCS(1)
+	defer runtime.GOMAXPROCS(procs)
+	forEachLink(t, func(t *testing.T, link LinkKind) {
+		// The stack does not always need the lock.
+		for range 10 {
+			testRunEndsDuringFrame(t, link)
+		}
+	})
+}
+
+func testRunEndsDuringFrame(t *testing.T, link LinkKind) {
+	t.Helper()
+	fds := socketPair(t, unix.SOCK_DGRAM)
+	defer unix.Close(fds[0])
+	defer unix.Close(fds[1])
+	// The read loop asks for the session when it drops a UDP packet.
+	got, hold := make(chan struct{}), make(chan struct{})
+	first := sync.OnceFunc(func() { close(got) })
+	st, err := New(Options{TapFD: fds[0], Link: link, Session: func() *helperproto.Session {
+		first()
+		<-hold
+		return nil
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- st.Run(ctx) }()
+
+	dgram := header.UDP(make([]byte, header.UDPMinimumSize))
+	dgram.Encode(&header.UDPFields{SrcPort: 40000, DstPort: 443, Length: header.UDPMinimumSize})
+	pkt := frame(header.IPv4ProtocolNumber, ipv4Packet(netconf.GuestIP, netip.MustParseAddr("1.2.3.4"), header.UDPProtocolNumber, dgram))
+	// The stack drops a frame that comes before its NIC is ready.
+	waittest.Until(t, "the read loop has a frame", func() bool {
+		if err := unix.Sendto(fds[1], pkt, unix.MSG_DONTWAIT, nil); err != nil && !errors.Is(err, unix.EAGAIN) {
+			t.Fatal(err)
+		}
+		select {
+		case <-got:
+			return true
+		default:
+			return false
+		}
+	})
+	cancel()
+	wait := "netstack.(*dgramLink).Close"
+	if link == LinkFDBased {
+		wait = "fdbased.(*endpoint).Wait"
+	}
+	waittest.Blocked(t, 1, wait)
+	close(hold)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(waittest.Limit):
+		t.Fatal("Run did not return")
 	}
 }
 
