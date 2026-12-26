@@ -34,7 +34,7 @@ next item of the [roadmap](../ROADMAP.md).
 | Desktop app | In the code, not in the releases. Build it from source with `make desktop-frontend` and `make desktop`. The end-to-end tests run the app under Xvfb, also with a real gVisor daemon. See [The desktop app](desktop.md). |
 | Kits | Done. CI runs the kit conformance suites (`kits.yml`). See [Kits](kits.md). |
 | MCP servers | Done for remote and local MCP servers, with OAuth logins. See [MCP servers](mcp.md). |
-| Remote daemons | Done over SSH and TLS. The desktop app connects only to the daemon on its own computer. See [Remote daemons](remote.md). |
+| Remote daemons | Done over SSH, TLS, and HTTP through a tunnel or a reverse proxy. The desktop app connects only to the daemon on its own computer. See [Remote daemons](remote.md). |
 | TypeScript and Python SDKs | In the code, not on npm or PyPI. The release jobs that publish the packages are off. Install the SDKs from the repository. See [SDKs for TypeScript and Python](sdks.md). |
 
 The benchmarks of the backends are in [Benchmarks](design/benchmark.md).
@@ -107,12 +107,12 @@ Programs and administration:
 - the `sandpit` CLI, and the [terminal dashboard](tui.md) (`sandpit tui`),
   which also creates sandboxes, shows and applies their changes, and publishes
   their ports,
-- the [REST API](api.md) over a Unix socket, SSH or TLS, an OpenAPI file and a
-  Go SDK,
+- the [REST API](api.md) over a Unix socket, SSH, TLS or HTTP, an OpenAPI
+  file and a Go SDK,
 - [editors in a sandbox over SSH](editors.md) (`sandpit editor open`): VS Code,
   VS Code Insiders, VSCodium, Cursor, Windsurf and Zed,
-- [remote daemons](remote.md) over SSH or mutual TLS, API tokens with scopes,
-  and `sandpit move`, which moves a sandbox to another daemon,
+- [remote daemons](remote.md) over SSH, mutual TLS, or HTTP through a tunnel
+  or a reverse proxy, API tokens with scopes, and `sandpit move`, which moves a sandbox to another daemon,
 - the [organisation policy](org-policy.md): a signed policy that an
   administrator puts on each computer,
 - [event sinks](event-sinks.md) (a file, syslog, OpenTelemetry logs and HTTP),

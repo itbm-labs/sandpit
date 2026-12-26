@@ -846,7 +846,7 @@ name, so it cannot do these checks:
 - the deny rules for an IP address or a CIDR range
 - the block of the [published ports](#published-ports-of-other-sandboxes)
   of other sandboxes
-- the block of the TLS listener of the Sandpit daemon
+- the block of the TLS listener and the HTTP listener of the Sandpit daemon
 
 The rules of your proxy must do this work. The reason in the
 [policy log](#policy-log) tells you that the gateway did not check the
@@ -1381,7 +1381,7 @@ Built-in rule IDs:
 | `builtin:invalid-request` | The request has no valid destination, or the gateway cannot handle it, for example a `CONNECT` in HTTP/2. |
 | `builtin:mirror` | The registry mirror answered the request itself, with no request to a registry. Examples are the version check and data from the cache. |
 | `builtin:oauth-blocked` | The request went to an OAuth endpoint that the gateway blocks, for example an endpoint that makes an API key. See [Credentials](credentials.md). |
-| `builtin:daemon-api` | The destination is the TLS listener of the Sandpit daemon. No rule can allow it. See [Remote access](remote.md). |
+| `builtin:daemon-api` | The destination is the TLS listener or the HTTP listener of the Sandpit daemon. No rule can allow it. See [Remote access](remote.md). |
 | `builtin:credential-rate-limit` | A credential binding of the sandbox is over its rate limit (`credentials.rate_limits`). The gateway did not send the request. It answers with HTTP 429 and a `Retry-After` header. An MCP call gets the MCP error `-32003`. See [Credentials](credentials.md). |
 | `builtin:credential-place` | The request has the placeholder of a custom secret only in a place where the gateway does not write the value, for example in the body. See [Places of a custom secret](credentials.md#places-of-a-custom-secret). |
 | `builtin:only-injected` | The setting `credentials.only_injected` is on, and the request does not have the credential of the gateway. See [Keys that are not yours](#keys-that-are-not-yours). |

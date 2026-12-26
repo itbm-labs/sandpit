@@ -1,22 +1,25 @@
 # Remote daemons
 
 This page tells how to use a Sandpit daemon on another computer. It
-explains how to prepare the server and how to connect over SSH or TLS.
+explains how to prepare the server and how to connect over SSH, TLS or
+HTTP.
 It also explains tokens and scopes, and what changes with a remote
 daemon. The last part tells how to move a sandbox to another computer.
 
 ## How remote access works
 
-The daemon has three ways in:
+The daemon has four ways in:
 
 | Way in | Who uses it | Credentials |
 |---|---|---|
 | The local socket (on Windows, a named pipe) | The user of the daemon on the same computer | None. A request with no token has the `admin` scope. |
 | The remote socket, `<runtime>/sandpitd-remote.sock` | A client over SSH. The client runs `sandpit system dial-stdio` on the server, and that command connects to the remote socket. | A token for each request. |
 | The TLS listener (`remote.tls.listen`) | A client over the network | A client certificate of the daemon CA and a token for each request. |
+| The HTTP listener (`remote.http.listen`) | A tunnel or a reverse proxy on the same computer, which brings the requests of clients on other computers | A token for each request. The server in front of the daemon can ask for its own credentials in extra headers. |
 
 The remote socket is on by default (the setting `remote.ssh`). The TLS
-listener is off until you set `remote.tls.listen`. See
+listener is off until you set `remote.tls.listen`, and the HTTP listener is
+off until you set `remote.http.listen`. See
 [Configuration](configuration.md#keys) for the `remote.*` settings.
 
 The CLI selects the daemon in this order:
@@ -33,6 +36,8 @@ A value of `--host` or `SANDPIT_HOST` is one of these:
 | `NAME` | A saved host (see [Save a host](#connect-over-ssh)). `local` always selects the local daemon. |
 | `ssh://[USER@]HOST[:PORT][/SOCKET]` | A daemon over SSH. `/SOCKET` selects another socket on the server. |
 | `tcp://HOST:PORT` | The TLS listener of a daemon. |
+| `https://HOST[:PORT]` | The HTTP listener of a daemon, behind a tunnel or a reverse proxy. |
+| `http://127.0.0.1:PORT` | The HTTP listener of a daemon on this computer, or an SSH tunnel to it. The CLI refuses `http://` for another computer. |
 | `unix:///PATH`, `npipe:////./pipe/NAME` | A local socket or a named pipe. |
 
 These variables replace the saved credentials of a host:
@@ -41,6 +46,7 @@ These variables replace the saved credentials of a host:
 |---|---|
 | `SANDPIT_TOKEN` | The token of the daemon. |
 | `SANDPIT_TLS_BUNDLE` | The client bundle file of a `tcp://` daemon. |
+| `SANDPIT_HEADERS` | The extra headers for the server in front of an `https://` or an `http://` daemon, with one `Name: value` on each line. |
 | `SANDPIT_SSH_COMMAND` | Another ssh program. |
 
 ## Prepare the server
@@ -236,6 +242,144 @@ You can give your own server certificate (`remote.tls.cert_file` and
 (`remote.tls.client_ca_file`). With your own client CA, the daemon cannot
 make client bundles.
 
+## Connect over HTTP
+
+The HTTP listener gives the API to a tunnel or a reverse proxy on the
+computer of the daemon. Use it when a client cannot use SSH or a client
+certificate, for example behind Cloudflare Tunnel.
+
+The listener has no encryption, so the daemon accepts only a loopback
+address for it. The tunnel or the reverse proxy gives the encryption: a
+client on another computer always uses an `https://` address.
+
+Do these steps on the server:
+
+1. Set the address of the listener:
+
+   ```console
+   $ sandpit settings set remote.http.listen 127.0.0.1:7780
+   ```
+
+2. Restart the daemon. The sandboxes continue to run:
+
+   ```console
+   $ sandpit daemon restart
+   ```
+
+3. Check that the listener runs. The line `HTTP listener` must have the
+   address:
+
+   ```console
+   $ sandpit system tls info
+   ```
+
+4. Make a token. Copy its value:
+
+   ```console
+   $ sandpit token create laptop --scope run --root /srv/work
+   ```
+
+5. Start one of the servers of the next section in front of the listener.
+
+Do these steps on your computer:
+
+1. Update each `sandpit` on the computer. An earlier version stops with an
+   error when `hosts.yaml` has an `https://` or an `http://` host.
+
+2. Save the host. The command asks for the token with no echo:
+
+   ```console
+   $ sandpit host add home https://sandpit.example.com
+   ```
+
+   When the server in front of the daemon needs extra headers, give the
+   name of each one. The command asks for the values too:
+
+   ```console
+   $ sandpit host add home https://sandpit.example.com --header CF-Access-Client-Id --header CF-Access-Client-Secret
+   ```
+
+3. Check the connection:
+
+   ```console
+   $ sandpit --host home doctor
+   ```
+
+4. Use the host:
+
+   ```console
+   $ sandpit --host home ls
+   ```
+
+The CLI sends the token and the extra headers only to the address of the
+host. It does not follow a redirect to another address.
+
+An extra header cannot be `Authorization`, because this header has the
+token of the daemon. So the server in front of the daemon cannot use HTTP
+basic authentication. It also cannot be a header that HTTP or the daemon
+uses, for example `Host` or `Content-Type`.
+
+For a script, give the token in `SANDPIT_TOKEN` and the headers in
+`SANDPIT_HEADERS`, with one `Name: value` on each line. With no terminal,
+`host add` reads stdin: the token on the first line, then the value of each
+header on its own line.
+
+### Servers in front of the listener
+
+| Server | What you set up | Extra headers | Who else can read the token and the data |
+|---|---|---|---|
+| Cloudflare Tunnel with Access | A tunnel to `http://127.0.0.1:7780`, and an Access application | `CF-Access-Client-Id` and `CF-Access-Client-Secret` of a service token | Cloudflare, and each person who controls your Cloudflare account |
+| Tailscale Serve | `tailscale serve --bg 7780` | None | Nobody |
+| A reverse proxy on the server, for example Caddy | A domain name, a certificate and an open port | Your choice, but not HTTP basic authentication | Nobody |
+| An SSH tunnel | `ssh -N -o ExitOnForwardFailure=yes -L 7780:127.0.0.1:7780 me@build.example.com` on your computer, and the host `http://127.0.0.1:7780` | None | Nobody |
+
+The server must send all paths of the address to the listener, and it must
+let WebSockets through. The daemon sends data on a quiet terminal, a quiet
+log stream and a quiet event stream at least each 30 seconds, so that the
+server does not close them.
+
+### Cloudflare Tunnel with Access
+
+1. Make the Access application for the address first, and then the tunnel.
+   In the other order, the address is open with only the token of the
+   daemon.
+2. Make a [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/),
+   and add a policy with the action **Service Auth** for it to the
+   application. With another action, Access asks for a login page, and the
+   CLI cannot log in.
+3. Turn on **Protect with Access** in the
+   [settings of the tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/origin-parameters/#access).
+   Then the tunnel program on the server refuses a request that did not
+   come through Access.
+
+Know these limits:
+
+- Cloudflare refuses an upload of more than 100 MB on the Free and the Pro
+  plans. For larger copies, templates and moves, use an `ssh://` host.
+- A service token ends after one year by default. Then the CLI tells you
+  that the server asks for a login.
+
+### Security of the HTTP listener
+
+- Each program on the computer of the daemon, also of another user, can
+  connect to the listener. A request with no valid token gets only an error.
+- While the daemon does not run, another program on the computer can take
+  the port. Then it gets the tokens that the clients send. The same is true
+  for the local port of an SSH tunnel on your computer, while the tunnel
+  does not run. On a computer with users that you do not trust, use an
+  `ssh://` host or TLS.
+- The server in front of the daemon can read the token. Prefer a `run`
+  token. An `admin` token there is almost as strong as a login on the
+  server.
+- The daemon refuses the requests of web pages.
+- A sandbox cannot connect directly to the listener, and it cannot publish a
+  port on the address of the listener (see
+  [Remote access](security.md#remote-access)). But when the policy allows
+  the address of the tunnel or the reverse proxy, a sandbox can send
+  requests to that server. Then only the login of the server and the token
+  stop it. To refuse the address for all sandboxes, add a deny rule:
+  `sandpit policy deny network sandpit.example.com`.
+
 ## Tokens and scopes
 
 A token has one of three scopes:
@@ -247,8 +391,8 @@ A token has one of three scopes:
 | `admin` | Also change the policy, the secrets, the tokens and the settings, and answer approvals. |
 
 A local request with no token has the `admin` scope. A request on the
-remote socket or on the TLS listener always needs a token.
-[API token scopes](api-scopes.md) lists the scope of each API operation.
+remote socket, on the TLS listener or on the HTTP listener always needs a
+token. [API token scopes](api-scopes.md) lists the scope of each API operation.
 
 Manage the tokens on the server:
 
@@ -279,9 +423,10 @@ A `run` token has more limits:
 - It can send a template from your computer only with `--tag` (see
   [Templates](#templates)).
 
-The client keeps the token and the client bundle of each saved host in
-the keychain of the user. The file `hosts.yaml` holds only the name and the
-URL of each host.
+The client keeps the token, the client bundle and the values of the extra
+headers of each saved host in the keychain of the user. The file
+`hosts.yaml` holds only the name and the URL of each host, and the names of
+the headers.
 
 ## What changes with a remote daemon
 
@@ -308,7 +453,7 @@ A published port opens on the server, not on your computer. The default
 host address `127.0.0.1` is the loopback address of the server.
 
 To open a port of a sandbox on your computer, forward it. The port needs no
-published port, and the command works with an `ssh://` and a `tcp://` host:
+published port, and the command works with each remote host:
 
 ```console
 $ sandpit port forward claude-my-app 8080:3000
@@ -527,4 +672,7 @@ its code and a hint, and changes nothing:
 | ssh exits with code 127 | Install Sandpit on the server. Make sure that a non-interactive SSH session finds `sandpit` (see [Prepare the server](#prepare-the-server)). |
 | The daemon refuses the request with HTTP 401 | Give a valid token: save the host with `sandpit host add`, or set `SANDPIT_TOKEN`. A token that expired or that was revoked does not work: make a new token on the server, and save the host again. |
 | The daemon refuses the request with HTTP 403 and `insufficient_scope` | Use a token with the scope that the message names. |
+| "the server in front of the Sandpit daemon at HOST asks for a login" | The tunnel or the reverse proxy refuses the request before it gets to the daemon. Give its headers with `--header` (see [Connect over HTTP](#connect-over-http)). If you gave them, check their values and the policy of that server. A service token can have expired. |
+| The server in front of the daemon answers HTTP 502, 503 or 530 | The tunnel or the reverse proxy does not reach the daemon. On the server, check that the daemon runs, and that the server sends the requests to the address of `remote.http.listen`. |
+| The connection to an `http://127.0.0.1` host fails | Run `sandpit doctor` on the computer of the daemon. When the line `HTTP listener` has a warning, another program can have the port. Check the SSH tunnel, if you use one. |
 | The connection to a `tcp://` host fails | Check the address, the port and the setting `remote.tls.listen` on the server. When the client certificate has expired, or the server has a new CA certificate, make a new client bundle on the server. |

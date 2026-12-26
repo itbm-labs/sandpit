@@ -170,6 +170,14 @@ Clients and administration:
 - VS Code, Cursor, Zed, VS Code Insiders, VSCodium and Windsurf in a sandbox
   over SSH.
 - Remote daemons over SSH and TLS, with API tokens that have a scope.
+- An HTTP listener of the daemon on a loopback address, for a tunnel or a
+  reverse proxy in front of it, such as Cloudflare Tunnel. The setting
+  `remote.http.listen` turns it on. `sandpit host add NAME https://HOST`
+  saves such a daemon, and `--header` adds the extra headers that the server
+  in front of it needs. Update each `sandpit` on a computer before you save
+  such a host there. See [Connect over HTTP](docs/remote.md#connect-over-http).
+- A sandbox cannot publish a port on the address of `remote.http.listen` or
+  `remote.tls.listen`.
 - A signed organisation policy, event sinks, hooks and driver plug-ins.
 
 Releases and security:

@@ -109,6 +109,10 @@ A host is one of these values:
 | `tcp://HOST:PORT` | A remote daemon over mutual TLS 1.3. |
 | `ssh://[USER@]HOST[:PORT][/SOCKET]` | A remote daemon over SSH. |
 
+The TypeScript and Python SDKs do not support an `https://` or an
+`http://` host (see [Connect over HTTP](remote.md#connect-over-http)). Only
+the Go SDK and the CLI support them.
+
 The SDKs do not read the saved hosts of `sandpit host add`. A host name
 such as `build` is not valid. Give the URL of the host.
 

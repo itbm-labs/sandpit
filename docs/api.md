@@ -29,8 +29,9 @@ agents can use this API to control sandboxes.
 
 Other processes of your user can use the API, as with the Docker socket.
 
-Clients on other computers can use the API over SSH or over mutual TLS.
-Each of their requests needs a token. See
+Clients on other computers can use the API over SSH, over mutual TLS, or
+over HTTP through a tunnel or a reverse proxy. Each of their requests needs a
+token. See
 [Remote access](#remote-access) and [Tokens and scopes](#tokens-and-scopes).
 
 ### The named pipe on Windows
@@ -53,12 +54,13 @@ Each of their requests needs a token. See
 
 ### Remote access
 
-The daemon has two more ways in, for clients on other computers:
+The daemon has three more ways in, for clients on other computers:
 
 | Way in | Address | Setting |
 | --- | --- | --- |
 | The remote socket | `$XDG_RUNTIME_DIR/sandpit/sandpitd-remote.sock`, or the named pipe `\\.\pipe\sandpitd-remote-<SID>-<hash>` on Windows. | `remote.ssh`. It is on by default. |
 | The TLS listener | The TCP address of the setting. | `remote.tls.listen`. It is off by default. |
+| The HTTP listener | The TCP address of the setting. It is always a loopback address. | `remote.http.listen`. It is off by default. |
 
 - A client gets to the remote socket over SSH. It runs
   `sandpit system dial-stdio` on the server, and that command connects to
@@ -66,11 +68,16 @@ The daemon has two more ways in, for clients on other computers:
   same user, as the local socket does.
 - The TLS listener accepts only TLS 1.3. Each client needs a certificate
   from the client CA of the daemon, and a token.
-- Each request on the remote socket or on the TLS listener needs a token.
-- `GET /v1/system/remote` shows the state of both ways in. For the TLS
+- The HTTP listener has no encryption. A tunnel or a reverse proxy on the
+  same computer brings the requests of other computers to it. See
+  [Connect over HTTP](remote.md#connect-over-http).
+- Each request on the remote socket, on the TLS listener or on the HTTP
+  listener needs a token.
+- `GET /v1/system/remote` shows the state of these ways in. For the TLS
   listener, it shows the address and the names of the server certificate.
   It also shows the SHA-256 fingerprint of the client CA, and the expiry
-  and the SHA-256 fingerprint of the server certificate.
+  and the SHA-256 fingerprint of the server certificate. For the HTTP
+  listener, it shows the address. An earlier daemon does not send `http`.
 - `POST /v1/system/remote/tls-clients` makes a client bundle for the TLS
   listener. See [Tokens and remote access](#tokens-and-remote-access).
 
@@ -117,7 +124,12 @@ Each token has one scope:
   `503 unavailable` with a `Retry-After` header, and the event stream gets
   an `alert` of the kind `auth-blocked`. Each address of the TLS listener
   is one source. The remote socket is one source. The local socket has no
-  limit.
+  limit. The HTTP listener is one source, and there a request with a valid
+  token also works during a block.
+- On the HTTP listener, the daemon sends a WebSocket ping each 30 seconds,
+  so that a tunnel or a proxy does not close a quiet connection. A client
+  can answer it, but it does not have to. The event stream has a comment line
+  each 15 seconds.
 - The answers of some operations show less to a token below `admin`. For
   example, an operation has no `login` field, and a `browser` approval has
   the URL with no query.
@@ -136,6 +148,8 @@ only a socket or a named pipe on this computer.
 | `npipe:////./pipe/NAME`, or `npipe://./pipe/NAME` | The daemon on the named pipe `\\.\pipe\NAME`. Windows only. |
 | `ssh://[USER@]HOST[:PORT][/SOCKET]` | A daemon over SSH. The client runs the system `ssh` program with `sandpit system dial-stdio`. `/SOCKET` selects another socket on the server. |
 | `tcp://HOST:PORT` | The TLS listener of a daemon. The client needs a client bundle. |
+| `https://HOST[:PORT]` | The HTTP listener of a daemon, behind a tunnel or a reverse proxy. The CLI and the Go SDK accept it. |
+| `http://127.0.0.1:PORT` | The HTTP listener of a daemon on this computer, or an SSH tunnel to it. The CLI and the Go SDK accept it, and only for a loopback address. |
 | `NAME` | A host that `sandpit host add` saved. Only the CLI accepts a saved host. The name `local` always selects the local daemon. |
 
 These variables give the credentials of a remote host:
@@ -144,6 +158,7 @@ These variables give the credentials of a remote host:
 | --- | --- |
 | `SANDPIT_TOKEN` | The token. |
 | `SANDPIT_TLS_BUNDLE` | The path of the client bundle file of a `tcp://` host. |
+| `SANDPIT_HEADERS` | The extra headers of an `https://` or an `http://` host, with one `Name: value` on each line. The CLI and the Go SDK read it. |
 | `SANDPIT_SSH_COMMAND` | Another `ssh` program. |
 
 - In an `npipe://` host, `NAME` must not be empty. It must not have a
@@ -155,7 +170,7 @@ These variables give the credentials of a remote host:
 - `GET /v1/system/info` shows the address of the API in `api_address`, for
   example `unix:///run/user/1000/sandpit/sandpitd.sock`, or
   `npipe:////./pipe/NAME` on Windows. It also shows `client`, the access
-  of the request: the transport (`local`, `ssh` or `tls`) and the scope.
+  of the request: the transport (`local`, `ssh`, `tls` or `http`) and the scope.
   For a request with a token, `client` also has the ID and the name of the
   token. On the TLS listener, it also has the subject of the client
   certificate.
@@ -1655,7 +1670,7 @@ An older daemon answers `404` to these requests.
 | List the event sinks and their state | `GET /v1/system/sinks` |
 | Set the credential headers of an event sink | `PUT /v1/system/sinks/{name}/credential` |
 | List the driver plug-ins and their state | `GET /v1/system/plugins` |
-| Get the state of the remote socket and the TLS listener | `GET /v1/system/remote` |
+| Get the state of the remote socket, the TLS listener and the HTTP listener | `GET /v1/system/remote` |
 | Stop the daemon | `POST /v1/system/shutdown` |
 
 `GET /v1/templates` gives `agent_version`, the version of the agent, when
@@ -2101,8 +2116,9 @@ $ go tool pprof -top heap.pprof
   answer comes after this time.
 - The daemon records one CPU profile at a time. During this time, another
   one gives `409 conflict`.
-- Only the local socket has this endpoint. On the remote socket and on the
-  TLS listener, the answer is `403 forbidden`, also for an `admin` token.
+- Only the local socket has this endpoint. On the remote socket, on the TLS
+  listener and on the HTTP listener, the answer is `403 forbidden`, also for
+  an `admin` token.
 - The profile has names of functions of the daemon, and counts. It has no
   secrets, no names of sandboxes and no data of users.
 
@@ -2272,7 +2288,7 @@ example an orchestrator agent. It uses this API. See
 | List the tokens | `GET /v1/tokens` | `admin` |
 | Make a token | `POST /v1/tokens` | `admin` |
 | Revoke a token | `DELETE /v1/tokens/{id}` (an ID or a name) | `admin` |
-| Get the state of the remote socket and the TLS listener | `GET /v1/system/remote` | `read` |
+| Get the state of the remote socket, the TLS listener and the HTTP listener | `GET /v1/system/remote` | `read` |
 | Make a client bundle for the TLS listener | `POST /v1/system/remote/tls-clients` | `admin` |
 
 Make a token for a CI system:
@@ -2505,7 +2521,7 @@ data: {"seq":42,"time":"2026-11-28T10:15:02Z","type":"network.decision","sandbox
 | `oauth.browser` | What the daemon did with a URL that a program in a sandbox wanted to open in a browser on the host: `sandbox`, `decision` (`opened`, `not-opened`, `denied` or `asked`), `reason`, `host`, `path`, `login` (true for a login URL of a known provider) and `redirect_port`. `url` is there only when `decision` is `not-opened` and `login` is true, so that the desktop app can open the URL. |
 | `oauth.login` | The state of an OAuth login: `id` (the operation of a login on the host), `origin` (`host` or `sandbox`), `scope`, `service`, `state` (`started`, `succeeded`, `failed` or `cancelled`), `error` and `account_email`. |
 | `oauth.refresh` | The result of a token refresh on the host: `scope`, `service`, `ok` and `error`. |
-| `token` | The daemon made, revoked or refused an API token: `action` (`created`, `revoked` or `refused`), `id`, `name`, `scope` and `transport` (`local`, `ssh` or `tls`). It never has the value of a token. |
+| `token` | The daemon made, revoked or refused an API token: `action` (`created`, `revoked` or `refused`), `id`, `name`, `scope` and `transport` (`local`, `ssh`, `tls` or `http`). It never has the value of a token. |
 | `kit.phase` | A step of the kits of a sandbox started or ended: `sandbox`, `phase` (`install` or `runtime`), `step`, `state` (`started`, `done` or `failed`) and `error`. |
 | `ssh.session` | An SSH connection to a sandbox opened or closed: `sandbox`, `session`, `state` (`opened` or `closed`), `bytes_in`, `bytes_out`, `duration_ms` and `error`. It never has the data of the session. |
 | `display.connected` | A VNC viewer connected to the display of a sandbox: `sandbox`, `viewer` (the ID of the connection), `client` (the token name, the certificate subject or the transport) and `viewers` (the open connections). |
@@ -2580,8 +2596,8 @@ value of a login or the content of a file. The `operation` events of a
 
 The Go SDK is the package `github.com/itbm-labs/sandpit/pkg/client`. The types
 of the API are in `github.com/itbm-labs/sandpit/pkg/api`. The SDK uses the local
-socket, the named pipe on Windows, SSH or mutual TLS. It has helpers for
-long operations, the attach WebSocket, the SSH WebSocket, the event stream,
+socket, the named pipe on Windows, SSH, mutual TLS, or HTTPS to a tunnel or a
+reverse proxy in front of the daemon. It has helpers for long operations, the attach WebSocket, the SSH WebSocket, the event stream,
 file copy and moves between daemons.
 
 For TypeScript and Python, see [SDKs for TypeScript and Python](sdks.md).
@@ -2657,12 +2673,16 @@ request again after a network error. After a network error of
   the WebSocket upgrades. It never puts the token in a URL. A remote daemon
   refuses a request with no token. With a bundle, the token of the bundle
   is the default.
+- `client.WithHeaders` sets the extra headers for the server in front of an
+  `https://` or an `http://` host. The client sends them only to the host.
+  When that server answers in place of the daemon, for example with a login
+  page, the error is a `client.GatewayError`.
 - `client.NewFromEnv` reads `SANDPIT_HOST`, `SANDPIT_TOKEN`,
-  `SANDPIT_TLS_BUNDLE` and `SANDPIT_SSH_COMMAND`. An option that you give
+  `SANDPIT_TLS_BUNDLE`, `SANDPIT_HEADERS` and `SANDPIT_SSH_COMMAND`. An option that you give
   replaces the option from a variable.
 - A host with another scheme gives an error that matches
   `client.ErrRemoteHost`. `client.IsRemoteHost` tells if a host is an
-  `ssh://` or a `tcp://` host. `Client.Remote` and `Client.Host` tell this
+  `ssh://`, a `tcp://`, an `https://` or an `http://` host. `Client.Remote` and `Client.Host` tell this
   for a client.
 
 ```go

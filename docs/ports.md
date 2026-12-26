@@ -109,6 +109,8 @@ is the same for `sandpit port publish`, for `-p` of `sandpit run` and
   link-local address are not correct.
 - An IPv4-mapped IPv6 address, for example `[::ffff:127.0.0.1]`, becomes
   the IPv4 address.
+- A sandbox cannot have a host address of the daemon: the address of
+  `remote.http.listen` or `remote.tls.listen`.
 
 A spec that is not correct stops the command with exit code 125, before
 the first request to the daemon.
@@ -329,8 +331,8 @@ $ sandpit port forward claude-my-app 8080:3000 5432
   `[::1]`. The default is `127.0.0.1`.
 - You can start the command before the server. Until the server listens,
   the command closes each connection and tells you why.
-- The connections use the connection to the daemon: the local socket, SSH
-  or TLS. No other port opens on the server.
+- The connections use the connection to the daemon: the local socket, SSH,
+  TLS or HTTPS. No other port opens on the server.
 - With an `ssh://` host, each open connection is one `ssh` process. The
   login must not ask for a password.
 - A token needs the scope `run`.
@@ -522,6 +524,20 @@ program".
 2. Stop that program, or publish another host port. To let the daemon
    select a free host port, give only the guest port, for example `3000`.
 3. If the port has the state `failed`, publish the same spec again.
+
+### The daemon uses the host address
+
+The error is "the Sandpit daemon uses the host address 127.0.0.1:7780".
+The setting `remote.http.listen` or `remote.tls.listen` has this address. A
+sandbox cannot publish a port there, also when the listener does not run.
+Else a program in the sandbox could get the API tokens of the clients.
+
+1. Publish another host port, for example `8080:7780`.
+2. Or set the listener to another address, and restart the daemon.
+
+When you set a listener to an address that a sandbox publishes, the sandbox
+no longer publishes that port after the daemon starts again. The daemon log
+has a warning.
 
 ### A port below 1024 needs privileges
 

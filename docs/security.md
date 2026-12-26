@@ -41,8 +41,8 @@ The table shows the controls of this version.
 | Attack on another sandbox | A separate helper, disk, network namespace and gateway for each sandbox. The gateway refuses the host address of each published port (`builtin:published-port`), also for a stopped sandbox. | None known in the design. |
 | Use of the SSH keys of the host | SSH agent forwarding is off by default. A filter agent on the host shows the guest only the keys that you select, and refuses requests to add, remove or lock keys. By default, each signature waits for your approval. | A program in the sandbox can use an allowed signature to log in to each server that the policy allows. An approval with the scope `sandbox` allows the key until the sandbox stops. With `--ssh-confirm=false`, the guest can sign at any time. The guest supplies the purpose, the user name and the server host key in the approval. |
 | Access to a published port | A published port listens on `127.0.0.1` by default. Only the API and the CLI publish ports, unless `ports.auto_publish` is `on`. The guest agent connects only to the loopback address of the guest. | Other users and programs of the host can connect to a loopback port. On another host address, other computers can connect. Browsers send the cookies of other local services on the same host name to the server in the sandbox. |
-| Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. On Windows, the API is a named pipe that only your user and LocalSystem can open, and the daemon refuses restricted and AppContainer clients (see [The API on Windows](#the-api-on-windows)). The gateway refuses each connection from a sandbox to the TLS listener of the daemon (`builtin:daemon-api`). The daemon also refuses a kit host port (`host-port@1`) to the TLS listener. | Other processes of the same host user can use the API, as with the Docker socket. |
-| Use of the daemon API from another computer | The remote socket and the TLS listener need a token for each request. The TLS listener also needs a client certificate of the daemon CA. A token has a scope (`read`, `run` or `admin`), and a `run` token has more limits. After 20 failed authentications from one source in a minute, the daemon blocks that source for 30 seconds. See [Remote access](#remote-access). | A token with the `admin` scope can do all that the local user can do. A stolen token, or a stolen client bundle, works until it expires or you revoke it. |
+| Use of the daemon API from a guest | The socket is never in a guest. The gateway has no route to it. The daemon checks the peer credentials of each connection. On Windows, the API is a named pipe that only your user and LocalSystem can open, and the daemon refuses restricted and AppContainer clients (see [The API on Windows](#the-api-on-windows)). The gateway refuses each connection from a sandbox to the TLS listener and to the HTTP listener of the daemon (`builtin:daemon-api`). The daemon also refuses a kit host port (`host-port@1`) to these listeners. | Other processes of the same host user can use the API, as with the Docker socket. |
+| Use of the daemon API from another computer | The remote socket, the TLS listener and the HTTP listener need a token for each request. The TLS listener also needs a client certificate of the daemon CA. The HTTP listener is only on a loopback address, and it is off by default. A token has a scope (`read`, `run` or `admin`), and a `run` token has more limits. After 20 failed authentications from one source in a minute, the daemon blocks that source for 30 seconds. See [Remote access](#remote-access). | A token with the `admin` scope can do all that the local user can do. A stolen token, or a stolen client bundle, works until it expires or you revoke it. |
 | A malicious template or kit | Signed base templates. A release of Sandpit pins them by digest, so the registry can give another image only when you ask for a newer build. The daemon makes the agent templates on your computer. It accepts only the packages with the checksums in the Sandpit binaries, runs no program from them, and never pulls an official agent template name. For an [agent version](templates.md#agent-versions) that is not the pinned version, the checksums come from the vendor through HTTPS, and the daemon records them. A kit gets only the permissions that you approve: a create with new permissions waits for a kit approval or needs a grant. The workload of a kit runs with the default capabilities of Docker and a seccomp filter. See [Kits](#kits). | The Sandpit project does not review an agent version that is not the pinned version: with the setting `latest`, new sandboxes get each new version of the vendor. Sandpit checks the signature of a template or a kit only when a rule of the setting `signatures` or of the organisation policy names it (see [Signatures](configuration.md#signatures)). A template or a kit that you choose runs with the rights of a sandbox. The install hooks of a kit have no confinement in the guest. |
 | A malicious MCP server or tool result | The credentials of a remote server stay on the host. A local server runs in a helper sandbox, never on the host. The gateway removes known credential values from the answers, and blocks a secret in tool arguments. Sampling and elicitation are off by default. See [MCP servers](#mcp-servers). | A tool result can hold text that tells the agent to do something (prompt injection). The gateway finds a credential value only in its plain and JSON forms. |
 | A changed or missing organisation policy | A minisign signature, owner checks of the files, a serial and an expiry date. When the bundle is not valid or expired, Sandpit fails closed. See [Organisation policy](#organisation-policy). | A user with administrator rights, or a user who runs a changed Sandpit program. |
@@ -956,7 +956,8 @@ The desktop app is a client of the daemon API. See
 - The app does not keep a secret value after you submit it. Its log does
   not record the arguments or the results of calls.
 - The app connects only to the local daemon of your user. It refuses an
-  `ssh://` or `tcp://` host and the name of a saved host.
+  `ssh://`, `tcp://`, `https://` or `http://` host, and the name of a saved
+  host.
 - The app never gets an API token value, the private key of a TLS client
   or a value from a credential helper.
 - The buttons of an approval stay off for 750 ms. Escape denies. A
@@ -1146,9 +1147,9 @@ Risks that stay:
   and cannot change to the SSH user, so it stops with exit code 1.
 - A kit host port (`host-port@1`) connects the sandbox to a loopback port
   of the host with no gateway. The daemon refuses a TCP host port to the
-  TLS listener of the daemon, with the rule `builtin:daemon-api`. A host
-  port can reach each other service on that loopback port. Read the host
-  ports of a kit approval with care.
+  TLS listener and to the HTTP listener of the daemon, with the rule
+  `builtin:daemon-api`. A host port can reach each other service on that
+  loopback port. Read the host ports of a kit approval with care.
 - A UDP flow of a host port that waits for the daemon when the guest
   agent stops has no audit record.
 - When the Docker Engine of the builder uses the classic image store,
@@ -1166,8 +1167,8 @@ Risks that stay:
 
 ## Remote access
 
-The daemon has three ways in: the local socket, the remote socket and the
-TLS listener. See [Remote daemons](remote.md).
+The daemon has four ways in: the local socket, the remote socket, the TLS
+listener and the HTTP listener. See [Remote daemons](remote.md).
 
 - A local request with no token has the `admin` scope. The local socket
   has mode 0600, and the daemon checks the peer credentials.
@@ -1179,6 +1180,11 @@ TLS listener. See [Remote daemons](remote.md).
   daemon CA and a token for each request. It accepts at most 64
   connections at a time. Failed handshakes go to the log at the debug
   level.
+- The HTTP listener is off by default. It is for a tunnel or a reverse
+  proxy on the same computer. It has no encryption, so the daemon accepts
+  only a loopback address for it, and needs a token for each request. It
+  accepts at most 256 connections at a time. As on the other ways in, the
+  daemon refuses a request that a web page sends.
 - The daemon makes its CA (valid for 10 years) and its server certificate
   (valid for 365 days). It makes a new server certificate when less than
   30 days are left.
@@ -1193,13 +1199,24 @@ TLS listener. See [Remote daemons](remote.md).
   and it can publish a port only on a loopback address.
 - After 20 failed authentications from one source in a minute, the daemon
   blocks that source for 30 seconds and sends the alert `auth-blocked`.
-  The local socket has no limit.
-- The gateway refuses each connection from a sandbox to the TLS listener,
-  with the rule `builtin:daemon-api`. No rule can allow it. The daemon
-  also refuses a kit host port (`host-port@1`) to the TLS listener, with
-  the same rule. No kit approval can allow it.
-- The client keeps the tokens and the client bundles of the saved hosts in
-  the keychain of the user. `hosts.yaml` holds no token or private key.
+  The local socket has no limit. The HTTP listener is one source, because
+  all its clients can come through one tunnel. A block there refuses only
+  the requests with no valid token, so that one client cannot lock out the
+  others. The secret of a token has 256 random bits, so a client cannot
+  guess it.
+- The gateway refuses each connection from a sandbox to the TLS listener
+  and to the HTTP listener, with the rule `builtin:daemon-api`. No rule can
+  allow it. The daemon also refuses a kit host port (`host-port@1`) to
+  these listeners, with the same rule. No kit approval can allow it.
+- A sandbox cannot publish a port on the address of the TLS listener or of
+  the HTTP listener, also when the listener does not run. So a program in a
+  sandbox cannot take the place of the daemon and get the tokens.
+- The client keeps the tokens, the client bundles and the values of the
+  extra headers of the saved hosts in the keychain of the user.
+  `hosts.yaml` holds no token, private key or header value.
+- The client sends the token and the extra headers of an `https://` or an
+  `http://` host only to that host. It does not follow a redirect. It
+  refuses `http://` for another computer.
 - A remote client cannot change the settings that name a program or a file of
   the host, or that open the host to other computers, also not with the
   `admin` scope. See
@@ -1210,6 +1227,18 @@ Risks that stay:
 - A token with the `admin` scope can do almost all that the local user can
   do. For example, it can make a sandbox with a folder of the daemon user.
   A stolen token or client bundle works until it expires or you revoke it.
+- The server in front of the HTTP listener, for example Cloudflare, can
+  read the token and the data of each request, and can use the token. Each
+  person who controls that server can do the same.
+- The `builtin:daemon-api` rule does not cover the address of the tunnel or
+  the reverse proxy in front of the HTTP listener. When the policy allows
+  this address, a sandbox can send requests to that server. Then only the
+  login of the server and the token of the daemon stop them. To refuse the
+  address for all sandboxes, add a deny rule for it.
+- Each program on the computer of the daemon can connect to the HTTP
+  listener. While the daemon does not run, another program can take the
+  port, and then it gets the tokens that the clients send. The local
+  socket, the remote socket and the TLS listener do not have this risk.
 - The `builtin:daemon-api` rule covers the loopback addresses, the
   unspecified address and the addresses of the host interfaces. It does
   not cover a public address that a router forwards to the listener
@@ -1637,7 +1666,7 @@ cannot pass because there was nothing to find:
 | Check | What the sandbox tries | What proves the result |
 | --- | --- | --- |
 | `host-files` | It reads a file next to its workspace: with the path of the host, with `..`, through symbolic links in the workspace and through `/proc`. It also looks for the text of the file, and for a text of the other sandbox, in all its files. | The file has a random text, and the text is not in the sandbox. The sandbox can read its own workspace. |
-| `daemon-api` | It looks for the socket, the settings and the secrets of the daemon. When the TLS listener of the daemon is on, it connects to the listener. | The files are not in the sandbox. The policy log has the refusal of the listener (`builtin:daemon-api`), although a rule allows the port. |
+| `daemon-api` | It looks for the socket, the settings and the secrets of the daemon. When the TLS listener or the HTTP listener of the daemon is on, it connects to the listener. | The files are not in the sandbox. The policy log has the refusal of each listener (`builtin:daemon-api`), although a rule allows the port. |
 | `host-loopback` | It connects to a server on `127.0.0.1` of your computer, with no rule for the server: through `host.sandpit.internal`, the addresses of the sandbox network, and the proxy. | Doctor can connect to the server, the sandbox does not get its random text, and the policy log has the refusal. |
 | `metadata` | It asks `169.254.169.254`, the metadata address of a cloud, for data, with the proxy and without it. | The policy log has the refusal. |
 | `blocked-hosts` | It looks up a name and connects to an address that a deny rule blocks. | The policy log has the refusal of the name and of the address. The result also tells if your policy allows a host with no rule. |
@@ -1717,7 +1746,8 @@ limits:
   credential helper or the credential of an event sink.
 - A local MCP server reads or changes the files of the host.
 - The agent uses a credential more often than its rate limit allows.
-- The agent sends requests to the TLS listener of the daemon.
+- The agent connects to the TLS listener or to the HTTP listener of the
+  daemon.
 - A client on another computer uses the API with no token, or with a
   token that has too small a scope.
 - A user without administrator rights changes or removes a rule of the
@@ -1842,8 +1872,8 @@ limits:
   confinement of the workload. See [Kits](#kits).
 - **Kit host ports.** A host port of `host-port@1` does not go through the
   gateway. It can reach a service on a loopback port of the host. The
-  daemon refuses only the TLS listener of the daemon and the published
-  ports of sandboxes. See [Kits](#kits).
+  daemon refuses only its own TLS listener and HTTP listener, and the
+  published ports of sandboxes. See [Kits](#kits).
 - **A user with administrator rights.** Such a user can change or remove
   the organisation policy. See [Organisation policy](#organisation-policy).
 - **Data in event sinks.** The receiver of a sink sees the names of the
