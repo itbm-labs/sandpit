@@ -11,6 +11,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/review"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // waitUpper waits until the sandbox has the content want in the file p. An
@@ -333,6 +334,7 @@ func TestHostSyncKnown(t *testing.T) {
 	h.note("b", k, time.Hour)
 	h.note("c", k, time.Nanosecond)
 	time.Sleep(time.Millisecond)
+	waittest.Later(t)
 	if !h.known("a", k) || !h.known("b", k) || h.known("c", k) || h.known("d", k) {
 		t.Errorf("the records %+v", h.seen)
 	}

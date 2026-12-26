@@ -1076,3 +1076,22 @@ func TestAgentVersion(t *testing.T) {
 		t.Errorf("no labels: %q", got)
 	}
 }
+
+// TestStamp checks that the last record is the newest one, also when the clock
+// did not go on, or went back a little.
+func TestStamp(t *testing.T) {
+	now := time.Now().UTC()
+	at := func(d time.Duration) *record { return &record{Template: Template{PulledAt: now.Add(d)}} }
+	a, b, future := at(300*time.Millisecond), at(100*time.Millisecond), at(time.Hour)
+	s := &store{recs: map[string]*record{"a": a, "b": b, "future": future}}
+	r := at(0)
+	s.stampLocked(r)
+	if !r.PulledAt.After(a.PulledAt) || r.PulledAt.Sub(a.PulledAt) > time.Minute {
+		t.Errorf("the new record has the time %v, and the newest one %v", r.PulledAt, a.PulledAt)
+	}
+	old := a.PulledAt
+	s.stampLocked(a)
+	if !a.PulledAt.After(old) || a.PulledAt.Sub(old) > time.Minute {
+		t.Errorf("the new time of a record is %v, and the old one %v", a.PulledAt, old)
+	}
+}

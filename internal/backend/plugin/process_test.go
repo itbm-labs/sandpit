@@ -1001,15 +1001,22 @@ func TestPluginLog(t *testing.T) {
 	if s := d.Snapshot(); s.State != StateFailed {
 		t.Fatalf("Snapshot = %+v", s)
 	}
-	b, err := os.ReadFile(filepath.Join(e.sock, "fake.log"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), "the exit mode stops the plug-in  [31mnow") || strings.ContainsRune(string(b), 0x1b) {
+	// The driver copies the standard error in the background, so the text
+	// can come after the failed state.
+	const line = "the exit mode stops the plug-in"
+	var b []byte
+	waitFor(t, "the plug-in log has the whole line", func() bool {
+		var err error
+		if b, err = os.ReadFile(filepath.Join(e.sock, "fake.log")); err != nil {
+			t.Fatal(err)
+		}
+		return strings.Contains(string(b), line) && strings.HasSuffix(string(b), "\n")
+	})
+	waitFor(t, "the daemon log has the line of the plug-in", func() bool {
+		return strings.Contains(e.log.String(), line)
+	})
+	if !strings.Contains(string(b), line+"  [31mnow") || strings.ContainsRune(string(b), 0x1b) {
 		t.Fatalf("plug-in log = %q", b)
-	}
-	if !strings.Contains(e.log.String(), "the exit mode stops the plug-in") {
-		t.Fatalf("the daemon log has no line of the plug-in: %s", e.log.String())
 	}
 }
 

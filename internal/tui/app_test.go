@@ -245,6 +245,9 @@ func TestUnreachable(t *testing.T) {
 	h.addThree()
 	h.start()
 	h.waitReady()
+	// The banner shows the last error only: no list of the approvals fails
+	// after the list of the sandboxes.
+	h.waitFor("the end of the list of the approvals", func(m *model) bool { return !approvalsTabOf(m).listing })
 	h.srv.Close()
 	h.waitText("reconnecting")
 	h.tm.Send(tickMsg{})

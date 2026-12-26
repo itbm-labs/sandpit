@@ -64,7 +64,9 @@ Sandboxes and workspaces:
   [Checkpoints and forks](docs/checkpoints.md).
 - `sandpit task`, which runs one prompt in more than one sandbox and compares
   the results, and `sandpit pr`, which opens a pull request with the work of a
-  sandbox. In the desktop app, you can run a task again with the same values. See
+  sandbox. When the branch has newer work than the saved result of a task,
+  `sandpit pr` does not publish it as the result: it stops and pushes nothing.
+  In the desktop app, you can run a task again with the same values. See
   [Parallel agents and pull requests](docs/parallel-agents.md).
 - Package caches with `--cache`, which sandboxes of the same project share.
   `sandpit cache` lists and removes them. See
@@ -109,6 +111,8 @@ Sandboxes and workspaces:
 - Saved templates and kits. Mixin kits also work on a built-in agent and on an
   agent file: `sandpit run claude --kit REF`. A kit can come from a commit of
   a Git repository, and `sandpit kit push` pushes and signs a kit.
+  When a hook of a kit fails, the error gives its phase, its number, its exit
+  code and the command that shows its log lines.
 - Skills for the agents of all sandboxes, or of one project: `sandpit skill
   add`. See [Skills](docs/skills.md).
 - A build cache for `sandpit template build` and `sandpit kit build`, and
@@ -129,6 +133,8 @@ Network and credentials:
   secrets, with rate limits. The sandbox sees only placeholders.
 - OAuth logins for Claude Code, Codex and Gemini CLI, with the tokens on
   the host.
+- A warning of `sandpit secret set` and `sandpit secret login` when the daemon
+  keeps the secrets in a file that is not encrypted.
 - SSH agent forwarding with an approval for each signature.
 - Credential helpers for 1Password, HashiCorp Vault, AWS, Google Cloud and
   Azure. The helper `exec` gets a secret from a command of your settings.
@@ -154,8 +160,8 @@ Clients and administration:
 - In the desktop app: the screens **Tasks**, **Usage** and **History**, and the
   tabs **Checkpoints** and **Logs** of a sandbox. The app also undoes an apply,
   opens pull requests, and gives a new sandbox package caches. Its tables
-  show the long names of sandboxes and secrets in full. See
-  [The desktop app](docs/desktop.md).
+  show the long names of sandboxes and secrets, and the paths of plug-ins, in
+  full. See [The desktop app](docs/desktop.md).
 - `sandpit system profile`, which records a profile of the daemon for a bug
   report.
 - The REST API, with an OpenAPI file and SDKs for Go, TypeScript and

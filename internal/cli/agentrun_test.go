@@ -220,7 +220,9 @@ func TestRunStopped(t *testing.T) {
 		h.srv.ExecFunc = func(x *clienttest.ExecIO) int {
 			h.srv.SetState("claude-app", tc.state)
 			if tc.drop {
+				// The daemon does not know yet that the agent ended.
 				x.Drop()
+				<-x.Ctx.Done()
 			}
 			return 143
 		}
@@ -229,12 +231,13 @@ func TestRunStopped(t *testing.T) {
 			t.Errorf("%+v: stderr %q", tc, h.errs())
 		}
 	}
-	// The sandbox is gone, or the CLI lost only the session.
+	// The CLI lost only the session.
 	h := runBox(t, api.Sandbox{})
 	h.term.isTerm = true
-	h.srv.ExecFunc = func(x *clienttest.ExecIO) int { x.Drop(); return 0 }
+	h.srv.ExecFunc = func(x *clienttest.ExecIO) int { x.Drop(); <-x.Ctx.Done(); return 0 }
 	h.mustRun(125, "run", "claude")
-	if strings.Contains(h.errs(), "still runs") || strings.Contains(h.errs(), "was stopped") {
+	if !strings.Contains(h.errs(), "the connection to the session closed, but the agent still runs in sandbox claude-app") ||
+		strings.Contains(h.errs(), "The agent ended") || strings.Contains(h.errs(), "was stopped") {
 		t.Errorf("stderr %q", h.errs())
 	}
 }

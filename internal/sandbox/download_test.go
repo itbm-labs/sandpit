@@ -8,6 +8,7 @@ import (
 
 	"github.com/itbm-labs/sandpit/internal/events"
 	"github.com/itbm-labs/sandpit/internal/templates"
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // A user can cancel a template pull that waits for the registry.
@@ -72,18 +73,10 @@ func TestOperationDownload(t *testing.T) {
 	if o, err := te.m.Operation(op.ID); err != nil || o.Download != nil {
 		t.Errorf("the ended operation %+v, %v", o, err)
 	}
-	// The events: pending, running and succeeded.
-	n := 0
-	for {
-		select {
-		case <-ch:
-			n++
-			continue
-		case <-time.After(100 * time.Millisecond):
-		}
-		break
-	}
-	if n != 3 {
+	// The events: pending, running and succeeded. The last one comes after the
+	// list of the operations has the end.
+	eventually(t, "the events of the operation", func() bool { return len(ch) >= 3 })
+	if n := len(waittest.Drain(ch, 100*time.Millisecond)); n != 3 {
 		t.Errorf("%d operation events, want 3", n)
 	}
 

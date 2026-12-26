@@ -42,6 +42,14 @@ type fakeBoxes struct {
 	next int
 	// stopping runs at the start of each stop of a sandbox.
 	stopping func(key string)
+	// hold is the function of SetCloneHold.
+	hold func(sb *sandbox.Sandbox) string
+}
+
+func (f *fakeBoxes) SetCloneHold(hold func(sb *sandbox.Sandbox) string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.hold = hold
 }
 
 type fakeExec struct {
@@ -471,6 +479,60 @@ func TestTaskAgentHint(t *testing.T) {
 		if err := sp.check(bg, newBoxes()); !errors.As(err, &e) || e.Hint != hint {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// TestTaskHold checks that the commits of an attempt stay out of the
+// repository until the last attempt of its task ended.
+func TestTaskHold(t *testing.T) {
+	f := newBoxes()
+	// The first attempt ends at once, and the second one waits.
+	f.code = func(_ []string, name string) (int, bool) { return 0, name != "hold-2" }
+	var mu sync.Mutex
+	atStop := map[string]string{}
+	f.stopping = func(key string) {
+		f.mu.Lock()
+		hold, sb := f.hold, f.byID(key)
+		f.mu.Unlock()
+		why := hold(sb)
+		mu.Lock()
+		defer mu.Unlock()
+		atStop[sb.Name] = why
+	}
+	s := newService(t, f, t.TempDir(), 2)
+	task, err := s.Create(bg, Spec{Prompt: "x", Name: "hold", Agents: []string{"claude"}, Count: 2, Sandbox: SandboxSpec{Workspace: testRepo(t)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, s, "hold", func(t *Task) bool { return t.Attempts[0].State.Final() && t.Attempts[1].State == StateRunning })
+	first, err := f.Lookup("hold-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "The task keeps the result. See it with: sandpit task ls hold"
+	if why := s.hold(first); !strings.HasSuffix(why, want) {
+		t.Errorf("while an attempt runs: %q", why)
+	}
+	for name, sb := range map[string]*sandbox.Sandbox{"no task": {}, "another task": {Labels: map[string]string{LabelTask: "0123456789ab"}}} {
+		if why := s.hold(sb); why != "" {
+			t.Errorf("a sandbox of %s: %q", name, why)
+		}
+	}
+	f.mu.Lock()
+	for id, x := range f.execs {
+		if strings.HasPrefix(id, "id-hold-2.") && x.code == nil {
+			x.end <- 0
+		}
+	}
+	f.mu.Unlock()
+	waitFor(t, s, task.ID, ended)
+	mu.Lock()
+	defer mu.Unlock()
+	if len(atStop) != 2 || !strings.HasSuffix(atStop["hold-1"], want) || !strings.HasSuffix(atStop["hold-2"], want) {
+		t.Errorf("at the stops: %q", atStop)
+	}
+	if why := s.hold(first); why != "" {
+		t.Errorf("after the end of the task: %q", why)
 	}
 }
 

@@ -258,7 +258,7 @@ func (s *store) pullDigest(ctx context.Context, src source, img v1.Image, h v1.H
 		for _, n := range src.names() {
 			dangling = append(dangling, s.addRefLocked(r, n)...)
 		}
-		r.PulledAt = time.Now().UTC()
+		s.stampLocked(r)
 		err := s.saveLocked()
 		t := r.clone()
 		s.mu.Unlock()

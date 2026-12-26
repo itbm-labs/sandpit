@@ -649,9 +649,35 @@ func TestGitGuardHooksFolderNotReadable(t *testing.T) {
 		}
 		t.Fatalf("%s: cannot lock the folder with the hook", l.name)
 	}
+	// moveEvil calls lockEvil until the guard moves the folder away. On
+	// Windows, a removal of the hook that started before the lock can end
+	// after it. The guard then finds no evil hook, and it leaves a folder
+	// that it can read.
+	removed := hookAlert("pre-commit", "removed")
+	moveEvil := func(l folderLock) (alerts []Alert) {
+		t.Helper()
+		for range 20 {
+			before := len(quarantined(t, gd))
+			lockEvil(l)
+			for {
+				got := log.wait(t, func(a Alert) bool { return movedAlertMatch(a) || removed(a) })
+				alerts = append(alerts, got...)
+				if slices.ContainsFunc(got, movedAlertMatch) {
+					return alerts
+				}
+				_, evilErr := os.Lstat(evil)
+				_, readErr := os.ReadDir(hooks)
+				if os.IsNotExist(evilErr) && readErr == nil && len(quarantined(t, gd)) == before {
+					break
+				}
+			}
+			unlockFolder(hooks)
+		}
+		t.Fatalf("%s: the guard always removed the hook before the lock", l.name)
+		return nil
+	}
 	for i, l := range []folderLock{lockRead, lockWrite} {
-		lockEvil(l)
-		alerts := log.wait(t, movedAlertMatch)
+		alerts := moveEvil(l)
 		for _, a := range alerts {
 			if a.Details["action"] == "failed" {
 				t.Fatalf("%s: failed alert: %+v", l.name, a)

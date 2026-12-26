@@ -24,8 +24,6 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 	"github.com/google/go-containerregistry/pkg/v1/types"
-
-	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // deriveRegistry is a registry that a test can stop. It counts the
@@ -244,8 +242,6 @@ func TestDeriveRefresh(t *testing.T) {
 	}
 
 	// The same base: the template is up to date.
-	// The clock of Windows can stand still for 16 ms.
-	waittest.Until(t, "a later time", func() bool { return time.Now().After(old.PulledAt) })
 	o.Refresh = true
 	same, err := s.Derive(t.Context(), o, nil)
 	if err != nil || same.Digest != old.Digest || !same.PulledAt.After(old.PulledAt) {

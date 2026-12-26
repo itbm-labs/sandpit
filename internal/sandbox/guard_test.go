@@ -60,9 +60,12 @@ func TestGuardRestoreHook(t *testing.T) {
 	if !a.Restorable || a.Command != "sandpit guard restore "+a.ID || !strings.HasPrefix(a.Copy, te.paths.GuardDir()) || readText(t, a.Copy) != ownHook {
 		t.Fatalf("alert %+v", a)
 	}
-	if as := alertsOf(ch, 300*time.Millisecond); !hasAlert(as, events.AlertGitHookRestored, a.Copy) || !hasAlert(as, events.AlertGitHookRestored, a.Command) {
-		t.Fatalf("the event does not name the copy and the command: %+v", as)
-	}
+	// The guard sends the event after it removes the file.
+	var as []events.Alert
+	eventually(t, "the event with the copy and the command", func() bool {
+		as = append(as, alertsOf(ch, 0)...)
+		return hasAlert(as, events.AlertGitHookRestored, a.Copy) && hasAlert(as, events.AlertGitHookRestored, a.Command)
+	})
 	if g := te.get(sb.ID).Guard; g == nil || g.Open != 1 || len(g.Alerts) != 1 || g.Alerts[0].ID != a.ID {
 		t.Fatalf("the sandbox has %+v", g)
 	}

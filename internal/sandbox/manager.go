@@ -274,6 +274,8 @@ type manager struct {
 	// not wait for the lock file of a config file, so two changes of one
 	// repository at the same time could fail.
 	repoMu sync.Mutex
+	// cloneHold is the function of SetCloneHold, or nil. m.mu guards it.
+	cloneHold func(sb *Sandbox) string
 
 	// guards keeps the alerts of the workspace guards (guard.go). guardMu
 	// serialises the restores, and baselineMu the changes of the baseline

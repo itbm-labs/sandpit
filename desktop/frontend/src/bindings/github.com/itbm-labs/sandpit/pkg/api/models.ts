@@ -860,7 +860,7 @@ export interface CloneInfo {
     "head"?: string | null;
 
     /**
-     * Note Why the last check of the clone, or the last automatic fetch of its commits, did not work.
+     * Note Why the last check of the clone, or the last automatic fetch of its commits, did not work, or why there was no fetch.
      */
     "note"?: string | null;
 

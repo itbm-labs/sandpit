@@ -18,6 +18,7 @@ func TestReattachRestoresModes(t *testing.T) {
 	const id = "00000000000a"
 	script := `printf '\033[?1049h\033[?1000h\033[?1006h\033[?25l\033[>1u'
 trap 'printf "drawn %s." "$(stty size)"' WINCH
+read -r go
 i=0; while [ $i -lt 5000 ]; do printf '%0100d\r\n' $i; i=$((i+1)); done
 printf 'filled.'
 while :; do sleep 0.02; done`
@@ -25,7 +26,7 @@ while :; do sleep 0.02; done`
 	if err != nil || !resp.OK {
 		t.Fatalf("start: %+v, %v", resp, err)
 	}
-	read := func(end string) string {
+	read := func(input, end string) string {
 		t.Helper()
 		st, _, err := g.client.Stream(guestproto.Request{Op: guestproto.OpExecAttach, ExecID: id})
 		if err != nil {
@@ -34,6 +35,9 @@ while :; do sleep 0.02; done`
 		defer st.Close()
 		_ = st.SetDeadline(time.Now().Add(60 * time.Second))
 		if err := guestproto.WriteTyped(st, guestproto.FrameResize, []byte(`{"rows":30,"cols":90}`)); err != nil {
+			t.Fatal(err)
+		}
+		if err := guestproto.WriteTyped(st, guestproto.FrameStdin, []byte(input)); err != nil {
 			t.Fatal(err)
 		}
 		var out strings.Builder
@@ -48,10 +52,12 @@ while :; do sleep 0.02; done`
 		}
 		return out.String()
 	}
-	if out := read("filled."); strings.Contains(out, "drawn") {
+	// The program fills the ring only after the first client gave its size:
+	// before, no output is lost.
+	if out := read("\n", "filled."); strings.Contains(out, "drawn") {
 		t.Errorf("a client with the same size made the program draw, but no output was lost: %q", tail(out, 200))
 	}
-	out := read("drawn 30 90.")
+	out := read("", "drawn 30 90.")
 	const modes = "\x1b[>1u" // on the alternate screen
 	if want := "\x1b[?1049h" + modes + "\x1b[?1000h\x1b[?1006h\x1b[?25l"; !strings.HasPrefix(out, want) {
 		t.Errorf("the second attach starts with %q, want %q", out[:min(len(out), 100)], want)

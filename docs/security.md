@@ -303,6 +303,9 @@ disk.
   each object with the rules of `git fsck`, and writes only
   `refs/remotes/sandpit-<name>/*`. To turn this off, set
   [`clone.auto_fetch`](configuration.md#keys) to `false`.
+- Each other sandbox of the same repository can read the commits that are in the
+  host repository. For the attempts of a task, the daemon does not get the
+  commits while the task runs.
 - You can also get the commits with `git fetch sandpit-<name>` on the
   host. The Git remote helper `git-remote-sandpit` runs on the host and
   connects only to `git upload-pack` in the sandbox. A push to the sandbox

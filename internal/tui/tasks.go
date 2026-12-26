@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -589,6 +590,13 @@ func (v *taskView) askPick(task api.Task, at api.TaskAttempt) {
 			b, err := c.PickTaskAttempt(ctx, task.Id, at.Number, "")
 			if err != nil {
 				return "", err
+			}
+			// The daemon can keep a branch that has newer work, and then tells
+			// it in a warning that the result does not have.
+			for _, w := range b.Work.Warnings {
+				if !slices.Contains(at.Result.Work.Warnings, w) {
+					return termtext.OneLine(w, maxText), nil
+				}
 			}
 			return "The branch " + termtext.OneLine(b.Branch, maxText) + " has the result of " + name + ".", nil
 		}),

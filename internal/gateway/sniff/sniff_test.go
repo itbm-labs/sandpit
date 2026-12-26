@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/waittest"
 )
 
 // clientHello returns the first flight of a crypto/tls client for the
@@ -356,7 +358,7 @@ func TestSniffServerFirst(t *testing.T) {
 	if got.Protocol != Unknown {
 		t.Fatalf("Sniff = %+v", got)
 	}
-	if d := time.Since(start); d < 100*time.Millisecond || d > 20*time.Second {
+	if d := time.Since(start); d < 100*time.Millisecond-waittest.ClockStep || d > 20*time.Second {
 		t.Fatalf("Sniff took %v", d)
 	}
 	go func() { _, _ = c1.Write([]byte("hello")) }()

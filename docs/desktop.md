@@ -188,9 +188,10 @@ control them until the daemon runs again.
 
 The bar on the left side of the window opens the screens. The bottom of the
 bar shows the state and the version of the daemon. In a window narrower
-than 1000 pixels, the bar shows only the icons of the screens. The tables
-then leave out the columns with the least value, and keep the buttons of
-each row in view. A long name of a sandbox or a secret goes on more lines.
+than 1000 pixels, the bar shows only the icons of the screens. A table with
+little room leaves out the columns with the least value, and keeps the
+buttons of each row in view. To see all columns, make the window wider. A
+long name of a sandbox or a secret goes on more lines.
 
 The app has a light and a dark theme, and follows the theme of your
 desktop. To select a theme, open **Settings** > **App**.
@@ -1033,8 +1034,9 @@ the organisation policy can add more. See [event-sinks.md](event-sinks.md).
 
 Each row shows the name, the type, the protocol and the format of a sink,
 its state and the last error, the counts of the events, and the time of
-the last delivery. A sink of the organisation policy has the mark
-**Organisation**. You cannot change or remove it in the settings.
+the last delivery. The column with this time shows only in a window that is
+wider than the default window. A sink of the organisation policy has the
+mark **Organisation**. You cannot change or remove it in the settings.
 
 The app cannot add or change a sink. Change the setting `event_sinks` in
 the configuration file of the daemon.
@@ -1074,8 +1076,10 @@ sandboxes. See [plugins.md](plugins.md).
 
 Each row shows the backend name of a plug-in, its state and its error,
 the path and the SHA-256 sum of its program, and its capabilities. The
-command [`sandpit system plugins`](cli.md#sandpit-system-plugins) shows
-the same list.
+column with the sum shows only in a window that is wider than the default
+window. The command
+[`sandpit system plugins`](cli.md#sandpit-system-plugins) shows the same
+list.
 
 The list is read-only. The setting `drivers.plugins` of the daemon adds a
 plug-in with the SHA-256 sum of its program. The daemon starts the

@@ -26,6 +26,19 @@ import (
 // counts when a test fails: a busy host can stop a process for seconds.
 const Limit = 30 * time.Second
 
+// ClockStep is the longest step of the clock of Windows. There, a time that
+// a test measures can be shorter by this than the time that passed, and two
+// events with less time between them can have the same time.
+const ClockStep = 16 * time.Millisecond
+
+// Later waits until time.Now gives a later time than at the call. Use it
+// between two events when the test needs that they have different times.
+func Later(t testing.TB) {
+	t.Helper()
+	start := time.Now()
+	Until(t, "a later time", func() bool { return time.Now().After(start) })
+}
+
 // Until waits until cond is true. The test fails after Limit, and the
 // message names what.
 func Until(t testing.TB, what string, cond func() bool) {

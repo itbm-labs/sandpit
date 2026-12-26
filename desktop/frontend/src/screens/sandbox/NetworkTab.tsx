@@ -279,7 +279,7 @@ export function NetworkTab({ sandbox }: NetworkTabProps) {
                     </span>
                   </td>
                   <td>
-                    <span className="cell-clip narrow mono">
+                    <span className="cell-clip mono">
                       <Untrusted value={r.rule_id} max={Limits.short} />
                     </span>
                   </td>

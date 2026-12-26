@@ -394,7 +394,7 @@ func TestSessionLimit(t *testing.T) {
 	}
 	s := h.broker.sandbox(h.sb)
 	s.b.opts.sessionGrace = time.Millisecond
-	time.Sleep(5 * time.Millisecond)
+	time.Sleep(5*time.Millisecond + waittest.ClockStep)
 	resp, _ = h.rawPost(c, "/mcp", "", initBody, nil)
 	if resp.StatusCode != http.StatusOK || !validSessionID(resp.Header.Get(sessionHeader)) {
 		t.Fatalf("session after the grace time: status %d", resp.StatusCode)

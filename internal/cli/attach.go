@@ -314,12 +314,6 @@ func lostSession(c *client.Client, x *api.Exec, o attachOpts) error {
 				msg:  fmt.Sprintf("the connection to the session closed before all the output came; %s exited with code %d", what, *ex.ExitCode),
 				hint: "The output can be incomplete. If an older version of Sandpit started the sandbox, stop it and start it again: the old version drops a slow reader.",
 			}
-		case err == nil && ex.Running:
-			hint := "To see its processes, run: sandpit exec " + name + " -- ps"
-			if o.agent {
-				hint = "Attach again with: sandpit attach " + name
-			}
-			return &sandpitError{msg: fmt.Sprintf("the connection to the session closed, but %s still runs in sandbox %s", what, name), hint: hint}
 		}
 		sb, serr := c.GetSandbox(ctx, x.SandboxId)
 		switch {
@@ -332,6 +326,14 @@ func lostSession(c *client.Client, x *api.Exec, o attachOpts) error {
 				return &sandpitError{msg: msg + ": " + e}
 			}
 			return &sandpitError{msg: msg, hint: "Start it again with: sandpit start " + name}
+		case err == nil && ex.Running && !(serr == nil && sb.State == api.SandboxStateStopping):
+			// The daemon can see the stop of a sandbox before the end of
+			// its commands, so the state of the sandbox comes first.
+			hint := "To see its processes, run: sandpit exec " + name + " -- ps"
+			if o.agent {
+				hint = "Attach again with: sandpit attach " + name
+			}
+			return &sandpitError{msg: fmt.Sprintf("the connection to the session closed, but %s still runs in sandbox %s", what, name), hint: hint}
 		}
 		select {
 		case <-ctx.Done():

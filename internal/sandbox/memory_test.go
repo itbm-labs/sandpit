@@ -18,6 +18,8 @@ import (
 // reports for a running sandbox, and only a value that can be real.
 func TestGetMemoryUsage(t *testing.T) {
 	te := newTestEnv(t)
+	// The disk check also asks the helper.
+	te.mi.diskInterval = time.Hour
 	var calls atomic.Int32
 	var answer atomic.Pointer[helperproto.ControlResponse]
 	te.drv.mu.Lock()

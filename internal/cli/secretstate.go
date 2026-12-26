@@ -83,6 +83,18 @@ func (a *app) plainStoreWarning(s *api.Secret) {
 	a.warnf("the secret file of the daemon is not encrypted. Protect the home folder of the user, and do not put it in backups that other people can read. To see how to use a keychain or an encrypted file, run: %s", a.sandpitCmd("doctor"))
 }
 
+// loginStoreWarning gives the warning of plainStoreWarning after a login. The
+// operation of a login does not name the store, so this asks the daemon. The
+// login is complete already, so an error gives no warning.
+func (a *app) loginStoreWarning(ctx context.Context, c *client.Client) {
+	if a.plainStoreTold {
+		return
+	}
+	if info, err := c.SystemInfo(ctx); err == nil {
+		a.plainStoreWarning(&api.Secret{Store: &info.SecretStore})
+	}
+}
+
 // secretDone prints a secret that the CLI set, and the warnings of the
 // daemon for its value. With verify, it asks the service if it accepts the
 // value.

@@ -250,6 +250,7 @@ func FuzzMergeAgentFileDefaults(f *testing.F) {
 	f.Add([]byte(`{"a":{"b":null,"c":{}}}`), add, "new")
 	f.Add([]byte(`{"a":{"b":1,"b":2}}`), add, "")
 	f.Add([]byte(``), []byte(`{"k":[[1],[1]]}`), "")
+	f.Add([]byte(``), []byte(`{"0":{"":[],"":true}}`), "")
 	f.Add([]byte("{\"\\u0000\":[1e999,-0]}"), []byte(`{"\u0000":[1e999,0]}`), "x")
 	f.Fuzz(func(t *testing.T, old, add []byte, owned string) {
 		merge := map[string]json.RawMessage{}
