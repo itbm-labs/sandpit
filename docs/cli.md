@@ -56,7 +56,7 @@ setting `detach_keys` and the flag `--detach-keys` change these keys.
 | Option | Description |
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
-| `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, https://host[:port], http://127.0.0.1:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
+| `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, `https://host[:port]`, `http://127.0.0.1:port`, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
 | `--json` | Print JSON (the same as --format json). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
@@ -332,7 +332,7 @@ Options:
 | `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
-| `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
+| `--base-url STRING` | URL of the model server, for example `http://localhost:11434` (default the usual address of the provider). |
 | `--cache STRING` | Share the download cache of a package manager with the other sandboxes of the project: npm, pip, uv, go, cargo, maven or gradle (repeatable; see sandpit cache). |
 | `--cache-scope STRING` | Sandboxes that share the caches of --cache: project (default) or all; with all, a sandbox of one project can change the packages of another project. |
 | `--context-window N` | Context window of the model in tokens (default from the model server). |
@@ -859,7 +859,7 @@ Options:
 | `--allow-sensitive-folders` | Accept a workspace or a mount that is your home folder, that holds it, or that has keys or logins, for example ~/.ssh; a folder that holds a Sandpit folder is never accepted. |
 | `--ask` | Keep the permission prompts of the agent in its session (default from the setting agent_ask); --ask=false turns them off. |
 | `--backend STRING` | Backend: auto, gvisor, libkrun, vz, openvmm, microvm or the name of a driver plug-in (default from the settings). |
-| `--base-url STRING` | URL of the model server, for example http://localhost:11434 (default the usual address of the provider). |
+| `--base-url STRING` | URL of the model server, for example `http://localhost:11434` (default the usual address of the provider). |
 | `--cache STRING` | Share the download cache of a package manager with the other sandboxes of the project: npm, pip, uv, go, cargo, maven or gradle (repeatable; see sandpit cache). |
 | `--cache-scope STRING` | Sandboxes that share the caches of --cache: project (default) or all; with all, a sandbox of one project can change the packages of another project. |
 | `--context-window N` | Context window of the model in tokens (default from the model server). |

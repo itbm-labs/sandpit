@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -144,9 +145,16 @@ func writeFlags(w *bufio.Writer, fs *pflag.FlagSet) {
 			return
 		}
 		name, desc := flagHelp(f)
+		desc = helpURL.ReplaceAllString(desc, "$1`$2`")
 		fmt.Fprintf(w, "| `%s` | %s |\n", name, strings.ReplaceAll(desc, "|", `\|`))
 	})
 }
+
+// helpURL finds the URLs in the description of an option that are not in
+// backticks. They are forms and examples, such as https://host[:port].
+// Markdown makes a link of a URL that is not in backticks, and such a link
+// goes nowhere.
+var helpURL = regexp.MustCompile("(^|[^`])(https?://[^\\s`,;)]*[^\\s`,;).])")
 
 // flagHelp returns the name of an option with its value, for example
 // "-o, --output STRING", and its description.
