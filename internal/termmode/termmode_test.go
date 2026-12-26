@@ -125,6 +125,7 @@ func FuzzTracker(f *testing.F) {
 	f.Add([]byte("\x1b]8;;http://x\x07\x1b[=5;2u\x1b[<3u\x1b[?1049l\x1b[4h\x1b=\x0e"), uint64(2))
 	f.Add([]byte("\x1bP1$r\x1b\\\x1b]9;4;1\x1b\\\u009b?25l\x1b[22;0;0t\x1b[!p\x1bc"), uint64(3))
 	f.Add([]byte("\x1b[?2004h\x1b[?1\x1b]0;a\x18\x1b[>4;2m\x1b[5 q\xc2"), uint64(4))
+	f.Add([]byte("\u009b\xc2\x02\x9c"), uint64(5))
 	f.Fuzz(func(t *testing.T, out []byte, seed uint64) {
 		whole := &Tracker{}
 		if n, err := whole.Write(out); n != len(out) || err != nil {

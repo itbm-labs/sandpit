@@ -214,7 +214,14 @@ func (t *Tracker) feed(b byte) {
 			t.feedOne(b - 0x40)
 			return
 		}
-		t.feedOne(0xc2)
+		if b >= 0x80 && b < 0xc0 {
+			t.feedOne(0xc2)
+		} else {
+			// The character has no second byte. 0xFF is also not valid, and
+			// it cannot make a control character with a later byte when
+			// Restore repeats the sequence without the bytes between them.
+			t.feedOne(0xff)
+		}
 	}
 	if b == 0xc2 {
 		t.c2 = true

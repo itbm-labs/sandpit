@@ -1,9 +1,14 @@
 package waittest
 
 import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -106,6 +111,32 @@ func TestUntil(t *testing.T) {
 	}
 	if until(20*time.Millisecond, func() bool { return false }) {
 		t.Error("until is true for a condition that is never true")
+	}
+}
+
+func TestReadFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, []byte("text"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := ReadFile(t, p); got != "text" {
+		t.Errorf("content %q", got)
+	}
+	locked := &fs.PathError{Op: "open", Path: p, Err: syscall.Errno(32)}
+	for _, tc := range []struct {
+		goos string
+		err  error
+		want bool
+	}{
+		{"windows", locked, true},
+		{"windows", syscall.Errno(5), true},
+		{"windows", errors.New("other"), false},
+		{"windows", nil, false},
+		{"linux", locked, false},
+	} {
+		if got := inUse(tc.goos, tc.err); got != tc.want {
+			t.Errorf("inUse(%s, %v) = %v", tc.goos, tc.err, got)
+		}
 	}
 }
 
