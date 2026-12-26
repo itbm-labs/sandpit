@@ -256,6 +256,37 @@ func TestIdleTimeoutGuestCPU(t *testing.T) {
 	}
 }
 
+// TestUseIntervalAfterLate checks that the measurement after a late one does
+// not come at once. Two measurements at the same time cannot tell that the
+// sandbox works, and the idle timeout would stop it.
+func TestUseIntervalAfterLate(t *testing.T) {
+	const interval = 100 * time.Millisecond
+	te := newTestEnv(t, func(te *testEnv, _ *Options) { te.useInterval = interval })
+	te.mi.diskInterval = time.Hour // the scan of the disk asks the helper too
+	var n atomic.Int64
+	var end time.Time // of the late measurement
+	next := make(chan time.Duration, 1)
+	te.drv.mu.Lock()
+	te.drv.control = func(_ string, req helperproto.ControlRequest) helperproto.ControlResponse {
+		if req.Op == helperproto.OpStats {
+			switch n.Add(1) {
+			case 1:
+				time.Sleep(3 * interval)
+				end = time.Now()
+			case 2:
+				next <- time.Since(end)
+			}
+		}
+		return helperproto.ControlResponse{OK: true}
+	}
+	te.drv.mu.Unlock()
+	// create would ask the helper too.
+	te.mustOp(te.m.Create(bg, CreateRequest{Agent: "shell", Workspace: workspaceDir(t, "app"), Start: true}))
+	if d := <-next; d < interval/2 {
+		t.Errorf("the next measurement came %v after a late one, want about %v", d, interval)
+	}
+}
+
 // TestLastUsed checks that the last use survives the daemon, and that a
 // restart of the daemon starts the idle time again.
 func TestLastUsed(t *testing.T) {

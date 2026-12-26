@@ -185,20 +185,20 @@ func (rt *runtime) portsInUse() bool {
 // mcphelper.go stops it when nobody needs its server.
 func (rt *runtime) useLoop() {
 	m, e := rt.m, rt.e
-	// The first tick takes the first sample.
 	var prev useSample
 	saved := time.Now()
 	var saw time.Time
 	ended := false
 	var kills killAlerts
 	var memory memoryAlerts
-	tick := time.NewTicker(m.useInterval)
-	defer tick.Stop()
 	for {
+		// The interval starts at the end of the work of the last turn. With
+		// a ticker, the measurement after a late one comes at once, and it
+		// cannot tell if the sandbox works.
 		select {
 		case <-rt.ctx.Done():
 			return
-		case <-tick.C:
+		case <-time.After(m.useInterval):
 		}
 		now := rt.sampleUse()
 		if rt.ctx.Err() != nil {
