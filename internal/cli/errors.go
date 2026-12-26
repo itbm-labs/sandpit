@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/itbm-labs/sandpit/internal/envfile"
@@ -222,6 +223,7 @@ func classify(err error) (code int, msg, hint string) {
 		un  *client.UnreachableError
 		re  *client.RequestError
 		ref *client.UnsafeEntryError
+		ge  *client.GatewayError
 	)
 	switch {
 	case errors.As(err, &ex):
@@ -253,6 +255,8 @@ func classify(err error) (code int, msg, hint string) {
 			return exitSandpit, err.Error(), hint
 		}
 		return exitSandpit, err.Error(), "Start the daemon with: sandpit daemon start. If it runs in another session, use the same XDG_RUNTIME_DIR (or SANDPIT_RUNTIME_DIR) here."
+	case errors.As(err, &ge):
+		return exitSandpit, err.Error(), gatewayHint(ge)
 	case errors.As(err, &re) && re.Lost():
 		if re.Host != "" {
 			return exitSandpit, err.Error(), "The daemon on " + re.Host + " can have stopped. Look at its log on that computer: " + daemonLogCommand
@@ -301,11 +305,32 @@ func apiMessage(err error) string {
 	return err.Error()
 }
 
-// remoteUnreachableHint returns the hint for a remote daemon (ssh:// or
-// tcp://) that the client cannot reach. ok is false for a local daemon.
+// gatewayHint returns the hint for an answer of the server in front of the
+// daemon of an https:// or an http:// host.
+func gatewayHint(ge *client.GatewayError) string {
+	switch {
+	case ge.SignIn():
+		return "Give the headers that the server needs, for example those of a service token. Save the host with: sandpit host add NAME URL --header HEADER, or set " + client.EnvHeaders + ". If you gave them, check their values and the policy of that server."
+	case ge.TimedOut():
+		return "The daemon can still do the work. Look at the result before you run the command again, for example with sandpit ls."
+	case ge.Status == http.StatusRequestEntityTooLarge:
+		return "Copy less data at a time, or raise the limit of the server in front of the daemon."
+	}
+	return "Check the address, and that the server in front of the daemon sends all paths of this address to remote.http.listen of the daemon."
+}
+
+// remoteUnreachableHint returns the hint for a remote daemon that the client
+// cannot reach. ok is false for a local daemon.
 func remoteUnreachableHint(un *client.UnreachableError) (hint string, ok bool) {
 	var se *client.SSHError
+	var ge *client.GatewayError
 	switch {
+	case errors.As(un, &ge):
+		return "The server in front of the daemon answers, but it does not reach the daemon. On the computer of the daemon, check that the daemon runs, and that the tunnel or the reverse proxy sends the requests to the address of remote.http.listen.", true
+	case strings.HasPrefix(un.Socket, "https://"):
+		return "Check the address, and that the tunnel or the reverse proxy in front of the daemon runs.", true
+	case strings.HasPrefix(un.Socket, "http://"):
+		return "Check that the daemon runs with this address in its setting remote.http.listen. The setting applies after a restart of the daemon. If the daemon is on another computer, check the SSH tunnel to it.", true
 	case errors.As(un, &se):
 		if h := se.Hint(); h != "" {
 			return h, true

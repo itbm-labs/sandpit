@@ -168,9 +168,9 @@ func fileBase(p string) string {
 func (a *app) tlsInfoCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "info",
-		Short: "Show the remote access of the daemon: the remote socket and the TLS listener",
+		Short: "Show the remote access of the daemon: the remote socket, the TLS listener and the HTTP listener",
 		Long: `Info shows the remote access of the daemon: the remote socket for clients
-over SSH, the TLS listener, its names, the SHA-256 fingerprint of the CA
+over SSH, the HTTP listener, the TLS listener, its names, the SHA-256 fingerprint of the CA
 certificate, the SHA-256 fingerprint of the server certificate and the
 expiry of the server certificate. Compare the CA fingerprint with the one
 in the client bundle. Compare the server fingerprint with the certificate
@@ -197,6 +197,13 @@ that the listener shows to a client.`,
 				}
 			}
 			t.row("Remote socket (SSH):", sshState)
+			if h := ra.Http; h != nil {
+				httpState := "off (set remote.http.listen; if it is set, sandpit doctor tells more)"
+				if h.Enabled {
+					httpState = "on at " + str(h.Listen)
+				}
+				t.row("HTTP listener:", httpState)
+			}
 			tlsState := "off (set remote.tls.listen)"
 			if ra.Tls.Enabled {
 				tlsState = "on"

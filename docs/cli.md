@@ -19,11 +19,15 @@ Do not edit this page. The command `make docs` writes it from the code.
   - `ssh://[user@]host[:port][/socket]`: the CLI runs `ssh` and
     `sandpit system dial-stdio` on the server;
   - `tcp://host:port`: the TLS listener of a daemon, with a client bundle;
+  - `https://host[:port]`: the HTTP listener of a daemon, behind a tunnel or a
+    reverse proxy;
+  - `http://127.0.0.1:port`: the HTTP listener on this computer, or an SSH
+    tunnel to it;
   - `unix:///path` on Linux and macOS, and `npipe:////./pipe/NAME` or
     `npipe://./pipe/NAME` on Windows: a local socket.
 - A remote daemon needs a token. `sandpit host add` keeps it in the keychain.
-  `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE` and `SANDPIT_SSH_COMMAND` replace the
-  saved credentials and the ssh program.
+  `SANDPIT_TOKEN`, `SANDPIT_TLS_BUNDLE`, `SANDPIT_HEADERS` and
+  `SANDPIT_SSH_COMMAND` replace the saved credentials and the ssh program.
 - A command for a feature that this version of Sandpit does not have stops
   with exit code 125 and the message "<feature> is not available in this
   version of Sandpit." The API gives the same message with the code
@@ -52,7 +56,7 @@ setting `detach_keys` and the flag `--detach-keys` change these keys.
 | Option | Description |
 | --- | --- |
 | `--format STRING` | Output format: table or json. The default is `table`. |
-| `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
+| `--host STRING` | Daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, https://host[:port], http://127.0.0.1:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST). |
 | `--json` | Print JSON (the same as --format json). |
 | `--no-input` | Never ask a question; stop and print the command to run. |
 | `-q, --quiet` | Print only names or IDs (list commands). |
@@ -3389,8 +3393,8 @@ Make, list and revoke the API tokens of the daemon.
 sandpit token
 ```
 
-Token manages the API tokens of the daemon. A remote client (ssh:// or
-tcp://) needs a token for each request. The scope of a token sets what the
+Token manages the API tokens of the daemon. A remote client (ssh://, tcp://,
+https:// or http://) needs a token for each request. The scope of a token sets what the
 client can do: read (list and inspect), run (also make and use sandboxes)
 or admin (also change the policy, the secrets and the tokens). A run token
 can use only the host folders of its roots as a workspace or a mount.
@@ -3416,6 +3420,9 @@ the keychain of the client.
 The name has 1 to 64 characters: a to z, 0 to 9, ".", "_" and "-". The
 default expiry is 90 days. --format json writes the token and the value as
 JSON.
+
+For a client that connects through a tunnel or a reverse proxy (https://),
+use the scope run: the server in front of the daemon can read the token.
 
 Options:
 
@@ -5627,7 +5634,8 @@ keep them, use --keep.
 with --force.
 
 The CLI connects to HOST with the saved credentials of the host.
-SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE are only for the source daemon.
+SANDPIT_TOKEN, SANDPIT_TLS_BUNDLE and SANDPIT_HEADERS are only for the
+source daemon.
 
 Options:
 
@@ -6388,22 +6396,22 @@ sandpit host
 
 Host saves remote daemons with a name, so that --host NAME selects them.
 The CLI keeps the name and the URL of each host in the file hosts.yaml in
-the configuration folder. It keeps the token and the client bundle of each
-host in the keychain, never in the file.
+the configuration folder. It keeps the token, the client bundle and the
+values of the extra headers of each host in the keychain, never in the file.
 
 The CLI selects the daemon in this order: --host, then SANDPIT_HOST, then
 the current host of "sandpit host use". With none of them, it uses the
 local daemon. The name "local" always selects the local daemon.
 
-SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE replace the saved credentials of a
-host.
+SANDPIT_TOKEN, SANDPIT_TLS_BUNDLE and SANDPIT_HEADERS replace the saved
+credentials of a host.
 
 ### sandpit host add
 
 Save a remote daemon with its credentials.
 
 ```text
-sandpit host add NAME [URL] [--scope SCOPE | --token-stdin | --bundle FILE] [flags]
+sandpit host add NAME [URL] [--scope SCOPE | --token-stdin | --bundle FILE] [--header HEADER]... [flags]
 ```
 
 Add saves a remote daemon with the name NAME. Then --host NAME selects it.
@@ -6427,6 +6435,20 @@ For a tcp:// daemon, give the client bundle file of
 The URL is optional: the bundle has it. On Unix, only you can have access
 to the file (mode 0600). After add, delete the file.
 
+For an https:// URL, the daemon is behind a tunnel or a reverse proxy, which
+sends the requests to the HTTP listener of the daemon (remote.http.listen).
+An http:// URL is only for this computer, for example for an SSH tunnel.
+Make a token on the server with "sandpit token create NAME --scope run".
+Add asks for the token with no echo. When the server in front of the daemon
+needs extra headers, give the name of each one with --header. Add asks for
+the values, and keeps them in the keychain. With no terminal, add reads
+stdin: the token on the first line, then one value on each line, in the
+order of the --header flags.
+
+The server in front of an https:// daemon can read the token and all the
+data. Use a run token there, or an admin token only when you trust that
+server like the computer of the daemon.
+
 The name has 1 to 64 characters: a to z, 0 to 9, ".", "_" and "-". It
 starts with a letter or a digit, and it is not "local".
 
@@ -6435,8 +6457,9 @@ Options:
 | Option | Description |
 | --- | --- |
 | `--bundle STRING` | The client bundle file of a tcp:// daemon ("-" reads stdin). |
+| `--header STRING` | The name of an extra header for the server in front of an https:// daemon; add asks for the value (repeat for more headers). |
 | `--scope STRING` | The scope of the token that add makes over ssh: read, run or admin (default run). |
-| `--token-stdin` | Read the token of an ssh:// daemon from stdin; do not make a token on the server. |
+| `--token-stdin` | Read the token from stdin; do not make a token on the server of an ssh:// daemon. |
 
 Examples:
 
@@ -6445,6 +6468,8 @@ $ sandpit host add build ssh://me@build.example.com
 $ sandpit host add build ssh://me@build.example.com --scope admin
 $ ssh me@build.example.com sandpit token create laptop --scope run --root /srv/work -q | sandpit host add build ssh://me@build.example.com --token-stdin
 $ sandpit host add lab --bundle sandpit-tls-laptop.json
+$ sandpit host add home https://sandpit.example.com --header CF-Access-Client-Id --header CF-Access-Client-Secret
+$ sandpit host add tunnel http://127.0.0.1:7780
 ```
 
 ### sandpit host ls
@@ -6458,9 +6483,10 @@ sandpit host ls
 Aliases: `list`.
 
 Ls lists the saved hosts. The column CURRENT marks the current host of
-"sandpit host use". AUTH tells how the CLI logs in: with a token (ssh://),
-or with a client certificate and a token (tls). TOKEN is the name of the
-token on the server. Ls never shows a credential.
+"sandpit host use". AUTH tells how the CLI logs in: with a token, with a
+token and extra headers (token+headers), or with a client certificate and a
+token (tls). TOKEN is the name of the token on the server. --format json
+also has the names of the headers. Ls never shows a credential.
 
 ### sandpit host rm
 
@@ -7109,14 +7135,14 @@ $ sandpit system tls client create ci --scope read -o ci.json
 
 ### sandpit system tls info
 
-Show the remote access of the daemon: the remote socket and the TLS listener.
+Show the remote access of the daemon: the remote socket, the TLS listener and the HTTP listener.
 
 ```text
 sandpit system tls info
 ```
 
 Info shows the remote access of the daemon: the remote socket for clients
-over SSH, the TLS listener, its names, the SHA-256 fingerprint of the CA
+over SSH, the HTTP listener, the TLS listener, its names, the SHA-256 fingerprint of the CA
 certificate, the SHA-256 fingerprint of the server certificate and the
 expiry of the server certificate. Compare the CA fingerprint with the one
 in the client bundle. Compare the server fingerprint with the certificate

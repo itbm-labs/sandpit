@@ -286,7 +286,7 @@ the credentials on the host.`,
 		return &usageError{msg: err.Error(), cmd: cmd.CommandPath(), hint: strings.TrimSpace(nearFlagHint(cmd, err) + " " + a.agentFlagHint(cmd, err))}
 	})
 	pf := root.PersistentFlags()
-	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
+	pf.StringVar(&a.host, "host", "", "daemon to connect to: the name of a saved host (see sandpit host), ssh://[user@]host[:port][/socket], tcp://host:port, https://host[:port], http://127.0.0.1:port, unix:///path, npipe:////./pipe/NAME on Windows, or local for the local daemon (the default is the current host of sandpit host use, else the local daemon; also SANDPIT_HOST)")
 	pf.StringVar(&a.format, "format", "table", "output format: table or json")
 	pf.BoolVar(&a.json, "json", false, "print JSON (the same as --format json)")
 	pf.BoolVarP(&a.quiet, "quiet", "q", false, "print only names or IDs (list commands)")
@@ -370,7 +370,7 @@ func (a *app) client() (*client.Client, error) {
 		if errors.As(err, &ud) {
 			return nil, &sandpitError{msg: err.Error(), hint: ud.Hint()}
 		}
-		return nil, &sandpitError{msg: err.Error(), hint: remoteHostHint(t.host)}
+		return nil, &sandpitError{msg: err.Error(), hint: clientHint(err, t.host)}
 	}
 	if a.ctx != nil {
 		if err := a.readyLocal(a.ctx, c); err != nil {

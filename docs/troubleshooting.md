@@ -127,6 +127,7 @@ check of the resource limits. A check that does not apply is not in the list.
 | `notifications` | The program that shows the [notifications](agent-status.md#notifications) of the agents. |
 | `ssh-agent` | The SSH agent of the host. |
 | `version` | A daemon with another version than the CLI. |
+| `http-listener` | The HTTP listener of the daemon (`remote.http.listen`), when it runs, or when it did not start. |
 | `transport`, `scope` | The connection to a remote daemon. |
 | `client-certificate`, `server-certificate` | The end dates of the certificates of a remote daemon. |
 
@@ -1953,8 +1954,12 @@ published ports.
 
 ## The daemon refuses a request with 401 or 403
 
-A request on the remote socket or on the TLS listener needs a token. See
-[Remote daemons](remote.md).
+A request on the remote socket, on the TLS listener or on the HTTP listener
+needs a token. See [Remote daemons](remote.md).
+
+When the message is "the server in front of the Sandpit daemon at HOST asks
+for a login", the answer does not come from the daemon. See
+[Correct problems](remote.md#correct-problems).
 
 | Problem | What to do |
 | --- | --- |

@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"time"
 
@@ -13,9 +14,9 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/client"
 )
 
-// This file selects the daemon of the CLI: the local daemon, a socket, an
-// ssh:// or tcp:// URL, or a saved host (sandpit host). It also gives the
-// credentials of a remote host to the SDK.
+// This file selects the daemon of the CLI: the local daemon, a socket, the
+// URL of a remote daemon (client.IsRemoteHost), or a saved host (sandpit
+// host). It also gives the credentials of a remote host to the SDK.
 
 // target is the daemon that the CLI talks to.
 type target struct {
@@ -52,10 +53,11 @@ func isHostName(v string) bool {
 
 // target finds the daemon: --host, then SANDPIT_HOST, then the current
 // host of "sandpit host use". The name "local" is the local daemon. A name
-// is a saved host; the CLI reads its credentials from the keychain. For an
-// ssh:// or tcp:// URL, the CLI uses the credentials of a saved host with
-// the same URL. The variables SANDPIT_TOKEN, SANDPIT_TLS_BUNDLE and
-// SANDPIT_SSH_COMMAND come last, so they replace the saved credentials.
+// is a saved host; the CLI reads its credentials from the keychain. For the
+// URL of a remote daemon, the CLI uses the credentials of a saved host with
+// the same URL. The variables SANDPIT_TOKEN, SANDPIT_TLS_BUNDLE,
+// SANDPIT_HEADERS and SANDPIT_SSH_COMMAND come last, so they replace the
+// saved credentials.
 // When the variables replace all the saved credentials of the host, the
 // CLI does not read them (see envReplacesSaved).
 func (a *app) target() (target, error) {
@@ -89,24 +91,25 @@ func (a *app) target() (target, error) {
 			return target{}, hostsFileError(err)
 		}
 		t = target{host: h.URL, name: h.Name}
-		if !a.envReplacesSaved(h.URL) {
+		if !a.envReplacesSaved(h.URL, h.Headers != "") {
 			if t.opts, err = a.credentialOptions(hs, h); err != nil {
 				return target{}, err
 			}
 		}
 	default:
 		t.host = v
-		if hs, err := a.hostStore(); err == nil && client.IsRemoteHost(v) && !a.envReplacesSaved(v) {
+		if hs, err := a.hostStore(); err == nil && client.IsRemoteHost(v) && !a.envReplacesSaved(v, true) {
 			h, ok, err := hs.Find(v)
 			if err != nil {
 				return target{}, hostsFileError(err)
 			}
 			if ok {
-				opts, err := a.credentialOptions(hs, h)
-				if err != nil {
+				t.name = h.Name
+			}
+			if ok && !a.envReplacesSaved(h.URL, h.Headers != "") {
+				if t.opts, err = a.credentialOptions(hs, h); err != nil {
 					return target{}, err
 				}
-				t.name, t.opts = h.Name, opts
 			}
 		}
 	}
@@ -118,14 +121,25 @@ func (a *app) target() (target, error) {
 // credentials of a remote host with the URL u. For a tcp:// host,
 // SANDPIT_TLS_BUNDLE replaces the saved bundle and its token, so that the
 // token of a saved bundle never goes with the certificate of another
-// bundle. For an ssh:// host, SANDPIT_TOKEN replaces the saved token, and
-// SANDPIT_TLS_BUNDLE does not apply. In these cases, the CLI does not open
-// the keychain.
-func (a *app) envReplacesSaved(u string) bool {
+// bundle. For the other hosts, SANDPIT_TOKEN replaces the saved token, and
+// SANDPIT_TLS_BUNDLE does not apply. An https:// or an http:// host with
+// saved headers (headers) needs SANDPIT_HEADERS too. In these cases, the
+// CLI does not open the keychain.
+func (a *app) envReplacesSaved(u string, headers bool) bool {
 	if strings.HasPrefix(strings.TrimSpace(u), "tcp://") {
 		return a.d.Getenv(client.EnvTLSBundle) != ""
 	}
+	if headers && isHTTPHost(u) && strings.TrimSpace(a.d.Getenv(client.EnvHeaders)) == "" {
+		return false
+	}
 	return strings.TrimSpace(a.d.Getenv(client.EnvToken)) != ""
+}
+
+// isHTTPHost tells if a host value is an https:// or an http:// URL: the
+// HTTP listener of a daemon, which can have a server in front of it.
+func isHTTPHost(u string) bool {
+	u = strings.TrimSpace(u)
+	return strings.HasPrefix(u, "https://") || strings.HasPrefix(u, "http://")
 }
 
 // currentHost returns the current host of "sandpit host use", or "" for
@@ -185,7 +199,19 @@ func credentialOpts(name string, c hostcreds.Credentials, now time.Time) ([]clie
 	if c.Token != "" {
 		opts = append(opts, client.WithToken(c.Token))
 	}
+	if len(c.Headers) > 0 {
+		opts = append(opts, client.WithHeaders(headerValues(c.Headers)))
+	}
 	return opts, nil
+}
+
+// headerValues returns the extra headers for the SDK.
+func headerValues(m map[string]string) http.Header {
+	h := http.Header{}
+	for name, value := range m {
+		h[name] = []string{value}
+	}
+	return h
 }
 
 // bundleConfig checks a client bundle and returns its TLS configuration and
@@ -213,12 +239,21 @@ func bundleConfig(data []byte, now time.Time) (*tls.Config, string, error) {
 	return cfg, b.Token.Value, nil
 }
 
+// clientHint is the hint for an error of the SDK when the CLI makes the
+// client of host: the extra headers are not valid, or the host value is not.
+func clientHint(err error, host string) string {
+	if errors.Is(err, client.ErrHeaders) {
+		return "Give one \"Name: value\" on each line of " + client.EnvHeaders + ", or save the headers of the host with: sandpit host add NAME URL --header HEADER."
+	}
+	return remoteHostHint(host)
+}
+
 // remoteHostHint is the hint for a host value that the SDK refuses.
 func remoteHostHint(host string) string {
 	if strings.HasPrefix(strings.TrimSpace(host), "tcp://") {
 		return "A tcp:// host needs a client bundle. Save the host with: sandpit host add NAME --bundle FILE, or set SANDPIT_TLS_BUNDLE."
 	}
-	return "Use --host with the name of a saved host (sandpit host ls), ssh://[user@]host[:port], tcp://host:port or unix:///path/to/sandpitd.sock (npipe:////./pipe/NAME on Windows), or leave it empty for the local daemon."
+	return "Use --host with the name of a saved host (sandpit host ls), ssh://[user@]host[:port], tcp://host:port, https://host[:port], http://127.0.0.1:port or unix:///path/to/sandpitd.sock (npipe:////./pipe/NAME on Windows), or leave it empty for the local daemon."
 }
 
 // daemonAddress returns the address of the daemon of c for a message: the

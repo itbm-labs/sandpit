@@ -24,6 +24,7 @@ import (
 	"github.com/itbm-labs/sandpit/internal/backend/gvisor/runscpath"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/diskspace"
+	"github.com/itbm-labs/sandpit/internal/settings"
 	"github.com/itbm-labs/sandpit/internal/sshagent"
 	"github.com/itbm-labs/sandpit/internal/termtext"
 	"github.com/itbm-labs/sandpit/internal/userns"
@@ -1227,6 +1228,7 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 		sc.Status, sc.Message = checkInfo, info.SecretStore
 	}
 	out = append(out, a.checkDaemonSettings(cl, info)...)
+	out = append(out, checkHTTPListener(ctx, cl, info)...)
 	out = append(out, a.checkProxy(ctx, cl)...)
 	out = append(out, checkOrgPolicy(info)...)
 	// An older daemon does not tell about the SSH agent. Then doctor
@@ -1239,6 +1241,37 @@ func (a *app) checkDaemon(ctx context.Context) []check {
 	}
 	out = append(out, checkNetworkLog(info)...)
 	return append(out, checkRepairs(ctx, cl)...)
+}
+
+// checkHTTPListener checks the HTTP listener of the daemon. The daemon
+// starts also when the listener does not start, for example because another
+// program has the port. When the listener is off in the settings, there is no
+// line. When the setting changed after the start of the daemon,
+// checkDaemonSettings has the line.
+func checkHTTPListener(ctx context.Context, cl *client.Client, info *api.SystemInfo) []check {
+	ra, err := cl.RemoteAccess(ctx)
+	if err != nil || ra.Http == nil {
+		return nil // An older daemon has no HTTP listener.
+	}
+	c := check{Name: "HTTP listener"}
+	if ra.Http.Enabled {
+		c.Status, c.Message = checkOK, "on at "+clean(str(ra.Http.Listen))
+		return []check{c}
+	}
+	if slices.ContainsFunc(strs(info.SettingsRestartKeys), func(k string) bool { return strings.HasPrefix(k, "remote.http") }) {
+		return nil
+	}
+	list, err := cl.Settings(ctx)
+	if err != nil {
+		return nil
+	}
+	set, err := settings.Find(list.Settings, "remote.http.listen")
+	if err != nil || set.Text == "" {
+		return nil
+	}
+	c.Status, c.Message = checkWarn, "it does not run, and remote.http.listen is "+clean(set.Text)
+	c.Hint = "Another program can have the port. Look at the log: sandpit daemon logs. Then stop that program or change the setting, and restart the daemon: " + restartCommand
+	return []check{c}
 }
 
 // maxSecretChecks limits the lines of doctor for the secrets.
@@ -1326,6 +1359,11 @@ func (a *app) checkRemote(ctx context.Context, now time.Time) []check {
 			if sub := str(ca.CertificateSubject); sub != "" {
 				tc.Message += " (" + sub + ")"
 			}
+		case api.ClientAccessTransportHTTP:
+			tc.Message = "HTTP to the HTTP listener of the daemon"
+			if strings.HasPrefix(cl.Host(), "https://") {
+				tc.Message = "HTTPS to the server in front of the HTTP listener of the daemon"
+			}
 		default:
 			tc.Message = string(ca.Transport)
 		}
@@ -1337,6 +1375,9 @@ func (a *app) checkRemote(ctx context.Context, now time.Time) []check {
 		if ca.Scope != api.TokenScopeAdmin {
 			sc.Status = checkInfo
 			sc.Hint = "The commands that change the policy, the secrets or the settings, and sandpit move, need the admin scope."
+		} else if strings.HasPrefix(cl.Host(), "https://") {
+			sc.Status = checkInfo
+			sc.Hint = "The server in front of the daemon can read and use this token. If you do not need the admin scope, use a run token."
 		}
 		out = append(out, sc)
 	}

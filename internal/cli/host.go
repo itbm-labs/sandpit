@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +39,8 @@ const (
 	bootstrapTimeout = 2 * time.Minute
 	// maxTokenInput limits the token that --token-stdin reads.
 	maxTokenInput = 4 << 10
+	// maxHeaderInput limits the values of the --header flags on stdin.
+	maxHeaderInput = 32 << 10
 	// maxRemoteLine limits a line of the stderr of the server in an error.
 	maxRemoteLine = 300
 	// defaultBootstrapScope is the scope of the token that host add makes
@@ -51,15 +55,15 @@ func (a *app) hostCmd() *cobra.Command {
 	cmd := groupCmd("host", "Save remote daemons and select the current daemon")
 	cmd.Long = `Host saves remote daemons with a name, so that --host NAME selects them.
 The CLI keeps the name and the URL of each host in the file hosts.yaml in
-the configuration folder. It keeps the token and the client bundle of each
-host in the keychain, never in the file.
+the configuration folder. It keeps the token, the client bundle and the
+values of the extra headers of each host in the keychain, never in the file.
 
 The CLI selects the daemon in this order: --host, then SANDPIT_HOST, then
 the current host of "sandpit host use". With none of them, it uses the
 local daemon. The name "local" always selects the local daemon.
 
-SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE replace the saved credentials of a
-host.`
+SANDPIT_TOKEN, SANDPIT_TLS_BUNDLE and SANDPIT_HEADERS replace the saved
+credentials of a host.`
 	cmd.AddCommand(a.hostAddCmd(), a.hostLsCmd(), a.hostRmCmd(), a.hostUseCmd())
 	return cmd
 }
@@ -73,6 +77,7 @@ type hostView struct {
 	Scope     string    `json:"scope,omitempty"`
 	TokenID   string    `json:"token_id,omitempty"`
 	TokenName string    `json:"token_name,omitempty"`
+	Headers   []string  `json:"headers,omitempty"`
 	AddedAt   time.Time `json:"added_at"`
 	Current   bool      `json:"current"`
 }
@@ -84,7 +89,7 @@ func newHostView(h hostcreds.Host, current string) hostView {
 	}
 	return hostView{
 		Name: h.Name, URL: h.URL, Auth: auth, Scope: h.Scope, TokenID: h.TokenID,
-		TokenName: h.TokenName, AddedAt: h.AddedAt, Current: h.Name == current && current != "",
+		TokenName: h.TokenName, Headers: h.HeaderNames, AddedAt: h.AddedAt, Current: h.Name == current && current != "",
 	}
 }
 
@@ -93,12 +98,13 @@ type hostAddFlags struct {
 	bundle     string
 	tokenStdin bool
 	scope      string
+	headers    []string
 }
 
 func (a *app) hostAddCmd() *cobra.Command {
 	var f hostAddFlags
 	cmd := &cobra.Command{
-		Use:   "add NAME [URL] [--scope SCOPE | --token-stdin | --bundle FILE]",
+		Use:   "add NAME [URL] [--scope SCOPE | --token-stdin | --bundle FILE] [--header HEADER]...",
 		Short: "Save a remote daemon with its credentials",
 		Long: `Add saves a remote daemon with the name NAME. Then --host NAME selects it.
 Add checks the connection to the daemon.
@@ -121,12 +127,28 @@ For a tcp:// daemon, give the client bundle file of
 The URL is optional: the bundle has it. On Unix, only you can have access
 to the file (mode 0600). After add, delete the file.
 
+For an https:// URL, the daemon is behind a tunnel or a reverse proxy, which
+sends the requests to the HTTP listener of the daemon (remote.http.listen).
+An http:// URL is only for this computer, for example for an SSH tunnel.
+Make a token on the server with "sandpit token create NAME --scope run".
+Add asks for the token with no echo. When the server in front of the daemon
+needs extra headers, give the name of each one with --header. Add asks for
+the values, and keeps them in the keychain. With no terminal, add reads
+stdin: the token on the first line, then one value on each line, in the
+order of the --header flags.
+
+The server in front of an https:// daemon can read the token and all the
+data. Use a run token there, or an admin token only when you trust that
+server like the computer of the daemon.
+
 The name has 1 to 64 characters: a to z, 0 to 9, ".", "_" and "-". It
 starts with a letter or a digit, and it is not "local".`,
 		Example: `  sandpit host add build ssh://me@build.example.com
   sandpit host add build ssh://me@build.example.com --scope admin
   ssh me@build.example.com sandpit token create laptop --scope run --root /srv/work -q | sandpit host add build ssh://me@build.example.com --token-stdin
-  sandpit host add lab --bundle sandpit-tls-laptop.json`,
+  sandpit host add lab --bundle sandpit-tls-laptop.json
+  sandpit host add home https://sandpit.example.com --header CF-Access-Client-Id --header CF-Access-Client-Secret
+  sandpit host add tunnel http://127.0.0.1:7780`,
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 1 || len(args) > 2 {
 				return usagef(cmd, "%s takes NAME and URL", cmd.CommandPath())
@@ -143,7 +165,8 @@ starts with a letter or a digit, and it is not "local".`,
 	}
 	fs := cmd.Flags()
 	fs.StringVar(&f.bundle, "bundle", "", "the client bundle file of a tcp:// daemon (\"-\" reads stdin)")
-	fs.BoolVar(&f.tokenStdin, "token-stdin", false, "read the token of an ssh:// daemon from stdin; do not make a token on the server")
+	fs.BoolVar(&f.tokenStdin, "token-stdin", false, "read the token from stdin; do not make a token on the server of an ssh:// daemon")
+	fs.StringArrayVar(&f.headers, "header", nil, "the name of an extra header for the server in front of an https:// daemon; add asks for the value (repeat for more headers)")
 	fs.StringVar(&f.scope, "scope", "", "the scope of the token that add makes over ssh: read, run or admin (default run)")
 	return cmd
 }
@@ -162,6 +185,13 @@ func (a *app) hostAdd(cmd *cobra.Command, name, rawURL string, f hostAddFlags) e
 		return usagef(cmd, "--scope is only for the token that add makes over ssh; the scope of a given token or bundle cannot change")
 	case f.bundle == "" && rawURL == "":
 		return usagef(cmd, "%s takes NAME and URL (or --bundle FILE for a tcp:// daemon)", cmd.CommandPath())
+	}
+	headers, err := headerNames(cmd, f.headers)
+	if err != nil {
+		return err
+	}
+	if len(headers) > 0 && (f.bundle != "" || !isHTTPHost(strings.ToLower(rawURL))) {
+		return usagef(cmd, "--header is only for an https:// or an http:// daemon")
 	}
 	hs, err := a.hostStore()
 	if err != nil {
@@ -185,8 +215,11 @@ func (a *app) hostAdd(cmd *cobra.Command, name, rawURL string, f hostAddFlags) e
 	if strings.HasPrefix(norm, "tcp://") {
 		return usagef(cmd, "a tcp:// daemon needs a client bundle: give it with --bundle FILE")
 	}
-	if f.tokenStdin {
-		return a.hostAddToken(cmd, hs, name, norm)
+	if isHTTPHost(norm) && scopeSet {
+		return usagef(cmd, "--scope is only for the token that add makes over ssh; make a token for host %s on the server with: sandpit token create NAME --scope SCOPE", name)
+	}
+	if f.tokenStdin || isHTTPHost(norm) {
+		return a.hostAddToken(cmd, hs, name, norm, headers)
 	}
 	scope := defaultBootstrapScope
 	if scopeSet {
@@ -199,9 +232,34 @@ func (a *app) hostAdd(cmd *cobra.Command, name, rawURL string, f hostAddFlags) e
 	return a.hostAddSSH(cmd, hs, name, norm, scope)
 }
 
+// headerNames checks the --header flags, and returns the names in their
+// normal form. A flag has no value, because other users can see a command
+// line, and the shell keeps it. The errors never have a value.
+func headerNames(cmd *cobra.Command, flags []string) ([]string, error) {
+	var names []string
+	for _, f := range flags {
+		if strings.ContainsAny(f, ":= ") {
+			return nil, usagef(cmd, "--header takes only the name of a header: add asks for the value, so that it does not stay in the history of the shell")
+		}
+		if err := client.CheckHeaderName(f); err != nil {
+			return nil, usagef(cmd, "--header: %v", err)
+		}
+		name := http.CanonicalHeaderKey(f)
+		if slices.Contains(names, name) {
+			return nil, usagef(cmd, "--header has the name %s two times", name)
+		}
+		names = append(names, name)
+	}
+	if len(names) > hostcreds.MaxHeaders {
+		return nil, usagef(cmd, "--header has %d names; the limit is %d", len(names), hostcreds.MaxHeaders)
+	}
+	return names, nil
+}
+
 // checkClient makes a client for a new host, with the ssh program of
 // SANDPIT_SSH_COMMAND and the credentials opts. It does not read
-// SANDPIT_TOKEN and SANDPIT_TLS_BUNDLE: add checks the new credentials.
+// SANDPIT_TOKEN, SANDPIT_TLS_BUNDLE and SANDPIT_HEADERS: add checks the new
+// credentials.
 func (a *app) checkClient(url string, opts ...client.Option) (*client.Client, error) {
 	var all []client.Option
 	if v := a.d.Getenv(client.EnvSSHCommand); v != "" {
@@ -209,6 +267,9 @@ func (a *app) checkClient(url string, opts ...client.Option) (*client.Client, er
 	}
 	all = append(all, opts...)
 	c, err := a.d.NewClientOptions(url, all...)
+	if errors.Is(err, client.ErrHeaders) {
+		return nil, &cmdError{msg: err.Error(), hint: "Give the value of the header again. Copy only the value, and not its name."}
+	}
 	if err != nil {
 		return nil, &sandpitError{msg: err.Error(), hint: remoteHostHint(url)}
 	}
@@ -252,10 +313,10 @@ func (a *app) hostAddSSH(cmd *cobra.Command, hs *hostcreds.Store, name, url, sco
 	return a.hostAdded(h, info, "")
 }
 
-// hostAddToken reads a token from stdin, checks it with the daemon and
-// saves the host.
-func (a *app) hostAddToken(cmd *cobra.Command, hs *hostcreds.Store, name, url string) error {
-	value, err := a.readHostToken(cmd.Context(), name)
+// hostAddToken reads a token and the values of the extra headers from
+// stdin, checks them with the daemon and saves the host.
+func (a *app) hostAddToken(cmd *cobra.Command, hs *hostcreds.Store, name, url string, headerNames []string) error {
+	value, headers, err := a.readHostSecrets(cmd.Context(), name, headerNames)
 	if err != nil {
 		return err
 	}
@@ -263,13 +324,24 @@ func (a *app) hostAddToken(cmd *cobra.Command, hs *hostcreds.Store, name, url st
 	if err != nil {
 		return &cmdError{msg: "the token on stdin is not valid: a token has the form sandpit_ID_SECRET", hint: "Make a token on the server with: sandpit token create NAME --scope run"}
 	}
-	c, err := a.checkClient(url, client.WithToken(value))
+	c, err := a.checkClient(url, client.WithToken(value), client.WithHeaders(headerValues(headers)))
 	if err != nil {
 		return err
 	}
 	info, err := checkHost(cmd.Context(), c)
 	if err != nil {
-		return fmt.Errorf("host %s is not saved: %w", name, err)
+		err = fmt.Errorf("host %s is not saved: %w", name, err)
+		var ge *client.GatewayError
+		if !errors.As(err, &ge) || !ge.SignIn() {
+			return err
+		}
+		// add does not read SANDPIT_HEADERS, so the general hint is not
+		// correct here.
+		hint := "Give the name of each header that the server needs, for example those of a service token: sandpit host add NAME URL --header HEADER. The command asks for the values."
+		if len(headerNames) > 0 {
+			hint = "Check the values of the headers, and the policy of the server in front of the daemon."
+		}
+		return &hintError{err: err, hint: hint}
 	}
 	h := hostcreds.Host{Name: name, URL: url, TokenID: id}
 	if ca := info.Client; ca != nil {
@@ -279,9 +351,12 @@ func (a *app) hostAddToken(cmd *cobra.Command, hs *hostcreds.Store, name, url st
 			h.TokenID = t
 		}
 	}
-	h, err = hs.Add(h, hostcreds.Credentials{Token: value})
+	h, err = hs.Add(h, hostcreds.Credentials{Token: value, Headers: headers})
 	if err != nil {
 		return &sandpitError{msg: fmt.Sprintf("save host %s: %v", name, err)}
+	}
+	if h.Scope == string(api.TokenScopeAdmin) && strings.HasPrefix(url, "https://") {
+		a.warnf("the token has the admin scope, and the server in front of the daemon at %s can read and use it. If you do not need that scope, make a run token on the server.", clean(url))
 	}
 	return a.hostAdded(h, info, "")
 }
@@ -359,6 +434,9 @@ func (a *app) hostAdded(h hostcreds.Host, info *api.SystemInfo, bundle string) e
 	if h.TokenName != "" {
 		fmt.Fprintf(a.out, "The token %s on the server is in the keychain.\n", clean(h.TokenName))
 	}
+	if len(h.HeaderNames) > 0 {
+		fmt.Fprintf(a.out, "The keychain also has the values of the headers %s.\n", clean(strings.Join(h.HeaderNames, ", ")))
+	}
 	if bundle != "" {
 		fmt.Fprintf(a.out, "The keychain keeps the bundle now. Delete the file, because it holds a private key and a token: %s\n", clean(bundle))
 	}
@@ -366,36 +444,66 @@ func (a *app) hostAdded(h hostcreds.Host, info *api.SystemInfo, bundle string) e
 	return nil
 }
 
-// readHostToken reads the token of --token-stdin. In a terminal, it asks
-// with no echo. The errors never contain the token.
-func (a *app) readHostToken(ctx context.Context, name string) (string, error) {
-	var b []byte
+// readHostSecrets reads the token of a new host, and the value of each
+// header of names. In a terminal, it asks for each of them with no echo.
+// Else it reads stdin: the token, then one value on each line. The errors
+// never contain a part of the input.
+func (a *app) readHostSecrets(ctx context.Context, name string, names []string) (token string, headers map[string]string, err error) {
+	stdinHint := "Give the token on stdin: sandpit host add " + name + " URL --token-stdin < FILE"
+	if len(names) > 0 {
+		stdinHint = "Give the token on the first line of stdin, then the value of each header on its own line, in the order of the --header flags."
+	}
+	var values []string
 	if a.term.StdinIsTerminal() {
 		if a.noInput {
-			return "", &cmdError{msg: "host add needs a token, and --no-input does not let it ask", hint: "Give the token on stdin: sandpit host add " + name + " URL --token-stdin < FILE"}
+			return "", nil, &cmdError{msg: "host add needs a token, and --no-input does not let it ask", hint: stdinHint}
 		}
-		p, err := a.readKey(ctx, fmt.Sprintf("Token for host %s (no echo): ", name))
-		if err != nil {
-			return "", err
+		prompts := []string{fmt.Sprintf("Token for host %s (no echo): ", name)}
+		for _, n := range names {
+			prompts = append(prompts, fmt.Sprintf("Value of the header %s (no echo): ", n))
 		}
-		b = p
+		for _, p := range prompts {
+			b, err := a.readKey(ctx, p)
+			if err != nil {
+				return "", nil, err
+			}
+			values = append(values, string(bytes.TrimSpace(b)))
+			wipe(b)
+		}
 	} else {
-		r, err := io.ReadAll(io.LimitReader(a.stdin, maxTokenInput+1))
+		limit := int64(maxTokenInput)
+		if len(names) > 0 {
+			limit += maxHeaderInput
+		}
+		b, err := io.ReadAll(io.LimitReader(a.stdin, limit+1))
+		defer wipe(b)
 		if err != nil {
-			return "", &cmdError{msg: "read the token from stdin: " + err.Error()}
+			return "", nil, &cmdError{msg: "read the token from stdin: " + err.Error()}
 		}
-		if len(r) > maxTokenInput {
-			wipe(r)
-			return "", &cmdError{msg: fmt.Sprintf("the input on stdin is longer than %d bytes; give only the token", maxTokenInput)}
+		if int64(len(b)) > limit {
+			return "", nil, &cmdError{msg: fmt.Sprintf("the input on stdin is longer than %d bytes; give only the token", limit)}
 		}
-		b = r
+		text := string(bytes.TrimSpace(b))
+		values = []string{text}
+		if len(names) > 0 {
+			values = strings.Split(text, "\n")
+		}
 	}
-	defer wipe(b)
-	v := string(bytes.TrimSpace(b))
-	if v == "" {
-		return "", &cmdError{msg: "no token on stdin", hint: "Give the token on stdin: sandpit host add " + name + " URL --token-stdin < FILE"}
+	if values[0] == "" {
+		return "", nil, &cmdError{msg: "no token on stdin", hint: stdinHint}
 	}
-	return v, nil
+	if len(values) != len(names)+1 {
+		return "", nil, &cmdError{msg: fmt.Sprintf("stdin has %s; the token and the headers need %d", plural(len(values), "line"), len(names)+1), hint: stdinHint}
+	}
+	headers = map[string]string{}
+	for i, n := range names {
+		v := strings.TrimSpace(values[i+1])
+		if v == "" {
+			return "", nil, &cmdError{msg: "the value of the header " + n + " is empty", hint: stdinHint}
+		}
+		headers[n] = v
+	}
+	return strings.TrimSpace(values[0]), headers, nil
 }
 
 // readBundleFile reads a client bundle file, or stdin for "-". On Unix, it
@@ -717,9 +825,10 @@ func (a *app) hostLsCmd() *cobra.Command {
 		Aliases: []string{"list"},
 		Short:   "List the saved hosts",
 		Long: `Ls lists the saved hosts. The column CURRENT marks the current host of
-"sandpit host use". AUTH tells how the CLI logs in: with a token (ssh://),
-or with a client certificate and a token (tls). TOKEN is the name of the
-token on the server. Ls never shows a credential.`,
+"sandpit host use". AUTH tells how the CLI logs in: with a token, with a
+token and extra headers (token+headers), or with a client certificate and a
+token (tls). TOKEN is the name of the token on the server. --format json
+also has the names of the headers. Ls never shows a credential.`,
 		Args: noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			hs, err := a.hostStore()
@@ -749,6 +858,9 @@ token on the server. Ls never shows a credential.`,
 				mark := ""
 				if v.Current {
 					mark = "*"
+				}
+				if len(v.Headers) > 0 {
+					v.Auth += "+headers"
 				}
 				t.row(v.Name, v.URL, v.Auth, v.Scope, v.TokenName, mark)
 			}

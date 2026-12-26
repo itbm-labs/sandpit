@@ -100,8 +100,24 @@ func TestTLSInfo(t *testing.T) {
 	if !strings.Contains(rh.out(), "Remote socket (SSH):") || !strings.Contains(rh.out(), "on at "+rh.fake.dir) || !strings.Contains(rh.out(), "TLS listener:") || !strings.Contains(rh.out(), "off") {
 		t.Errorf("tls info (off):\n%s", rh.out())
 	}
+	if strings.Contains(rh.out(), "HTTP listener:") {
+		t.Errorf("tls info of an older daemon:\n%s", rh.out())
+	}
 	rh.fake.startTLS(t)
+	rh.fake.mu.Lock()
+	rh.fake.remote.Http = &api.RemoteHTTPAccess{}
+	rh.fake.mu.Unlock()
 	rh.mustRun(0, "system", "tls", "info")
+	if !strings.Contains(rh.out(), "off (set remote.http.listen; if it is set, sandpit doctor tells more)") {
+		t.Errorf("tls info with no HTTP listener:\n%s", rh.out())
+	}
+	rh.fake.mu.Lock()
+	rh.fake.remote.Http = &api.RemoteHTTPAccess{Enabled: true, Listen: ptr("127.0.0.1:7780")}
+	rh.fake.mu.Unlock()
+	rh.mustRun(0, "system", "tls", "info")
+	if !strings.Contains(rh.out(), "on at 127.0.0.1:7780") {
+		t.Errorf("tls info with an HTTP listener:\n%s", rh.out())
+	}
 	if !strings.Contains(rh.out(), "on at 127.0.0.1:") || !strings.Contains(rh.out(), "CA SHA-256:") || !strings.Contains(rh.out(), rh.fake.ca.sha256()) || !strings.Contains(rh.out(), "TLS names:") ||
 		!strings.Contains(rh.out(), "Server SHA-256:") || rh.fake.serverSHA256 == "" || !strings.Contains(rh.out(), rh.fake.serverSHA256) {
 		t.Errorf("tls info (on):\n%s", rh.out())

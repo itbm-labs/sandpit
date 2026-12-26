@@ -111,8 +111,8 @@ func parseExpiry(s string) (int64, error) {
 
 func (a *app) tokenCmd() *cobra.Command {
 	cmd := groupCmd("token", "Make, list and revoke the API tokens of the daemon")
-	cmd.Long = `Token manages the API tokens of the daemon. A remote client (ssh:// or
-tcp://) needs a token for each request. The scope of a token sets what the
+	cmd.Long = `Token manages the API tokens of the daemon. A remote client (ssh://, tcp://,
+https:// or http://) needs a token for each request. The scope of a token sets what the
 client can do: read (list and inspect), run (also make and use sandboxes)
 or admin (also change the policy, the secrets and the tokens). A run token
 can use only the host folders of its roots as a workspace or a mount.
@@ -140,7 +140,10 @@ the keychain of the client.
 
 The name has 1 to 64 characters: a to z, 0 to 9, ".", "_" and "-". The
 default expiry is 90 days. --format json writes the token and the value as
-JSON.`,
+JSON.
+
+For a client that connects through a tunnel or a reverse proxy (https://),
+use the scope run: the server in front of the daemon can read the token.`,
 		Example: `  sandpit token create ci --scope read --expires 30d
   sandpit token create laptop --scope run --root /srv/work`,
 		Args: exactArgs(1, "one token name"),

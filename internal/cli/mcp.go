@@ -326,7 +326,7 @@ func (a *app) mcpClient(tokenFile string) (*client.Client, string, error) {
 		if errors.As(err, &ud) {
 			return nil, "", &sandpitError{msg: err.Error(), hint: ud.Hint()}
 		}
-		return nil, "", &sandpitError{msg: err.Error(), hint: remoteHostHint(t.host)}
+		return nil, "", &sandpitError{msg: err.Error(), hint: clientHint(err, t.host)}
 	}
 	a.c, a.tgt = c, t
 	return c, token, nil
@@ -370,7 +370,8 @@ func mcpAccessError(err error) error {
 	}
 	var ce *client.Error
 	var un *client.UnreachableError
-	if errors.As(err, &ce) || errors.As(err, &un) {
+	var ge *client.GatewayError
+	if errors.As(err, &ce) || errors.As(err, &un) || errors.As(err, &ge) {
 		return err
 	}
 	return &sandpitError{msg: strings.TrimPrefix(err.Error(), "mcpserve: ")}

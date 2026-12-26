@@ -138,8 +138,8 @@ func looksLikePath(s string) bool {
 	return s == "." || s == ".." || strings.ContainsRune(s, '/') || strings.ContainsRune(s, filepath.Separator) || strings.HasPrefix(s, "~")
 }
 
-// remote tells if the daemon of the CLI is on a remote host (ssh:// or
-// tcp://). It does not connect to the daemon. Before the CLI makes its
+// remote tells if the daemon of the CLI is on a remote host
+// (client.IsRemoteHost). It does not connect to the daemon. Before the CLI makes its
 // client, it reads only --host, SANDPIT_HOST, the current host and the
 // hosts file, not the keychain.
 func (a *app) remote() bool {

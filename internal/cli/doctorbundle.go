@@ -214,6 +214,7 @@ func (r *report) value(v any) any {
 // only the names of those that are set.
 var bundleEnv = []string{
 	"SANDPIT_HOST", "SANDPIT_CONFIG_DIR", "SANDPIT_DATA_DIR", "SANDPIT_STATE_DIR", "SANDPIT_RUNTIME_DIR", "SANDPIT_TLS_BUNDLE",
+	"SANDPIT_HEADERS",
 	"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
 	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
 	"SSH_CONNECTION", "WSL_DISTRO_NAME",
