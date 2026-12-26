@@ -1279,7 +1279,11 @@ func waitCounted(t *testing.T, h *harness, n int, match func(audit.Record) bool)
 // the audit log, and that a summary counts the records that the gateway
 // did not write (review finding).
 func TestAuditRateLimit(t *testing.T) {
-	setAuditLimits(t, 10, 5, 5)
+	// The limiter gets no new tokens, and the window does not end: a busy
+	// computer can need seconds for the queries. The read of the log writes
+	// the summary.
+	setAuditLimits(t, 10, 0, 5)
+	auditLimits.Window = time.Hour
 	h := newHarness(t, testPolicy)
 	for i := 0; i < 40; i++ {
 		h.query(question(fmt.Sprintf("n%d.flood.example", i), dns.TypeA), "udp")
@@ -1289,7 +1293,7 @@ func TestAuditRateLimit(t *testing.T) {
 		t.Fatalf("summary %+v", r)
 	}
 	isDNS := func(r audit.Record) bool { return r.PathType == audit.PathDNS }
-	if n := waitCounted(t, h, 40, isDNS); n > 15 {
+	if n := waitCounted(t, h, 40, isDNS); n > 5 {
 		t.Fatalf("%d full records", n)
 	}
 	// Allowed connections are never limited.
@@ -1304,7 +1308,9 @@ func TestAuditRateLimit(t *testing.T) {
 // TestAuditRepeats checks that the same query again and again gives some full
 // records, and one summary for this name.
 func TestAuditRepeats(t *testing.T) {
+	// All queries are in one window, also on a busy computer.
 	setAuditLimits(t, 3, 1, 100)
+	auditLimits.Window = time.Hour
 	h := newHarness(t, testPolicy)
 	for range 20 {
 		h.query(question("again.example", dns.TypeA), "udp")
@@ -1320,7 +1326,9 @@ func TestAuditRepeats(t *testing.T) {
 // TestUpstreamLimitRecords checks that the connections over the upstream
 // connection limit do not flood the audit log.
 func TestUpstreamLimitRecords(t *testing.T) {
+	// All connections are in one window, also on a busy computer.
 	setAuditLimits(t, 5, 1, 100)
+	auditLimits.Window = time.Hour
 	oldLimit := upstreamLimit
 	upstreamLimit = 0
 	defer func() { upstreamLimit = oldLimit }()
