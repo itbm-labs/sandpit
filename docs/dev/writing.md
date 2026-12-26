@@ -85,6 +85,41 @@ comments and the times. To change the demo:
 - CI does not record the demo. The tests in `test/demo` check that the CLI
   knows the commands, and that `session.txt` has each step of the scenario.
 
+## The walkthrough video
+
+`docs/images/walkthrough` has the video of the desktop app that `README.md`
+shows:
+
+| File | Content |
+| --- | --- |
+| `walkthrough.mp4` | The video, with sound and captions. |
+| `preview.webp` | The short moving picture in the README, with no sound. |
+| `still.webp` | The picture for readers who turn motion off. |
+| `transcript.txt` | The words of the voice, and what the screen shows. |
+
+GitHub does not play a video file of the repository: not in the README, and not
+on the page of the file. So the README shows the moving picture, and a click
+downloads the video. GitHub plays only a video that a person attached to a
+comment, for example in a pull request. The link to such an attachment, on a
+line of its own, shows a player in the README.
+
+When you make the video again, obey these rules:
+
+- Record the real app, a real sandbox and a real agent. Do not draw a screen,
+  and do not edit one.
+- You can cut a wait, or play it faster. Show the speed on the screen while a
+  wait plays faster.
+- Record with a new user account and small example projects. Look at each
+  screen of the video for keys, names and paths of your own.
+- Give the voice and the captions the same words. Compare each sentence with
+  the documentation.
+- Before you show the attempts of a task, compare their changes. When two
+  attempts have the same changes, find the cause and record the task again.
+- The text below the picture in the README must tell what is not real, for
+  example a synthetic voice.
+- Keep the video below 10 MB, because each version stays in the Git history.
+  This is also the limit for a video in a comment on GitHub.
+
 ## The documentation site
 
 `website/` makes a static site from the same pages. The pages are for GitHub

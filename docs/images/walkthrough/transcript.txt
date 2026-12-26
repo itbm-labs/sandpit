@@ -1,0 +1,79 @@
+A walkthrough of the Sandpit desktop app
+
+Length: 1 min 53 s
+
+The app, the sandboxes and the agents are real. The video leaves out some
+waits, and plays some parts faster. It shows the speed while a long wait plays
+faster. The voice is synthetic. The captions have the same words as the voice.
+The first card and the last card show the words in a shorter form.
+
+Claude Code uses Claude Haiku 5.5 through OpenRouter. Codex CLI and OpenCode
+use open models of Ollama Cloud in place of their usual models: GLM 5.4 and
+DeepSeek V4.1 Flash. The keys on the screens are demo values. The sandboxes
+use gVisor. The settings are not all the defaults: approvals are on, and the
+three attempts run at the same time.
+
+[0:00]
+Screen: The name and the icon of Sandpit.
+Voice: Sandpit runs coding agents in isolated sandboxes, on your own computer.
+
+[0:05]
+Screen: The Sandboxes screen. The user selects "New sandbox", Claude Code, the
+mode "Review" and the folder ~/src/corner-cafe, then "Create". The terminal of
+the sandbox opens, and Claude Code starts.
+Voice: Choose an agent, and the folder of your project.
+Voice: In review mode, your files do not change until you say so.
+
+[0:22]
+Screen: The user types a prompt: "Show the next bank holiday under the opening
+hours. Get the dates from https://www.gov.uk/bank-holidays.json and add a
+test." An approval window opens: "claude-corner-cafe wants to connect to
+www.gov.uk:443". The user selects "Allow for this sandbox". Claude Code
+changes the files and runs the tests. The state of the sandbox becomes
+"Finished".
+Voice: The agent works with no permission prompts, because the sandbox is the
+boundary.
+Voice: With approvals on, Sandpit asks you before the agent connects to a host
+that no rule allows.
+Voice: Then the agent completes the work.
+
+[0:43]
+Screen: The Network tab of the sandbox. Each line of the table has a
+destination, a decision and a rule. The pointer shows the line of
+www.gov.uk:443.
+Voice: Each connection is in the log, with the rule that allowed it.
+
+[0:52]
+Screen: The Secrets screen, with the services that can have a key. The service
+"openrouter" is set.
+Voice: The keys that you give to Sandpit stay on the host.
+
+[0:58]
+Screen: A new shell in the sandbox. The command "echo $OPENROUTER_API_KEY"
+prints a placeholder.
+Voice: The sandbox gets only a placeholder.
+
+[1:05]
+Screen: The Changes tab, with four changed files. The user reads the changes
+of src/page.js, selects all files, then "Apply selected" and "Apply". The app
+shows "Applied 4 changes" and the button "Undo the apply".
+Voice: Read each change, then apply the ones that you want.
+Voice: You can undo that, too.
+
+[1:20]
+Screen: The New task dialog. The user gives the folder ~/src/recipe-box, the
+prompt "Write a shopping list for several recipes. Add up the same
+ingredients, and add a test.", the agents Claude Code, Codex CLI and OpenCode,
+and the check "npm test". The three attempts succeed, and the check of each
+one passes.
+Voice: Or give one task to three agents.
+Voice: Sandpit runs your tests on each result, and you pick the best one.
+
+[1:40]
+Screen: The changes of the first attempt. Then the menu of the button "Pick",
+with "Make a branch" and "Open a pull request".
+
+[1:47]
+Screen: The name and the icon of Sandpit, "Open source, No account, No
+telemetry", and the address github.com/itbm-labs/sandpit.
+Voice: Sandpit is open source, with no account and no telemetry.
