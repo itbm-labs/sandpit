@@ -889,7 +889,8 @@ func TestReplayReview(t *testing.T) {
 	want("after an overflow", "lost", "host version")
 	// A name that a program uses during the replay stays. The repeated drop
 	// removes it, with no other host change.
-	r.dropAgain = 200 * time.Millisecond
+	dropped := make(chan struct{}, 1)
+	r.dropAgain, r.dropped = 200*time.Millisecond, func() { dropped <- struct{}{} }
 	write("used", "old")
 	f, err := os.Open(filepath.Join(ws, "used"))
 	if err != nil {
@@ -902,10 +903,11 @@ func TestReplayReview(t *testing.T) {
 		t.Error("the overlay dropped a name in use at once: this part of the test proves nothing")
 	}
 	f.Close()
-	for end := time.Now().Add(10 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if b, err := os.ReadFile(filepath.Join(ws, "used")); err == nil && string(b) == "host version" {
-			break
-		}
+	// A read of the test at the moment of the drop would use the name again.
+	select {
+	case <-dropped:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no repeated drop")
 	}
 	want("after the repeated drop", "used", "host version")
 

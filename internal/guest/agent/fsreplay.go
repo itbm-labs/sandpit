@@ -176,8 +176,10 @@ type fsReplay struct {
 	// dropAgain is the time until the repeated drop of the names. again is
 	// its timer, or nil. againLower tells that a batch since the last
 	// repeated drop also dropped the names of the lower layer. mu protects
-	// again and againLower.
+	// again and againLower. dropped, when it is not nil, runs after each
+	// repeated drop (tests).
 	dropAgain  time.Duration
+	dropped    func()
 	mu         sync.Mutex
 	again      *time.Timer
 	againLower bool
@@ -538,6 +540,9 @@ func (r *fsReplay) dropLater(lower bool) {
 		r.againLower = false
 		r.mu.Unlock()
 		_ = r.dropReviewNames(lower)
+		if r.dropped != nil {
+			r.dropped()
+		}
 	})
 }
 
