@@ -401,7 +401,22 @@ func (d *decoder) Close() error { return d.dec.Close() }
 // decoderSource is the source that the codec of a decoder reads.
 type decoderSource decoder
 
+// tooMuch tells if one read of the decoder took more compressed data than a
+// text of the size of scanBody.buf can need. A decoder reads data with no
+// text, such as a frame that zstd skips, to its end in one read, and
+// scanBody.step cannot check its limit before that.
+func (s *decoderSource) tooMuch() bool {
+	if s.held == nil || s.held.Len() <= 2*maxHeldBody {
+		return false
+	}
+	s.srcErr = errScrubBomb
+	return true
+}
+
 func (s *decoderSource) Read(p []byte) (int, error) {
+	if s.tooMuch() {
+		return 0, s.srcErr
+	}
 	n, err := s.src.Read(p)
 	s.in += int64(n)
 	if s.held != nil {
@@ -414,6 +429,9 @@ func (s *decoderSource) Read(p []byte) (int, error) {
 }
 
 func (s *decoderSource) ReadByte() (byte, error) {
+	if s.tooMuch() {
+		return 0, s.srcErr
+	}
 	if br, ok := s.src.(io.ByteReader); ok {
 		b, err := br.ReadByte()
 		if err != nil {

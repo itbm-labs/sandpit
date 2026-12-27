@@ -612,3 +612,63 @@ func FuzzScrubHost(f *testing.F) {
 		}
 	})
 }
+
+// repeated reads head, then n bytes that repeat unit.
+type repeated struct {
+	head, unit []byte
+	n, off     int
+}
+
+func (r *repeated) Read(p []byte) (int, error) {
+	if len(r.head) > 0 {
+		n := copy(p, r.head)
+		r.head = r.head[n:]
+		return n, nil
+	}
+	if r.n <= 0 {
+		return 0, io.EOF
+	}
+	p = p[:min(len(p), r.n)]
+	for i := range p {
+		p[i] = r.unit[r.off%len(r.unit)]
+		r.off++
+	}
+	r.n -= len(p)
+	return len(p), nil
+}
+
+// A body can have much data that gives no text. The gateway holds the
+// compressed data until it has checked the text, so a server could fill the
+// memory with it. A decoder skips all of this data in one read.
+func TestScrubHostCodedNoText(t *testing.T) {
+	v, _ := loadValues(t)
+	const size = 64 << 20
+	frame := binary.LittleEndian.AppendUint32(nil, 0x184d2a5f)
+	frame = binary.LittleEndian.AppendUint32(frame, size)
+	for _, c := range []struct {
+		name, coding string
+		head, unit   []byte
+	}{
+		{"zstd, a skipped frame at the start", "zstd", frame, []byte{0}},
+		{"zstd, a skipped frame after the text", "zstd", slices.Concat(encode(t, "zstd", []byte("text")), frame), []byte{0}},
+		{"gzip, members with no text", "gzip", encode(t, "gzip", []byte("text")), encode(t, "gzip", nil)},
+		{"deflate, blocks with no text", "raw", nil, []byte{0, 0, 0, 0xff, 0xff}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resp := codedResponse(c.coding, nil, true)
+			resp.Body = io.NopCloser(&repeated{head: c.head, unit: c.unit, n: size})
+			resp.ContentLength = int64(len(c.head)) + size
+			resp.Header.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+			if err := v.ScrubHost(resp, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := io.Copy(io.Discard, resp.Body); !errors.Is(err, errScrubBomb) {
+				t.Errorf("the body ends with %v, want %v", err, errScrubBomb)
+			}
+			b := resp.Body.(readCloser).Reader.(*scanBody)
+			if n := b.held.Cap() + b.ready.Cap(); n > 6*maxHeldBody {
+				t.Errorf("the gateway held %d MiB, the limit is %d MiB", n>>20, maxHeldBody>>20)
+			}
+		})
+	}
+}
