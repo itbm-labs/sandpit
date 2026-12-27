@@ -1284,6 +1284,36 @@ func TestMCPLoginBrowserOverSSH(t *testing.T) {
 	}
 }
 
+// TestMCPLoginPlainStore checks the warning for a secret file that is not
+// encrypted: a login gives it one time, on stderr, and no other store gives it.
+func TestMCPLoginPlainStore(t *testing.T) {
+	const warning = "Warning: the secret file of the daemon is not encrypted. "
+	h := newHarness(t)
+	h.srv.AddMCPServer(oauthDef("global", "linear"))
+	newMCPLoginFake(t, h)
+	withDisplay(h)
+	for store, want := range map[string]int{"file": 1, "keychain": 0, "file+systemd-creds": 0, "file+dpapi": 0} {
+		h.srv.Lock()
+		h.srv.Info.SecretStore = store
+		h.srv.Unlock()
+		for _, format := range []string{"table", "json"} {
+			h.mustRun(0, "--format", format, "mcp", "login", "linear", "--no-browser")
+			if n := strings.Count(h.errs(), warning); n != want || strings.Contains(h.out(), "Warning") {
+				t.Errorf("%s, %s: %d warnings, want %d: stdout %q, stderr %q", store, format, n, want, h.out(), h.errs())
+			}
+		}
+	}
+
+	// A login that fails stores nothing, so it gives no warning.
+	h.srv.Lock()
+	h.srv.Info.SecretStore = "file"
+	h.srv.Unlock()
+	h.stdin = strings.NewReader("")
+	if code := h.run("mcp", "login", "linear", "--method", "manual"); code == 0 || strings.Contains(h.errs(), warning) {
+		t.Errorf("failed login: exit %d, stderr %q", code, h.errs())
+	}
+}
+
 func TestMCPLoginBrowser(t *testing.T) {
 	h := newHarness(t)
 	h.srv.AddMCPServer(oauthDef("global", "linear"))

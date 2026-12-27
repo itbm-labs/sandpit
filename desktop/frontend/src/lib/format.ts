@@ -86,3 +86,13 @@ export function plural(n: number, one: string, many: string): string {
 export function nameClass(name: string): string {
   return name.length > 16 ? "cell-clip name long" : "cell-clip name";
 }
+
+/**
+ * splitPath returns the start of a path and its last part. The start ends
+ * with the separator, so the two texts together are the path. It knows the
+ * separators of all systems, because a remote daemon can use another one.
+ */
+export function splitPath(path: string): [string, string] {
+  const at = Math.max(path.lastIndexOf("/", path.length - 2), path.lastIndexOf("\\", path.length - 2)) + 1;
+  return path.length < 2 ? ["", path] : [path.slice(0, at), path.slice(at)];
+}

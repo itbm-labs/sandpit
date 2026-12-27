@@ -8,12 +8,13 @@
 import { Ago } from "../../components/Ago.tsx";
 import { Menu, type MenuItem } from "../../components/Menu.tsx";
 import { Page } from "../../components/Page.tsx";
+import { PathText } from "../../components/PathText.tsx";
 import { Untrusted } from "../../components/Untrusted.tsx";
 import { isCode } from "../../lib/errors.ts";
 import { plural } from "../../lib/format.ts";
 import { href } from "../../lib/router.ts";
 import type { api } from "../../lib/services.ts";
-import { cleanText, Limits } from "../../lib/text.ts";
+import { cleanText } from "../../lib/text.ts";
 import type { ScreenProps } from "../../routes.tsx";
 import { AttemptPage } from "./AttemptPage.tsx";
 import { agentNames, folderOf, taskBadge, taskSummary } from "./model.ts";
@@ -107,9 +108,7 @@ function TaskList() {
                       <span className="cell-clip narrow">{cleanText(agentNames(t).join(", "), 120)}</span>
                     </td>
                     <td>
-                      <span className="cell-clip mono" title={cleanText(folderOf(t), Limits.path)}>
-                        <Untrusted value={folderOf(t)} max={Limits.path} />
-                      </span>
+                      <PathText value={folderOf(t)} />
                     </td>
                     <td>
                       <Ago value={t.created_at} />

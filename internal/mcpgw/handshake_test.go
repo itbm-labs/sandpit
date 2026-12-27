@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/itbm-labs/sandpit/internal/waittest"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -173,8 +174,8 @@ func TestHandshakeSlowLegacy(t *testing.T) {
 }
 
 // TestHandshakeSlowModern checks a server of the present protocol that
-// starts slowly and then refuses initialize: the upstream connects one more
-// time and waits for its answer.
+// starts slowly. Mostly it refuses initialize: the upstream then connects one
+// more time and waits for its answer.
 func TestHandshakeSlowModern(t *testing.T) {
 	h := newStdioHarness(t)
 	ready := make(chan struct{})
@@ -199,9 +200,12 @@ func TestHandshakeSlowModern(t *testing.T) {
 	if err != nil || len(res.Tools) == 0 {
 		t.Fatalf("tools = %+v, %v", res, err)
 	}
-	if hs := known.get(stdioDef()); hs != handshakeModern {
-		t.Errorf("handshake = %d", hs)
-	}
+	// The server works on the two requests at the same time. When it does
+	// initialize first, it accepts it, and the session starts with the earlier
+	// protocol. Its answer to server/discover then comes a moment later.
+	waittest.Until(t, "the handshake of the present protocol", func() bool {
+		return known.get(stdioDef()) == handshakeModern
+	})
 	if u.r.failures() != 0 {
 		t.Errorf("failures = %d", u.r.failures())
 	}
