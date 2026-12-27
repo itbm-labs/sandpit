@@ -223,6 +223,10 @@ In the code, but not in the release files yet:
   for example `sit`, which a VPN can load. Before, each sandbox failed to
   start there with `the helper has the network interface "sit0"`. The check
   of the backend now also tells such a problem, so `auto` can use gVisor.
+- When a driver plug-in stops during a call that can run twice, such as a
+  stop or a status, the daemon now always waits for the new process. Before,
+  the call could fail with `the client connection is closing`, and the
+  sandbox got the state `error` while it ran.
 
 ### Known limits
 
