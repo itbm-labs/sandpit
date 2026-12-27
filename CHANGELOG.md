@@ -204,6 +204,11 @@ In the code, but not in the release files yet:
 - The gateway now also finds a secret value in the parts of a compressed
   response that a decoder skips: data after the end of a `deflate` body, the
   comment of a `gzip` body, and a `zstd` frame with no text.
+- With `credentials.only_injected`, a sandbox can no longer send another
+  credential next to the placeholder of a custom secret or a kit, for example
+  as the password of `Basic` credentials whose user name is the placeholder.
+  The gateway now keeps only a value that is the placeholder and nothing else,
+  and the policy log tells you when it removed one.
 
 ### Known limits
 

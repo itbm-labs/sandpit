@@ -622,6 +622,11 @@ hosts and checks each request:
   headers and query parameters of API keys and tokens, presigned URLs, and
   the cookies of a login. The record in the policy log tells you when it
   removed a key.
+- The value of such a header, parameter or cookie must be only the
+  placeholder, or a scheme and the placeholder, for example
+  `Bearer PLACEHOLDER`. In `Basic` credentials, the placeholder must be the
+  password, or the user name with no password. The gateway removes a value with
+  other text next to the placeholder, because this text can be a key.
 - It blocks other requests with the rule ID `builtin:only-injected`. The
   page of the block has the command that sets the secret. When the sandbox
   used a key of its own, you also get an alert of the kind
@@ -651,6 +656,10 @@ safe for secret data:
   allows. With a GitHub token, it can push your code to a public repository
   or make a public gist. Use a token for one repository, and
   [HTTP rules](#http-method-and-path-rules).
+- **A key in the body of a request.** The gateway does not look for keys in
+  the body. Some services, for example GitLab, also take a token in a field of
+  a form. To stop this, do not allow the host, or allow only downloads with an
+  [HTTP rule](#http-method-and-path-rules).
 - **Hosts that are not in the table.** Package registries and container
   registries also take uploads with a key, for example `npm publish`. For
   these hosts, allow only downloads:
