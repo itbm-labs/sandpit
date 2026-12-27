@@ -309,7 +309,7 @@ func VerifyBundle(data []byte, digest string, keys []Key) []string {
 	}
 	hexDigest, ok := strings.CutPrefix(digest, "sha256:")
 	for _, s := range st.Subject {
-		if ok && s.Digest["sha256"] == hexDigest {
+		if got := s.Digest["sha256"]; ok && got != "" && got == hexDigest {
 			return ids
 		}
 	}
@@ -330,6 +330,7 @@ type Signature struct {
 
 // ParseSigner reads a private key: a PEM key with no passphrase, or an OpenSSH
 // key. passphrase asks for the passphrase of an SSH key; it can be nil.
+// ParseSigner clears the passphrase after its use.
 func ParseSigner(data []byte, passphrase func() ([]byte, error)) (crypto.Signer, Key, error) {
 	raw, err := ssh.ParseRawPrivateKey(data)
 	var pe *ssh.PassphraseMissingError
@@ -341,6 +342,7 @@ func ParseSigner(data []byte, passphrase func() ([]byte, error)) (crypto.Signer,
 		if perr != nil {
 			return nil, Key{}, perr
 		}
+		defer clear(pw)
 		raw, err = ssh.ParseRawPrivateKeyWithPassphrase(data, pw)
 	}
 	if err != nil {

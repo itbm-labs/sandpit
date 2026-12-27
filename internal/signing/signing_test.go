@@ -1,6 +1,7 @@
 package signing
 
 import (
+	"bytes"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -9,6 +10,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
 	"slices"
 	"strings"
@@ -103,6 +105,69 @@ func TestSign(t *testing.T) {
 			}
 			if got := VerifySimple(append([]byte(" "), sig.Payload...), text, digest, []Key{k}); len(got) != 0 {
 				t.Errorf("%T: a changed payload counts", key)
+			}
+		}
+	}
+}
+
+// TestVerifyBundleSubject checks that a signed statement is only for an image
+// with one of its SHA-256 digests. A statement with no such digest is for no
+// image, also when the digest of the image is empty.
+func TestVerifyBundleSubject(t *testing.T) {
+	key := edKey(t)
+	k, err := newKey(key.Public())
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := strings.Repeat("ab", 32)
+	for _, tt := range []struct {
+		name    string
+		subject map[string]string
+		digest  string
+		want    int
+	}{
+		{"its digest", map[string]string{"sha256": digest}, "sha256:" + digest, 1},
+		{"another digest", map[string]string{"sha256": digest}, "sha256:" + strings.Repeat("cd", 32), 0},
+		{"no SHA-256 digest", map[string]string{"sha512": "aa"}, "sha256:" + digest, 0},
+		{"no digests", map[string]string{"sha512": "aa"}, "sha256:", 0},
+		{"no digest of the image", map[string]string{"sha256": digest}, "", 0},
+	} {
+		st, err := json.Marshal(map[string]any{"predicateType": signPredicate, "subject": []any{map[string]any{"digest": tt.subject}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal(map[string]any{"mediaType": BundleType + ".v0.3+json", "dsseEnvelope": map[string]any{
+			"payload": st, "payloadType": inTotoType,
+			"signatures": []any{map[string]any{"sig": ed25519.Sign(key, preAuth(inTotoType, st))}},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := VerifyBundle(b, tt.digest, []Key{k}); len(got) != tt.want {
+			t.Errorf("%s: %d keys, want %d", tt.name, len(got), tt.want)
+		}
+	}
+}
+
+// TestParseSignerClearsPassphrase checks that the passphrase does not stay in
+// the buffer, with a right and a wrong passphrase, and that the key works.
+func TestParseSignerClearsPassphrase(t *testing.T) {
+	b, err := ssh.MarshalPrivateKeyWithPassphrase(edKey(t), "", []byte("right-pass"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pass := range []string{"wrong-pass", "right-pass"} {
+		buf := []byte(pass)
+		s, _, err := ParseSigner(pem.EncodeToMemory(b), func() ([]byte, error) { return buf, nil })
+		if (err == nil) != (pass == "right-pass") {
+			t.Fatalf("%s: %v", pass, err)
+		}
+		if !bytes.Equal(buf, make([]byte, len(pass))) {
+			t.Errorf("%s: the passphrase stays in the buffer", pass)
+		}
+		if err == nil {
+			if _, err := Sign(s, "example.com/a", "sha256:"+strings.Repeat("ab", 32)); err != nil {
+				t.Error(err)
 			}
 		}
 	}
