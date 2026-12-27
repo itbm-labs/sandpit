@@ -219,6 +219,10 @@ In the code, but not in the release files yet:
 - In a sandbox in review mode, a file that the agent deleted in a Btrfs
   subvolume of the workspace does not come back after you discard another
   change in the same folder.
+- The libkrun backend now works on a host whose kernel has a tunnel module,
+  for example `sit`, which a VPN can load. Before, each sandbox failed to
+  start there with `the helper has the network interface "sit0"`. The check
+  of the backend now also tells such a problem, so `auto` can use gVisor.
 
 ### Known limits
 

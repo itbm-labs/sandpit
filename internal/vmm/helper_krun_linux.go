@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -437,17 +438,43 @@ func checkKVM(path string) error {
 	return nil
 }
 
+// fallbackTunnels are the interfaces that the tunnel modules of the kernel
+// make in each new network namespace when net.core.fb_tunnels_only_for_init_net
+// is 0, the default. Nothing can remove them. They are down, have no address
+// and give no network.
+var fallbackTunnels = []string{
+	"tunl0", "gre0", "gretap0", "erspan0", "ip_vti0", // IPv4
+	"sit0", "ip6tnl0", "ip6gre0", "ip6_vti0", // IPv6
+}
+
 // checkNetNamespace makes sure that the helper has no network: its network
-// namespace has no interface but lo.
+// namespace has no interface but lo and unused fallback tunnels.
 func checkNetNamespace() error {
 	ifs, err := net.Interfaces()
 	if err != nil {
 		return fmt.Errorf("list the network interfaces: %w", err)
 	}
+	return checkInterfaces(ifs, func(i net.Interface) ([]net.Addr, error) { return i.Addrs() })
+}
+
+// checkInterfaces is checkNetNamespace for the interfaces ifs. addrs gives
+// the addresses of an interface.
+func checkInterfaces(ifs []net.Interface, addrs func(net.Interface) ([]net.Addr, error)) error {
 	for _, i := range ifs {
-		if i.Name != "lo" {
-			return fmt.Errorf("the helper has the network interface %q; start it in a new network namespace", i.Name)
+		if i.Name == "lo" {
+			continue
 		}
+		if slices.Contains(fallbackTunnels, i.Name) && i.Flags&net.FlagUp == 0 {
+			a, err := addrs(i)
+			if err != nil {
+				return fmt.Errorf("list the addresses of the network interface %q: %w", i.Name, err)
+			}
+			if len(a) == 0 {
+				continue
+			}
+		}
+		return fmt.Errorf("the helper has the network interface %q; start it in a new network namespace. "+
+			"If the kernel makes this interface in each new network namespace, set the sysctl net.core.fb_tunnels_only_for_init_net to 1", i.Name)
 	}
 	return nil
 }
@@ -678,9 +705,10 @@ func copyRest(r *os.File, w *lineLog, buf []byte) {
 const probeMAC = "5a:94:ef:e4:0c:de"
 
 // runProbeKrun is "sandpit-vmm probe --krun". The driver runs it in the
-// namespaces of a libkrun helper. It checks /dev/kvm, loads the libraries,
-// configures a small test VM with all the devices of a sandbox but disks,
-// and applies the jail. It does not start the VM. dir is an empty folder
+// namespaces of a libkrun helper. It checks /dev/kvm and the network
+// namespace, loads the libraries, configures a small test VM with all the
+// devices of a sandbox but disks, and applies the jail. It does not start
+// the VM. dir is an empty folder
 // for the test files; the probe empties it again before the jail. It
 // prints a vmmconf.KrunProbeResult.
 func runProbeKrun(dir, libPath, fwPath string) int {
@@ -690,6 +718,10 @@ func runProbeKrun(dir, libPath, fwPath string) int {
 	var r vmmconf.KrunProbeResult
 	if err := krunCheckKVM(kvmDevice); err != nil {
 		r.KVM = err.Error()
+	}
+	// The jail refuses the netlink socket of this check.
+	if err := checkNetNamespace(); err != nil {
+		r.Network = err.Error()
 	}
 	j := krunJail{runtimeDir: dir, kvm: kvmDevice, root: os.Geteuid() == 0}
 	if lib, err := krun.Open(libPath, fwPath); err != nil {

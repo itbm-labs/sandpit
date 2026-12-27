@@ -427,7 +427,11 @@ func TestMicroVMHelperJail(t *testing.T) {
 	if h, self := nsOf(hp, "user"), nsOf("self", "user"); !IsRoot() && (h == "" || h == self) {
 		t.Errorf("the rootless helper %d is in the user namespace of the test (%s)", pid, h)
 	}
-	if got := netDevices(readFile(t, "/proc/"+hp+"/net/dev")); !slices.Equal(got, []string{"lo"}) {
+	// The kernel can make fallback tunnels in each new namespace. The helper
+	// checks that they are down.
+	tunnels := []string{"tunl0", "gre0", "gretap0", "erspan0", "ip_vti0", "sit0", "ip6tnl0", "ip6gre0", "ip6_vti0"}
+	got := slices.DeleteFunc(netDevices(readFile(t, "/proc/"+hp+"/net/dev")), func(name string) bool { return slices.Contains(tunnels, name) })
+	if !slices.Equal(got, []string{"lo"}) {
 		t.Errorf("the network namespace of the helper %d has the interfaces %v, want only lo", pid, got)
 	}
 

@@ -553,7 +553,15 @@ does not work. `sandpit inspect NAME` shows the backend of a sandbox.
    [The files of the libkrun backend](install.md#the-files-of-the-libkrun-backend).
 5. On Ubuntu 23.10 and later, install the AppArmor profile. See
    [User namespaces are blocked](#user-namespaces-are-blocked).
-6. Restart the daemon:
+6. If the reason names a network interface in the network namespace of the
+   helper, a module of the kernel makes this interface in each new
+   namespace. For a tunnel module, turn this off:
+
+   ```console
+   $ sudo sysctl -w net.core.fb_tunnels_only_for_init_net=1
+   ```
+
+7. Restart the daemon:
 
    ```console
    $ sandpit daemon restart

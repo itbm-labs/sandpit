@@ -146,6 +146,9 @@ func probeProblems(k *checker, r vmmconf.KrunProbeResult, kvmOK bool) {
 	if r.KVM != "" && kvmOK {
 		k.problem("the helper cannot use KVM: %s", cleanText(r.KVM, maxGuestText))
 	}
+	if r.Network != "" {
+		k.problem("the network namespace of the helper is not empty: %s", cleanText(r.Network, maxGuestText))
+	}
 	if r.Libkrun != "" {
 		k.problem("the helper cannot load libkrun and libkrunfw: %s; install the libkrun files of the Sandpit release, "+
 			"or set microvm.libkrun_path and microvm.kernel_path", cleanText(r.Libkrun, maxGuestText))

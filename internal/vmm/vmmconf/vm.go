@@ -366,12 +366,15 @@ type VZProbeResult struct {
 func (r VZProbeResult) OK() bool { return r.VZ == "" && r.Config == "" && r.Seatbelt == "" }
 
 // KrunProbeResult is the output of "sandpit-vmm probe --krun", one JSON
-// object. KVM, Libkrun, Config and Jail are error texts, or empty when the
-// check passed.
+// object. KVM, Network, Libkrun, Config and Jail are error texts, or empty
+// when the check passed.
 type KrunProbeResult struct {
 	// KVM is the result of the check of /dev/kvm: the device opens for
 	// reading and writing, and it has the KVM API version 12.
 	KVM string `json:"kvm,omitempty"`
+	// Network is the result of the check of the network namespace: it has
+	// no network that a helper could use.
+	Network string `json:"network,omitempty"`
 	// Libkrun is the result of the load of libkrunfw and libkrun.
 	Libkrun string `json:"libkrun,omitempty"`
 	// Config is the result of a test configuration of a small VM with
@@ -386,5 +389,5 @@ type KrunProbeResult struct {
 
 // OK tells if all checks passed.
 func (r KrunProbeResult) OK() bool {
-	return r.KVM == "" && r.Libkrun == "" && r.Config == "" && r.Jail == ""
+	return r.KVM == "" && r.Network == "" && r.Libkrun == "" && r.Config == "" && r.Jail == ""
 }

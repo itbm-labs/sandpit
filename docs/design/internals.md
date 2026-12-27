@@ -3361,7 +3361,11 @@ Package `vmm/krun` is the only package that calls libkrun:
 `sandpit-vmm krun --config vmm.json` holds one microVM. `vmm.json` has the
 kind `libkrun` and a `vm` section. The driver starts the helper with
 `vmmconf.KrunSysProcAttr`: a new session and a new network namespace with
-only `lo`. A rootless daemon also gives it a user namespace that maps only
+only `lo`. When a tunnel module such as `sit` is in the kernel, the kernel
+also makes a fallback tunnel there, such as `sit0`, and nothing can remove
+it. The helper accepts these names only when the tunnel is down and has no
+address, and refuses to start with any other interface. The probe of the
+driver does the same check. A rootless daemon also gives it a user namespace that maps only
 the user and the group of the daemon, so the helper needs no `newuidmap`.
 
 The helper makes a `SOCK_DGRAM` socket pair. libkrun gets one end

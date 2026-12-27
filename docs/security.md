@@ -143,10 +143,12 @@ protection against a skilled attacker who targets you.
 On the libkrun backend, the helper process of each sandbox holds the
 microVM:
 
-- The helper runs in its own network namespace with no network card. The
-  only network card of the guest connects to the user-space network stack
-  of the helper, so all traffic goes to the gateway. The TSI network of
-  libkrun, which sends guest sockets to the host network, is always off.
+- The helper runs in its own network namespace with no network card. On some
+  hosts, the kernel puts an unused tunnel there, such as `sit0`. It is down
+  and has no address, so it gives no network. The only network card of the
+  guest connects to the user-space network stack of the helper, so all
+  traffic goes to the gateway. The TSI network of libkrun, which sends guest
+  sockets to the host network, is always off.
 - Before the microVM starts, the helper applies Landlock and seccomp to
   itself. Landlock gives it access only to the libraries, the disks and the
   shared folders of the sandbox, its runtime folder and `/dev/kvm`.

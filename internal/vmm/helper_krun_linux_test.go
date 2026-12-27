@@ -20,6 +20,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/itbm-labs/sandpit/internal/guestproto"
 	"github.com/itbm-labs/sandpit/internal/helperproto"
 	"github.com/itbm-labs/sandpit/internal/userns"
@@ -537,6 +539,97 @@ func TestKrunHelperNetNamespace(t *testing.T) {
 	}
 }
 
+// newNetNamespace gives the test a new network namespace, as the one that
+// vmmconf.KrunSysProcAttr makes. The goroutine stays on its thread, and the
+// thread and the namespace end with the test.
+func newNetNamespace(t *testing.T) {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("a new network namespace needs root")
+	}
+	runtime.LockOSThread()
+	if err := unix.Unshare(unix.CLONE_NEWNET); err != nil {
+		t.Skipf("make a network namespace: %v", err)
+	}
+}
+
+// addInterface makes a network interface in the network namespace of the
+// test. It is down and has no address, as the interfaces that the tunnel
+// modules of the kernel make.
+func addInterface(t *testing.T, name string) {
+	t.Helper()
+	fd, err := openTAP(name)
+	if err != nil {
+		t.Skipf("make the interface %s: %v", name, err)
+	}
+	t.Cleanup(func() { unix.Close(fd) })
+}
+
+// With the kernel module sit (a VPN can load it), each new network
+// namespace has the interface sit0, and nothing can remove it. A helper
+// must start there. This kernel may have no such module, so a TAP device
+// has the name.
+func TestKrunHelperFallbackTunnel(t *testing.T) {
+	lib, fw := fakeKrunLibs(t)
+	newNetNamespace(t)
+	if err := checkNetNamespace(); err != nil {
+		t.Errorf("an empty namespace: %v", err)
+	}
+	addInterface(t, "sit0")
+	if err := checkNetNamespace(); err != nil {
+		t.Errorf("a namespace with lo and sit0: %v", err)
+	}
+	s := newKrunSandbox(t, lib, fw)
+	cmd := s.command(t, s.helperArgs())
+	cmd.SysProcAttr = nil // it stays in this namespace
+	err := cmd.Run()
+	if log := s.vmmLog(t); strings.Contains(log, "network interface") {
+		t.Errorf("exit %v; log:\n%s", err, log)
+	}
+}
+
+// The probe reports a network namespace that the helper refuses. So the
+// daemon tells the problem before the first sandbox, and the backend auto
+// uses gVisor.
+func TestKrunProbeNetNamespace(t *testing.T) {
+	lib, fw := fakeKrunLibs(t)
+	newNetNamespace(t)
+	addInterface(t, "eth0")
+	r := runProbeIn(t, nil, lib, fw)
+	if r.OK() || !strings.Contains(r.Network, `"eth0"`) || r.Config != "" || r.Jail != "" {
+		t.Errorf("probe %+v", r)
+	}
+}
+
+func TestCheckInterfaces(t *testing.T) {
+	addr := []net.Addr{&net.IPNet{IP: net.IPv4(10, 0, 0, 2), Mask: net.CIDRMask(24, 32)}}
+	lo := net.Interface{Name: "lo", Flags: net.FlagUp | net.FlagLoopback}
+	for _, tt := range []struct {
+		name  string
+		list  []net.Interface
+		addrs []net.Addr
+		err   error
+		want  string // a part of the error, or empty
+	}{
+		{name: "no interface"},
+		{name: "lo", list: []net.Interface{lo}, addrs: addr},
+		{name: "sit0", list: []net.Interface{lo, {Name: "sit0"}}},
+		{name: "all tunnels", list: []net.Interface{lo, {Name: "tunl0"}, {Name: "gre0"}, {Name: "gretap0"}, {Name: "erspan0"},
+			{Name: "ip_vti0"}, {Name: "sit0"}, {Name: "ip6tnl0"}, {Name: "ip6gre0"}, {Name: "ip6_vti0"}}},
+		{name: "sit0 is up", list: []net.Interface{lo, {Name: "sit0", Flags: net.FlagUp}}, want: `"sit0"`},
+		{name: "sit0 has an address", list: []net.Interface{lo, {Name: "sit0"}}, addrs: addr, want: `"sit0"`},
+		{name: "no addresses of sit0", list: []net.Interface{lo, {Name: "sit0"}}, err: errors.New("no netlink"), want: "no netlink"},
+		{name: "another tunnel", list: []net.Interface{lo, {Name: "sit1"}}, want: `"sit1"`},
+		{name: "eth0 is down", list: []net.Interface{lo, {Name: "eth0"}}, want: `"eth0"`},
+		{name: "after a tunnel", list: []net.Interface{{Name: "sit0"}, {Name: "wg0", Flags: net.FlagUp}}, want: `"wg0"`},
+	} {
+		err := checkInterfaces(tt.list, func(net.Interface) ([]net.Addr, error) { return tt.addrs, tt.err })
+		if (err == nil) != (tt.want == "") || err != nil && !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: %v, want %q", tt.name, err, tt.want)
+		}
+	}
+}
+
 // realKrunLibs returns the real libraries of SANDPIT_TEST_LIBKRUN and
 // SANDPIT_TEST_LIBKRUNFW, or skips the test.
 func realKrunLibs(t *testing.T) (string, string) {
@@ -595,12 +688,19 @@ func TestKrunHelperRealNoStart(t *testing.T) {
 // runProbeChild runs "probe --krun" in the namespaces of the helper.
 func runProbeChild(t *testing.T, lib, fw string, env ...string) vmmconf.KrunProbeResult {
 	t.Helper()
+	return runProbeIn(t, vmmconf.KrunSysProcAttr(os.Geteuid() != 0), lib, fw, env...)
+}
+
+// runProbeIn is runProbeChild with other process attributes.
+func runProbeIn(t *testing.T, attr *syscall.SysProcAttr, lib, fw string, env ...string) vmmconf.KrunProbeResult {
+	t.Helper()
 	s := newKrunSandbox(t, lib, fw)
 	dir := filepath.Join(s.dir, "probe")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cmd := s.command(t, []string{"probe", "--krun", "--dir", dir, "--libkrun", lib, "--libkrunfw", fw}, env...)
+	cmd.SysProcAttr = attr
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	startChild(t, cmd)
