@@ -20,6 +20,7 @@ func TestRule(t *testing.T) {
 		{Record{IP: "2001:db8::1", Port: 22, Decision: Allow, Scope: ScopeGlobal}, "[2001:db8::1]:22"},
 		{Record{Host: "[2001:db8::1]", Port: 22, Decision: Allow, Scope: ScopeGlobal}, "[2001:db8::1]:22"},
 		{Record{Host: "10.0.0.1", Port: 5432, Decision: Allow, Scope: ScopeGlobal}, "10.0.0.1:5432"},
+		{Record{IP: "0.0.0.0", Port: 3000, Decision: Deny, Scope: ScopeGlobal}, "0.0.0.0:3000"},
 		{Record{Host: "my_host.internal", Port: 8080, Decision: Allow, Scope: ScopeGlobal}, "my_host.internal:8080"},
 		// A connection of an MCP upstream is a network connection, so a
 		// rule changes it.
@@ -71,6 +72,10 @@ func TestRule(t *testing.T) {
 		{IP: "fe80::1%eth0", Port: 22, Decision: Allow, Scope: ScopeGlobal},
 		{IP: "1.2.3.0/24", Port: 22, Decision: Allow, Scope: ScopeGlobal},
 		{Port: 22, Decision: Allow, Scope: ScopeGlobal},
+		// No rule can allow an unspecified address.
+		{Host: "0.0.0.0", Port: 3000, Decision: Allow, Scope: ScopeGlobal},
+		{Host: "[::ffff:0.0.0.0]", Port: 3000, Decision: Allow, Scope: ScopeGlobal},
+		{IP: "::", Port: 3000, Decision: Allow, Scope: ScopeGlobal},
 		// The policy refuses these names: some resolvers read them as an
 		// IPv4 address, and the gateway is never a destination.
 		{Host: "1.2.3", Port: 22, Decision: Allow, Scope: ScopeGlobal},

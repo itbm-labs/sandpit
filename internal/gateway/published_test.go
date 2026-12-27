@@ -266,8 +266,12 @@ rules:
 			t.Errorf("CONNECT %s: %d %q", target, resp.StatusCode, body)
 			continue
 		}
-		if !strings.Contains(body, "No rule can allow it.") || !strings.Contains(body, "policy allow network "+netconf.HostName+":8080") {
-			t.Errorf("CONNECT %s: the page does not name the host services: %q", target, body)
+		// For a name, the DNS server of the host gives the address, and a
+		// rule for a port of the host does not help.
+		hostRule := strings.Contains(body, "policy allow network "+netconf.HostName+":8080")
+		name := target == "zero.example:8080"
+		if !strings.Contains(body, "No rule can allow it.") || hostRule == name || strings.Contains(body, "A block list") != name {
+			t.Errorf("CONNECT %s: %q", target, body)
 		}
 	}
 	if pingPong(h.open("0.0.0.0:8080")) {

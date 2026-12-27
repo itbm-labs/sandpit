@@ -4,7 +4,7 @@
 // or a guest. The functions here never make HTML of it.
 
 import type { DaemonEvent } from "../../lib/events.ts";
-import { type HostPattern, matchesHost, parseHostPattern, type Target } from "../../lib/hostPattern.ts";
+import { type HostPattern, matchesHost, parseAddr, parseHostPattern, type Target } from "../../lib/hostPattern.ts";
 import type { api } from "../../lib/services.ts";
 import { type SandboxTab, sandboxTabs } from "../../routes.tsx";
 
@@ -225,6 +225,11 @@ export function ruleProblem(r: Pick<api.NetworkRecord, "host" | "ip" | "port" | 
   }
   if (r.host === ManyHosts) {
     return "The row is a summary for more than one host. Make the rule from the row of one connection.";
+  }
+  if (parseAddr(r.host || (r.ip ?? ""))?.value === 0n) {
+    return r.path_type === ("mcp" as api.PathType)
+      ? "No rule can allow this address. For an MCP server on the host, use 127.0.0.1 in its URL and in the rule."
+      : "No rule can allow this address. For a service on the host, use host.sandpit.internal in the sandbox.";
   }
   return ruleTarget(r) === "" ? "The row has no host and no address." : "";
 }

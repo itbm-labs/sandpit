@@ -343,6 +343,11 @@ func TestAllowHint(t *testing.T) {
 		{"unspecified address", rec("builtin:private-address", "0.0.0.0", 3000, func(r *api.NetworkRecord) {
 			r.Reason = ptr("0.0.0.0 is " + policy.PrivateText(netip.IPv4Unspecified()))
 		}), "host.sandpit.internal", false, ""},
+		{"unspecified address for the MCP gateway", rec("builtin:private-address", "0.0.0.0", 3000, path(api.PathTypeMcp)), "sandpit policy allow network 127.0.0.1:3000 --sandbox box", false, ""},
+		{"unspecified IPv6 address for the MCP gateway", rec("builtin:private-address", "::", 3000, path(api.PathTypeMcp)), "sandpit policy allow network [::1]:3000 --sandbox box", false, ""},
+		{"name with an unspecified address", rec("builtin:private-address", "ads.example", 443, func(r *api.NetworkRecord) {
+			r.Reason = ptr("ads.example resolves to 0.0.0.0, " + policy.PrivateText(netip.IPv4Unspecified()))
+		}), "A block list", false, ""},
 		{"private address with a reason", rec("builtin:private-address", "10.0.0.5", 22, func(r *api.NetworkRecord) {
 			r.Reason = ptr("10.0.0.5 is " + policy.PrivateText(netip.MustParseAddr("10.0.0.5")))
 		}), "sandpit policy allow network 10.0.0.5:22 --sandbox box", true, ""},

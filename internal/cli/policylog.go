@@ -389,14 +389,23 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 		return allowHint{text: a.sandpitCmd(cmd + scope), isCommand: true}
 	case id == policy.RulePrivateAddress:
 		ip, _ := netip.ParseAddr(host)
-		if r.PathType == api.PathTypeMcp && ip.IsLoopback() {
+		ip = ip.Unmap()
+		switch {
+		case r.PathType == api.PathTypeMcp && ip.IsLoopback():
 			// The MCP gateway connects from the host.
 			return network
-		}
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() || !policy.AnyRuleHelps(str(r.Reason)) {
+		case r.PathType == api.PathTypeMcp && ip.IsUnspecified():
+			loop := "127.0.0.1"
+			if ip.Is6() {
+				loop = "::1"
+			}
+			addr := hostArgument(loop, port, false)
+			return allowHint{text: "No rule can allow this address. Use " + addr + " in the URL of the MCP server, and run: " + a.sandpitCmd("policy allow network "+addr+scope)}
+		case host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() || ip.IsUnspecified():
 			return allowHint{text: "The address is the sandbox itself. For a service on the host, use " + netconf.HostName + "."}
-		}
-		if ip.IsPrivate() {
+		case !policy.AnyRuleHelps(str(r.Reason)):
+			return allowHint{text: "The DNS server or the hosts file of your computer gives an address for this name that no rule can allow. A block list often does this. To use the name, change it there."}
+		case ip.IsPrivate():
 			return network
 		}
 		return allowHint{text: "The address is in a blocked range. Only a rule with the IP address can allow it."}

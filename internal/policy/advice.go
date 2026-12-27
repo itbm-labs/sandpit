@@ -87,7 +87,7 @@ func (e *Engine) RuleWarnings(r Rule) []string {
 			continue
 		}
 		if p.IsIP() && p.Prefix.IsSingleIP() && p.Prefix.Addr().IsUnspecified() {
-			add("The rule for %s has no effect: %s is the unspecified address, and no rule can allow it. For a service on the host, allow %s, and use this name in the sandbox.", p.Raw, p.Prefix.Addr(), hostServiceExample(p.Port))
+			add("The rule for %s has no effect: %s is the unspecified address, and no rule can allow it. For a service on the host, allow %s, and use this name in the sandbox. For an MCP server on the host, use 127.0.0.1 in its URL and in the rule.", p.Raw, p.Prefix.Addr(), hostServiceExample(p.Port))
 			continue
 		}
 		if c.Kind == KindNetwork && p.IsIP() && p.Prefix.Addr().IsLoopback() {
