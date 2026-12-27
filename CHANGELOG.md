@@ -195,7 +195,8 @@ In the code, but not in the release files yet:
   `host.sandpit.internal`.
 - A program in a sandbox that asks for a response over HTTP/2 and then reads
   nothing no longer holds the connection and the request to the server without
-  an end. The gateway ends both after 5 minutes, as it does for HTTP/1.
+  an end. The gateway ends the request to the server after 5 minutes, as it does
+  for HTTP/1, and the connection at most some minutes later.
 - A login with the `oauth` form of a kit no longer gives the real token to the
   sandbox when the token endpoint answers in a form that Sandpit cannot read,
   for example XML, a part of the answer, or a token in a nested object. A

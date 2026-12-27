@@ -948,6 +948,27 @@ type countWriter struct {
 	busy atomic.Pointer[time.Time]
 	// stalled tells that the watch ended the response.
 	stalled atomic.Bool
+	// conn is the guest connection of an HTTP/2 response, or nil.
+	conn *trackedConn
+}
+
+// newCountWriter returns the countWriter for the response w to r.
+func newCountWriter(w http.ResponseWriter, r *http.Request) *countWriter {
+	cw := &countWriter{ResponseWriter: w}
+	if r.ProtoMajor == 2 {
+		cw.conn, _ = r.Context().Value(writeConnKey{}).(*trackedConn)
+	}
+	return cw
+}
+
+// stallText is the text for the record when the response ended because the
+// guest took no data: the watch ended it, or the HTTP/2 server closed the
+// connection of this and other responses. Else it is empty.
+func (w *countWriter) stallText() string {
+	if !w.stalled.Load() && (w.conn == nil || !w.conn.stalled.Load()) {
+		return ""
+	}
+	return fmt.Sprintf(" The guest took no data for %s, so the gateway ended the response.", guestWriteStall)
 }
 
 func (w *countWriter) begin() { now := time.Now(); w.busy.Store(&now) }
@@ -1245,7 +1266,7 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		inj := f.g.opts.Injector
 		ri.bound = inj != nil && f.creds != nil && inj.Bound(f.creds, ri.credHost)
 	}
-	cw := &countWriter{ResponseWriter: w}
+	cw := newCountWriter(w, r)
 	var body *countBody
 	if r.Body != nil && r.Body != http.NoBody {
 		body = &countBody{ReadCloser: r.Body}
@@ -1295,8 +1316,8 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if ri.oauth.Load() && !denied {
 			rec.Reason = cleanText(rec.Reason+" The gateway handled the OAuth endpoint, so the guest got no real token.", 1000)
 		}
-		if cw.stalled.Load() {
-			rec.Reason = cleanText(rec.Reason+fmt.Sprintf(" The guest took no data for %s, so the gateway ended the response.", guestWriteStall), 1000)
+		if s := cw.stallText(); s != "" {
+			rec.Reason = cleanText(rec.Reason+s, 1000)
 		}
 		if m := ri.getMisuse(); m != nil {
 			f.misuse(rec, m)
@@ -1319,6 +1340,10 @@ func (p *httpProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // guestConnKey is the context key of the plain guest connection of a
 // request.
 type guestConnKey struct{}
+
+// writeConnKey is the context key of the guest connection of a request, also
+// when it has TLS.
+type writeConnKey struct{}
 
 // requestContext returns the context of the upstream request. The HTTP
 // server cancels the context of a request when the guest ends its stream.
@@ -1475,15 +1500,26 @@ func (f *flow) intercept(guest net.Conn, u *upstream, outer audit.PathType) {
 // connection ends, and waits for all handlers.
 func (f *flow) serveHTTP(c net.Conn, done <-chan struct{}, h *httpProxy, protos http.Protocols) {
 	srv := &http.Server{
-		Handler:           h,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.ServeHTTP(w, r)
+			if r.ProtoMajor == 2 {
+				// The server writes the end of the response after the handler
+				// ends. A guest that gives no window for it holds the stream.
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(guestWriteStall))
+			}
+		}),
 		ReadHeaderTimeout: headTimeout,
 		IdleTimeout:       keepAliveIdle,
 		MaxHeaderBytes:    maxHeaderBytes,
 		ErrorLog:          f.g.errLog(),
 		BaseContext:       func(net.Listener) context.Context { return f.ctx },
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			if tc, ok := c.(*trackedConn); ok {
-				ctx = context.WithValue(ctx, guestConnKey{}, tc)
+			switch c := c.(type) {
+			case *trackedConn:
+				ctx = context.WithValue(ctx, guestConnKey{}, c)
+				ctx = context.WithValue(ctx, writeConnKey{}, c)
+			case *tls.Conn:
+				ctx = context.WithValue(ctx, writeConnKey{}, c.NetConn())
 			}
 			return ctx
 		},

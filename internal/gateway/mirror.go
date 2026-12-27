@@ -438,7 +438,7 @@ func (f *flow) serveMirror(conn net.Conn) {
 // serveMirrorRequest gives one guest request to the mirror handler h, and
 // writes its audit record. rq gets the Access of the request.
 func (f *flow) serveMirrorRequest(w http.ResponseWriter, r *http.Request, h http.Handler, rq *mirrorReq) {
-	cw := &countWriter{ResponseWriter: w}
+	cw := newCountWriter(w, r)
 	ctx, cancel := context.WithCancel(context.WithValue(r.Context(), mirrorReqKey{}, rq))
 	defer cancel()
 	stopWatch := cw.watch(guestWriteStall, cancel)
@@ -615,9 +615,7 @@ func (f *flow) auditMirror(rq *mirrorReq, r *http.Request, cw *countWriter) {
 		// connection.
 		rec.Reason += fmt.Sprintf(" The response stopped before the end: %s.", a.Error)
 	}
-	if cw.stalled.Load() {
-		rec.Reason += fmt.Sprintf(" The guest took no data for %s, so the gateway ended the response.", guestWriteStall)
-	}
+	rec.Reason += cw.stallText()
 	rec.Reason = cleanText(strings.TrimSpace(rec.Reason), 1000)
 	if remote.IsValid() && deny == nil {
 		rec.IP = addrString(remote)
