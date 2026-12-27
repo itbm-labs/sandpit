@@ -211,15 +211,18 @@ In the code, but not in the release files yet:
 - With `credentials.only_injected`, a sandbox can no longer send another
   credential next to the placeholder of a custom secret or a kit, for example
   as the password of `Basic` credentials whose user name is the placeholder.
-  The gateway now keeps only a value that is the placeholder and nothing else,
-  and the policy log tells you when it removed one.
+  The gateway now keeps only a value that has the placeholder and no other
+  credential, and the policy log tells you when it removed one.
 - A checkpoint of a running gVisor sandbox no longer misses writes to a mapped
   file, for example of a database, when the data folder of Sandpit is on a
-  tmpfs.
+  tmpfs. There, and on an overlay, the daemon now copies the full disk while
+  the programs of the sandbox wait, so the pause is longer.
 - In a microVM, the files in the home folder of the agent now get the user ID
   of the host user, also after `sandpit move` to a host with another user ID.
   Before, only the folders got it, and the agent could not read its own
-  private files.
+  private files. A sandbox that started with an earlier version keeps the
+  wrong owner. See [how to repair
+  it](docs/troubleshooting.md#the-agent-cannot-read-its-own-files-in-a-microvm).
 - In a sandbox in review mode, a file that the agent deleted in a Btrfs
   subvolume of the workspace does not come back after you discard another
   change in the same folder.
@@ -227,10 +230,12 @@ In the code, but not in the release files yet:
   for example `sit`, which a VPN can load. Before, each sandbox failed to
   start there with `the helper has the network interface "sit0"`. The check
   of the backend now also tells such a problem, so `auto` can use gVisor.
-- When a driver plug-in stops during a call that can run twice, such as a
-  stop or a status, the daemon now always waits for the new process. Before,
-  the call could fail with `the client connection is closing`, and the
-  sandbox got the state `error` while it ran.
+- When a driver plug-in stops during a stop, a removal or a status of a
+  sandbox, the daemon now also waits for the new process when the connection
+  is already closed. Before, the call failed with `the client connection is
+  closing`, and the sandbox got the state `error` while it ran. On macOS and
+  Windows, the call can still fail when a helper of the plug-in keeps an
+  output pipe open.
 
 ### Known limits
 

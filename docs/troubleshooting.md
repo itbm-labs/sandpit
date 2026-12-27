@@ -1248,6 +1248,24 @@ not run such a file on the host. Find the setuid and setgid files in the
 workspace with `find PATH -perm /6000`. Run the daemon as your user; see
 [Start the daemon](install.md#start-the-daemon).
 
+## The agent cannot read its own files in a microVM
+
+In a microVM, the `agent` user has the user ID of your user on the host. An
+earlier version of Sandpit gave this ID only to the folders in the home folder
+of the agent, and not to the files. When your user ID is not 1000, or after a
+`sandpit move`, a program then gets the error "Permission denied" for a private
+file.
+
+A new sandbox does not have this problem. To repair a sandbox that you made
+with the earlier version, run this command one time while the sandbox runs:
+
+```console
+$ sandpit exec -u root NAME -- find /home/agent -xdev -nouser -exec chown -h agent: {} +
+```
+
+The command changes only files whose owner is not a user of the sandbox. It
+does not go into a workspace or a mount below the home folder.
+
 ## I cannot remove the Sandpit data folder
 
 On the gVisor backend, files that the guest made as root belong to your

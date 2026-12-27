@@ -1772,7 +1772,8 @@ What the gateway changes depends on the host:
   body with no value goes to the sandbox with no change. If the body has a
   value, the gateway replaces the value and encodes the body again. The new
   body has only the decoded text. It does not have the data that a decoder
-  skips, for example a comment in a `gzip` header.
+  skips, for example a comment in a `gzip` header. The gateway also encodes a
+  `deflate` body with no value again when the body has data after its end.
 
 The gateway refuses a response of a host with a binding when it cannot
 check the body. Examples are a `br` body, a part of a compressed body

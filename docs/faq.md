@@ -86,9 +86,10 @@ it on the host. To keep the prompts, use `--ask`. See
 
 Yes, through a host that you allow. The default preset allows model APIs, code
 hosts and package registries, and some of them take uploads. The setting
-`credentials.only_injected` stops uploads with the key of another person to
-the model APIs and the code hosts. For secret work, use the preset `deny-all`,
-and allow only the hosts that you need. See
+`credentials.only_injected` stops most uploads with the key of another person
+to the model APIs and the code hosts, but not a key in the body of a request.
+For secret work, use the preset `deny-all`, and allow only the hosts that you
+need. See
 [Keys that are not yours](network-policy.md#keys-that-are-not-yours).
 
 ### Can the agent steal my API key?

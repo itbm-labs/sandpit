@@ -87,9 +87,13 @@ The sandbox can run on:
    writes to the disk waits. On gVisor, all programs wait.
 3. The daemon copies what changed after step 1. Then the programs go on.
 
-So the pause is short, also for a large disk. For a microVM on a file system
-that cannot share blocks, step 3 reads the disk image one time, so the pause
-is longer.
+So the pause is short, also for a large disk. The pause is longer in two cases:
+
+- For a microVM on a file system that cannot share blocks, step 3 reads the
+  disk image one time.
+- On gVisor with the data folder of Sandpit on a tmpfs or an overlay, there is
+  no step 1, and step 3 copies the full disk. These file systems do not show
+  each change of a file.
 
 A program in the sandbox sees the restored disk as after a power cut. A
 database repairs its files at its start, as it does after a crash. To get a
