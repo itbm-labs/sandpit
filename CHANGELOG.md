@@ -199,8 +199,10 @@ In the code, but not in the release files yet:
 - A login with the `oauth` form of a kit no longer gives the real token to the
   sandbox when the token endpoint answers in a form that Sandpit cannot read,
   for example XML, a part of the answer, or a token in a nested object. A
-  program in the sandbox could ask for such an answer. The login now fails,
-  and the message tells how to ask for JSON.
+  program in the sandbox could ask for such an answer. Sandpit now always asks
+  for the full answer. For another format than JSON, the login fails, and the
+  message tells how to ask for JSON. For a token in a nested object, the login
+  fails too.
 - The gateway now also finds a secret value in the parts of a compressed
   response that a decoder skips: data after the end of a `deflate` body, the
   comment of a `gzip` body, and a `zstd` frame with no text.

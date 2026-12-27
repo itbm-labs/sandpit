@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -46,7 +47,9 @@ import (
 //     token endpoint. When the answer has an access token, the proxy keeps
 //     the real tokens in the secret scope of the sandbox and gives the
 //     guest the answer with the sentinels in the place of the tokens.
-//     Another answer goes to the guest as it is.
+//     An answer with no token goes to the guest as it is. An answer that
+//     can have a token that the proxy cannot replace, for example XML or
+//     a token in a nested object, does not go to the guest.
 //
 // The proxy refuses passthrough, because the real token would go into the
 // sandbox. No log line, event or error of these functions holds a token, a
@@ -781,7 +784,9 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 		return tokenAnswer(r, http.StatusBadGateway, nil), nil
 	}
 	kr, perr := kp.ParseTokenResponse(rb)
-	if perr != nil && !kr.HasToken && (kp.tokenLike(rb) || kp.unreadable(r.Method, resp, rb)) {
+	// A JSON object with no token can have a lifetime that is not valid.
+	object := kr.obj.values != nil
+	if !object && !kr.HasToken && (kp.tokenLike(rb) || kp.unreadable(r, body, resp, rb)) {
 		// A token answer that is not a JSON object, for example a
 		// URL-encoded form, or an answer that can be one. The guest
 		// selects the format with its Accept header. Sandpit cannot
@@ -790,7 +795,7 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 		return tokenAnswer(r, http.StatusBadGateway, RenderTokenError("server_error",
 			"The token endpoint gave an answer that is not a JSON object, so Sandpit cannot replace a token in it. Ask for JSON with the header Accept: application/json.")), nil
 	}
-	if perr == nil && !kr.HasToken && kr.stdToken() {
+	if object && !kr.HasToken && kr.stdToken() {
 		// A token in a standard field that the kit does not name (see
 		// responseFields). Sandpit cannot replace it, and the guest must
 		// not get it.
@@ -798,7 +803,7 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 		return tokenAnswer(r, http.StatusBadGateway, RenderTokenError("server_error",
 			"The token endpoint gave a token in a field that the kit does not name in responseFields.")), nil
 	}
-	if perr == nil && !kr.HasToken && tokenField(rb, kp.tokenNames()) {
+	if object && !kr.HasToken && tokenField(rb, kp.tokenNames()) {
 		p.kitLoginFailed(sandbox, kp, "The token endpoint of the kit gave a token inside another field.")
 		return tokenAnswer(r, http.StatusBadGateway, RenderTokenError("server_error",
 			"The token endpoint gave a token inside another field. Sandpit can replace only a token in a top field of the answer.")), nil
@@ -1067,7 +1072,7 @@ func (kp *KitProvider) ParseTokenResponse(body []byte) (KitTokenResponse, error)
 	}
 	if raw, ok := o.values[kp.ExpiresField]; ok {
 		if out.ExpiresIn, err = lifetime(kp.ExpiresField, raw); err != nil {
-			return KitTokenResponse{HasToken: out.HasToken}, invalidField("the expiresIn field")
+			return KitTokenResponse{HasToken: out.HasToken, obj: o}, invalidField("the expiresIn field")
 		}
 	}
 	if raw, ok := o.values["scope"]; ok && jsonKind(raw) == 's' {
@@ -1109,10 +1114,10 @@ func (kp *KitProvider) tokenLike(b []byte) bool {
 	s := string(b)
 	names := kp.tokenNames()
 	marked := make([]string, 0, 2*len(names))
-	forms := make([]string, 0, len(names))
+	forms := make([]string, 0, 4*len(names))
 	for _, n := range names {
 		marked = append(marked, `"`+n+`"`, "<"+n)
-		forms = append(forms, n+"=")
+		forms = append(forms, n+"=", n+"]", n+"%5D", n+"%5d")
 	}
 	if containsAny(s, marked) {
 		return true
@@ -1122,8 +1127,11 @@ func (kp *KitProvider) tokenLike(b []byte) bool {
 		// A form that does not parse can still carry a token.
 		return containsAny(s, forms)
 	}
-	for _, n := range names {
-		if q.Has(n) {
+	for k := range q {
+		// A form can have a nested field: user[access_token] or
+		// user.access_token.
+		parts := strings.FieldsFunc(k, func(r rune) bool { return r == '[' || r == ']' || r == '.' })
+		if containsString(names, k) || slices.ContainsFunc(parts, func(p string) bool { return containsString(names, p) }) {
 			return true
 		}
 	}
@@ -1133,15 +1141,35 @@ func (kp *KitProvider) tokenLike(b []byte) bool {
 // unreadable tells if an answer that is not a JSON object must not go to the
 // guest, because it can be a token answer in a form that tokenLike does not
 // know: an answer with a good status and a body that is not a URL-encoded
-// form. When the kit names no path, each path of the host counts as the token
-// endpoint, and only an answer to a POST can be a token answer.
-func (kp *KitProvider) unreadable(method string, resp *http.Response, b []byte) bool {
+// form with a value for each name. r and body are the request.
+func (kp *KitProvider) unreadable(r *http.Request, body []byte, resp *http.Response, b []byte) bool {
 	b = bytes.TrimSpace(b)
-	if resp.StatusCode < 200 || resp.StatusCode > 299 || len(b) == 0 || (kp.TokenPath == "" && method != http.MethodPost) {
+	if resp.StatusCode < 200 || resp.StatusCode > 299 || len(b) == 0 || !kp.tokenRequest(r, body) {
 		return false
 	}
 	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	return mt != ContentTypeForm || !visibleASCII(string(b))
+	if mt != ContentTypeForm || !visibleASCII(string(b)) {
+		return true
+	}
+	for pair := range strings.SplitSeq(string(b), "&") {
+		if !strings.Contains(pair, "=") {
+			return true // No form: the body can be the token.
+		}
+	}
+	return false
+}
+
+// tokenRequest tells if a request to the host of the token endpoint can ask
+// for a token. When the kit names no path, each path of the host counts as
+// the token endpoint, so only a GET with no parameters is no such request.
+// The parameters do not show that another request is no login: the guest
+// selects their form, and the endpoint can read a form that kitParam does
+// not.
+func (kp *KitProvider) tokenRequest(r *http.Request, body []byte) bool {
+	if kp.TokenPath != "" || len(body) > 0 || r.URL.RawQuery != "" {
+		return true
+	}
+	return r.Method != http.MethodGet && r.Method != http.MethodHead
 }
 
 // tokenField tells if the JSON text b has a field with one of the names at

@@ -724,6 +724,8 @@ func TestKitLoginUnreadable(t *testing.T) {
 		name   string
 		method string // empty: POST
 		noPath bool   // the kit names no path of the token endpoint
+		noBody bool   // the request has no authorization code in its body
+		query  string
 		hdr    []string
 		answer answer
 		status int
@@ -758,10 +760,27 @@ func TestKitLoginUnreadable(t *testing.T) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = io.WriteString(w, "slow down")
 		}},
+		{name: "form with a nested token", status: http.StatusBadGateway,
+			answer: text(ContentTypeForm, "ok=1&authed_user%5Baccess_token%5D="+kxAccess)},
+		{name: "form with a nested token and a bad pair", status: http.StatusBadGateway,
+			answer: text(ContentTypeForm, "ok=1;a&authed_user[access_token]="+kxAccess)},
+		// The lifetime is not valid, but Sandpit can read the answer.
+		{name: "pending with a bad lifetime", status: http.StatusOK, pass: `{"status":"pending","expires_in":""}`,
+			answer: text(ContentTypeJSON, `{"status":"pending","expires_in":""}`)},
+		{name: "nested token with a bad lifetime", status: http.StatusBadGateway,
+			answer: text(ContentTypeJSON, `{"expires_in":-1,"user":{"access_token":"`+kxAccess+`"}}`)},
+		{name: "ID token with a bad lifetime", status: http.StatusBadGateway,
+			answer: text(ContentTypeJSON, `{"expires_in":-1,"id_token":"`+kxAccess+`"}`)},
+		{name: "form that is only the token", status: http.StatusBadGateway, answer: text(ContentTypeForm, kxAccess)},
 		// With no path, the endpoint is each path of the host. A page of the
-		// host is not a token answer.
-		{name: "page of the host", method: http.MethodGet, noPath: true, status: http.StatusOK, pass: "<html>help</html>",
+		// host is not a token answer, but the answer to each request with
+		// parameters can be one.
+		{name: "page of the host", method: http.MethodGet, noPath: true, noBody: true, status: http.StatusOK, pass: "<html>help</html>",
 			answer: text("text/html", "<html>help</html>")},
+		{name: "plain text for a GET with a body", method: http.MethodGet, noPath: true, status: http.StatusBadGateway, answer: text("text/plain", kxAccess)},
+		{name: "plain text for a GET with a query", method: http.MethodGet, noPath: true, noBody: true, query: "?code=" + kxCode, status: http.StatusBadGateway,
+			answer: text("text/plain", kxAccess)},
+		{name: "plain text for a POST with no body", noPath: true, noBody: true, status: http.StatusBadGateway, answer: text("text/plain", kxAccess)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fx := newKitFixture(t, time.Nanosecond)
@@ -777,7 +796,11 @@ func TestKitLoginUnreadable(t *testing.T) {
 				t.Fatal(err)
 			}
 			method := cmp.Or(tt.method, http.MethodPost)
-			req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+"/oauth/token", strings.NewReader("grant_type=authorization_code&code="+kxCode))
+			body := "grant_type=authorization_code&code=" + kxCode
+			if tt.noBody {
+				body = ""
+			}
+			req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+"/oauth/token"+tt.query, strings.NewReader(body))
 			if err != nil {
 				t.Fatal(err)
 			}
