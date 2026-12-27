@@ -3,6 +3,7 @@ package credentials
 import (
 	"bytes"
 	"crypto/rand"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -199,6 +200,136 @@ func TestScrubHostCoded(t *testing.T) {
 	}
 	if n := v.replace.inUse(v.sandbox); n != 0 {
 		t.Errorf("%d bytes of the body limit stay in use", n)
+	}
+}
+
+// skippable returns a zstd frame that a decoder skips, with the data b.
+func skippable(b []byte) []byte {
+	h := binary.LittleEndian.AppendUint32(nil, 0x184d2a5f)
+	return append(binary.LittleEndian.AppendUint32(h, uint32(len(b))), b...)
+}
+
+// decodeAll decodes b and the data after its end, and also gives b itself. A
+// client can read all of it.
+func decodeAll(coding string, b []byte) []byte {
+	out := slices.Clone(b)
+	for src := bytes.NewReader(b); src.Len() > 0; {
+		before := src.Len()
+		var r io.Reader
+		var err error
+		switch coding {
+		case "gzip", "x-gzip":
+			r, err = gzip.NewReader(src)
+		case "deflate":
+			r, err = zlib.NewReader(src)
+		case "raw":
+			r = flate.NewReader(src)
+		case "zstd":
+			var d *zstd.Decoder
+			if d, err = zstd.NewReader(src, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(1<<27)); err == nil {
+				defer d.Close()
+				r = d
+			}
+		default:
+			return out
+		}
+		if err != nil {
+			return out
+		}
+		text, err := io.ReadAll(io.LimitReader(r, 1<<22))
+		out = append(out, text...)
+		if err != nil || src.Len() == before {
+			return out
+		}
+	}
+	return out
+}
+
+// TestScrubHostCodedHidden checks the parts of a compressed body that a
+// decoder does not give as text: the data after the end of the stream, the
+// comment of gzip and the frames that zstd skips. A client can read a value
+// in them.
+func TestScrubHostCodedHidden(t *testing.T) {
+	v, sb := loadValues(t)
+	value := []byte(realAnthropic)
+	comment := func(text []byte) []byte {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		w.Comment = realAnthropic
+		_, _ = w.Write(text)
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return b.Bytes()
+	}
+	for _, size := range []struct {
+		name string
+		text []byte
+	}{{"short", []byte("text")}, {"long", noise(2 * maxReplaceBuffer)}} {
+		of := func(coding string, b []byte) []byte { return encode(t, coding, b) }
+		withValue := slices.Concat(size.text, value)
+		for _, c := range []struct {
+			name, coding string
+			body         []byte
+		}{
+			{"zstd, a skipped frame, then a value", "zstd", slices.Concat(skippable([]byte("x")), of("zstd", withValue))},
+			{"zstd, a value in a skipped frame at the start", "zstd", slices.Concat(skippable(value), of("zstd", size.text))},
+			{"zstd, a value in a skipped frame at the end", "zstd", slices.Concat(of("zstd", size.text), skippable(value))},
+			{"zstd, a second frame", "zstd", slices.Concat(of("zstd", size.text), of("zstd", value))},
+			{"gzip, a comment", "gzip", comment(size.text)},
+			{"gzip, a second member", "gzip", slices.Concat(of("gzip", size.text), of("gzip", value))},
+			{"zlib, a second stream", "deflate", slices.Concat(of("deflate", size.text), of("deflate", value))},
+			{"zlib, text after the end", "deflate", slices.Concat(of("deflate", size.text), value)},
+			{"deflate, a second stream", "raw", slices.Concat(of("raw", size.text), of("raw", value))},
+			{"deflate, text after the end", "raw", slices.Concat(of("raw", size.text), value)},
+		} {
+			for _, length := range []bool{true, false} {
+				t.Run(fmt.Sprintf("%s/%s/%v", c.name, size.name, length), func(t *testing.T) {
+					if !bytes.Contains(decodeAll(c.coding, c.body), value) {
+						t.Fatal("the test body has no value")
+					}
+					resp := codedResponse(c.coding, c.body, length)
+					if err := v.ScrubHost(resp, true); err != nil {
+						t.Fatal(err)
+					}
+					got, err := io.ReadAll(resp.Body)
+					if bytes.Contains(decodeAll(c.coding, got), value) {
+						t.Fatal("the guest can read the value")
+					}
+					if size.name == "long" && length {
+						// The guest has a part of the body and its length, so
+						// the body ends with an error.
+						if err == nil {
+							t.Fatal("the body ends with no error")
+						}
+						return
+					}
+					// Only the text that the coding gives stays.
+					if err != nil {
+						t.Fatal(err)
+					}
+					text := strings.TrimSuffix(decode(t, c.coding, got), placeholder(sb, "anthropic"))
+					if text != string(size.text) {
+						t.Fatalf("the text has %d bytes, want %d", len(text), len(size.text))
+					}
+				})
+			}
+		}
+	}
+
+	// A frame that zstd skips does not change the body when it has no value.
+	body := slices.Concat(skippable([]byte("x")), encode(t, "zstd", []byte("text")))
+	resp := codedResponse("zstd", body, true)
+	if err := v.ScrubHost(resp, true); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := io.ReadAll(resp.Body); err != nil || !bytes.Equal(got, body) {
+		t.Errorf("a body with no value changed: %q %v", got, err)
+	}
+	resp = codedResponse("zstd", body, true)
+	DecodeResponse(resp)
+	if got, err := io.ReadAll(resp.Body); err != nil || string(got) != "text" {
+		t.Errorf("DecodeResponse gives %q %v", got, err)
 	}
 }
 
@@ -439,6 +570,14 @@ func FuzzScrubHost(f *testing.F) {
 		f.Add(c, encode(f, c, []byte("x "+realGitHub+" y")), true)
 		f.Add(c, encode(f, c, []byte("text")), false)
 	}
+	for _, length := range []bool{true, false} {
+		value := []byte(realGitHub)
+		f.Add("zstd", slices.Concat(skippable([]byte("x")), encode(f, "zstd", value)), length)
+		f.Add("zstd", slices.Concat(skippable(value), encode(f, "zstd", []byte("text"))), length)
+		f.Add("zstd", slices.Concat(encode(f, "zstd", []byte("text")), skippable(value)), length)
+		f.Add("deflate", slices.Concat(encode(f, "deflate", []byte("text")), encode(f, "deflate", value)), length)
+		f.Add("raw", slices.Concat(encode(f, "raw", []byte("text")), encode(f, "raw", value)), length)
+	}
 	f.Add("br", []byte("x"), true)
 	f.Add("gzip", []byte{0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 0}, false)
 	v, _ := loadValues(f)
@@ -464,6 +603,9 @@ func FuzzScrubHost(f *testing.F) {
 		text, _ := io.ReadAll(io.LimitReader(out.Body, 1<<20))
 		if bytes.Contains(text, []byte(realGitHub)) {
 			t.Fatalf("a value is in the answer")
+		}
+		if bytes.Contains(decodeAll(coding, got), []byte(realGitHub)) {
+			t.Fatalf("a value is in the answer, in a part that is not text")
 		}
 		if length && resp.ContentLength >= 0 && resp.ContentLength != int64(len(got)) {
 			t.Fatalf("length %d, body %d", resp.ContentLength, len(got))

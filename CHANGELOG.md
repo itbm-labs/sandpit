@@ -201,6 +201,9 @@ In the code, but not in the release files yet:
   for example XML, a part of the answer, or a token in a nested object. A
   program in the sandbox could ask for such an answer. The login now fails,
   and the message tells how to ask for JSON.
+- The gateway now also finds a secret value in the parts of a compressed
+  response that a decoder skips: data after the end of a `deflate` body, the
+  comment of a `gzip` body, and a `zstd` frame with no text.
 
 ### Known limits
 

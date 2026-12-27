@@ -4810,7 +4810,10 @@ and its record use the same values.
 The proxy sends a response with no change (`DisableCompression`). For a host
 with a binding, it asks for the identity coding, and
 `credentials.Values.ScrubHost` checks the body. A coded body goes through a
-decoder, the scrub and an encoder. The limits are 250 decoded bytes for each
+decoder, the scrub and an encoder. The scrub also checks the compressed
+bytes, because a client can read data that is not in the decoded text: the
+bytes after the end of a deflate stream, the comment of gzip and the frames
+that zstd skips. The limits are 250 decoded bytes for each
 compressed byte plus 256 MiB, and a zstd window of 8 MiB. When the gateway
 cannot check a body, it gives a `credentials.ScrubError`: a 502 before the
 header, or the end of the response after it.
