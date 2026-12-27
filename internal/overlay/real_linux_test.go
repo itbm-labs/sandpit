@@ -316,6 +316,29 @@ func realCases(t *testing.T, mode string) {
 		}
 	})
 
+	// A Btrfs subvolume in the workspace has another device number, but it is
+	// no mount: overlayfs shows its files. A tmpfs gives the same number
+	// here, on each file system of the host.
+	t.Run("other device in the lower layer", func(t *testing.T) {
+		up := newTree(t, filepath.Join(t.TempDir(), "upper"))
+		low := newTree(t, filepath.Join(t.TempDir(), "lower"))
+		low.dir("sub", 0o755)
+		if err := unix.Mount("tmpfs", low.path("sub"), "tmpfs", 0, "size=1m"); err != nil {
+			t.Skipf("mount tmpfs: %v", err)
+		}
+		defer unix.Unmount(low.path("sub"), unix.MNT_DETACH)
+		low.file("sub/old", "old", 0o644)
+		opaque := xattrPrefix(userXattr) + "opaque"
+		up.dir("sub", 0o755)
+		up.xattr("sub", opaque, "y")
+		up.file("sub/new", "new", 0o644)
+		up.file("sub/keep", "keep", 0o644)
+		n := prune(t, up, low, userXattr, guestproto.ReviewPrune{Path: "sub/new", Type: "file", SHA256: sum("new")})
+		if n != 0 || !hasAttr(t, up.path("sub"), opaque) {
+			t.Errorf("removed %d: the deleted sub/old can show again", n)
+		}
+	})
+
 	t.Run("path with separators", func(t *testing.T) {
 		o := newRealOverlay(t, userXattr, `odd,name:with\chars`)
 		o.lower.file("f", "f", 0o644)

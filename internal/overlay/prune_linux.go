@@ -427,14 +427,19 @@ func (p *pruner) clearOpaque(d string) error {
 	if redirect {
 		return nil
 	}
-	covered := true
-	if lfd, err := p.openLowerDir(d); err == nil {
+	covered := false
+	switch lfd, err := p.openLowerDir(d); {
+	case err == nil:
 		covered, err = p.covers(fd, lfd)
 		unix.Close(lfd)
 		if err != nil {
 			return err
 		}
+	case errors.Is(err, unix.ENOENT), errors.Is(err, unix.ELOOP), errors.Is(err, unix.ENOTDIR):
+		covered = true // there is no lower folder
 	}
+	// With any other error, keep the attribute. For example, a Btrfs
+	// subvolume gives errMount, but overlayfs shows its entries.
 	if !covered {
 		return nil
 	}
