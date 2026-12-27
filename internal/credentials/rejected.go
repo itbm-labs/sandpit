@@ -314,7 +314,7 @@ func refusedAnswer(resp *http.Response, service string) bool {
 		return false
 	}
 	text, ok := badKeyTexts[service]
-	if !ok || resp.StatusCode != http.StatusBadRequest || resp.Body == nil || resp.Header.Get("Content-Encoding") != "" {
+	if !ok || resp.StatusCode != http.StatusBadRequest || resp.Body == nil || !identityBody(resp.Header) {
 		return false
 	}
 	head, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorPeek))

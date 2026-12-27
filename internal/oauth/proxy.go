@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 	"sync"
 	"time"
 
@@ -397,12 +396,14 @@ func (p *Proxy) exchange(r *http.Request, sb *Sandbox, prov Provider, req TokenR
 	v, err := p.store.Get(sb.Name, prov.Service)
 	switch {
 	case err == nil && len(bytes.TrimSpace(v)) > 0 && !IsToken(v):
+		clear(v)
 		return nil, blocked(http.StatusBadRequest, "access_denied",
 			"The secret scope of this sandbox has an API key for the service, and Sandpit keeps it. Remove the key on the host to log in from the sandbox.",
 			"The gateway refused an OAuth login of the guest, because the secret scope of the sandbox has an API key for the service.")
 	case err != nil && !errors.Is(err, secrets.ErrNotFound):
 		return nil, fmt.Errorf("read the secret of service %s: %w", prov.Service, err)
 	}
+	clear(v)
 
 	out := r.Clone(r.Context())
 	out.Body = io.NopCloser(bytes.NewReader(body))
@@ -419,8 +420,8 @@ func (p *Proxy) exchange(r *http.Request, sb *Sandbox, prov Provider, req TokenR
 	}
 	defer resp.Body.Close()
 	rb, rerr := io.ReadAll(io.LimitReader(resp.Body, MaxTokenResponse+1))
-	ce := strings.TrimSpace(resp.Header.Get("Content-Encoding"))
-	if rerr != nil || len(rb) > MaxTokenResponse || (ce != "" && !strings.EqualFold(ce, "identity")) {
+	defer clear(rb)
+	if rerr != nil || len(rb) > MaxTokenResponse || !plainBody(resp.Header) {
 		p.loginFailed(sb, prov, "The answer of the token endpoint is too large or cannot be read.")
 		return tokenAnswer(r, http.StatusBadGateway, nil), nil
 	}

@@ -1,6 +1,8 @@
 package gateway
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -257,6 +259,56 @@ func TestKitOAuthGateway(t *testing.T) {
 	}
 
 	oh.checkNoSecretAnywhere(t, evs(), kitSecrets...)
+}
+
+// TestKitOAuthGatewayFormats checks that a guest does not get the real tokens
+// with a request for another format, for a part of the answer or from an
+// answer with a content coding that the gateway cannot decode.
+func TestKitOAuthGatewayFormats(t *testing.T) {
+	const jsonAnswer = `{"access_token":"` + kitGWAccess + `","token_type":"Bearer","expires_in":3600,"refresh_token":"` + kitGWRefresh + `"}`
+	const xmlAnswer = `<OAuth><token_type>bearer</token_type><access_token>` + kitGWAccess + `</access_token></OAuth>`
+	var coded bytes.Buffer
+	zw := gzip.NewWriter(&coded)
+	_, _ = io.WriteString(zw, jsonAnswer+strings.Repeat(" "+jsonAnswer, 9))
+	_ = zw.Close()
+	for _, tt := range []struct {
+		name   string
+		hdr    map[string]string
+		coding []string
+		body   string
+		status int
+	}{
+		{"XML", map[string]string{"Accept": "application/xml"}, nil, xmlAnswer, http.StatusBadGateway},
+		{"range", map[string]string{"Range": "bytes=17-50"}, nil, jsonAnswer, http.StatusOK},
+		{"unknown coding", nil, []string{"identity", "br"}, coded.String(), http.StatusBadGateway},
+		{"no coding header", nil, nil, coded.String(), http.StatusBadGateway},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			oh, _ := newKitOAuthHarness(t, true)
+			evs := collect(t, oh.bus)
+			oh.upstreamTLS(ipKitToken, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				for _, c := range tt.coding {
+					w.Header().Add("Content-Encoding", c)
+				}
+				http.ServeContent(w, r, "", time.Time{}, strings.NewReader(tt.body))
+			}), "auth.example.net")
+			h := map[string]string{"Content-Type": "application/x-www-form-urlencoded"}
+			for k, v := range tt.hdr {
+				h[k] = v
+			}
+			resp, body := get(t, oh.client(false), "POST", "https://auth.example.net/oauth/token",
+				strings.NewReader("grant_type=authorization_code&code="+kitGWCode+"&client_id=acme-cli"), h)
+			if resp.StatusCode != tt.status {
+				t.Errorf("status %d, want %d: %s", resp.StatusCode, tt.status, body)
+			}
+			if body == tt.body {
+				t.Error("the guest got the answer of the token endpoint")
+			}
+			checkNoOAuthSecret(t, "the answer", body, kitSecrets...)
+			oh.checkNoSecretAnywhere(t, evs(), kitSecrets...)
+		})
+	}
 }
 
 // TestKitOAuthGatewayNoEndpoints checks that a gateway with no OAuth

@@ -650,8 +650,7 @@ func (p *Proxy) kitUpstream(out *http.Request, scope string, kp *KitProvider, ol
 	defer resp.Body.Close()
 	rb, rerr := io.ReadAll(io.LimitReader(resp.Body, MaxTokenResponse+1))
 	defer clear(rb)
-	ce := strings.TrimSpace(resp.Header.Get("Content-Encoding"))
-	if rerr != nil || len(rb) > MaxTokenResponse || (ce != "" && !strings.EqualFold(ce, "identity")) {
+	if rerr != nil || len(rb) > MaxTokenResponse || !plainBody(resp.Header) {
 		p.log.Info("oauth: the answer of the token endpoint of the kit is too large or cannot be read", "service", kp.Service, "scope", scope)
 		return old, errKitAnswer
 	}
@@ -764,8 +763,11 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 	}
 	out := withBody(r, body)
 	// The proxy reads the answer. With no Accept-Encoding of the guest,
-	// the gateway asks for a body with no content coding.
-	out.Header.Del("Accept-Encoding")
+	// the gateway asks for a body with no content coding. A part of an
+	// answer can have a token with no field name.
+	for _, h := range []string{"Accept-Encoding", "Range", "If-Range"} {
+		out.Header.Del(h)
+	}
 	resp, err := next(out)
 	if err != nil {
 		p.kitLoginFailed(sandbox, kp, "Sandpit could not send the request to the token endpoint of the kit.")
@@ -774,19 +776,19 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 	defer resp.Body.Close()
 	rb, rerr := io.ReadAll(io.LimitReader(resp.Body, MaxTokenResponse+1))
 	defer clear(rb)
-	ce := strings.TrimSpace(resp.Header.Get("Content-Encoding"))
-	if rerr != nil || len(rb) > MaxTokenResponse || (ce != "" && !strings.EqualFold(ce, "identity")) {
+	if rerr != nil || len(rb) > MaxTokenResponse || !plainBody(resp.Header) {
 		p.kitLoginFailed(sandbox, kp, "The answer of the token endpoint of the kit is too large or cannot be read.")
 		return tokenAnswer(r, http.StatusBadGateway, nil), nil
 	}
 	kr, perr := kp.ParseTokenResponse(rb)
-	if perr != nil && !kr.HasToken && kp.tokenLike(rb) {
+	if perr != nil && !kr.HasToken && (kp.tokenLike(rb) || kp.unreadable(r.Method, resp, rb)) {
 		// A token answer that is not a JSON object, for example a
-		// URL-encoded form. Sandpit cannot replace its tokens, and the
-		// guest must not get them.
-		p.kitLoginFailed(sandbox, kp, "The token endpoint of the kit gave a token answer that is not JSON.")
+		// URL-encoded form, or an answer that can be one. The guest
+		// selects the format with its Accept header. Sandpit cannot
+		// replace its tokens, and the guest must not get them.
+		p.kitLoginFailed(sandbox, kp, "The token endpoint of the kit gave an answer that is not a JSON object.")
 		return tokenAnswer(r, http.StatusBadGateway, RenderTokenError("server_error",
-			"The token endpoint gave a token answer that is not JSON. Ask for JSON with the header Accept: application/json.")), nil
+			"The token endpoint gave an answer that is not a JSON object, so Sandpit cannot replace a token in it. Ask for JSON with the header Accept: application/json.")), nil
 	}
 	if perr == nil && !kr.HasToken && kr.stdToken() {
 		// A token in a standard field that the kit does not name (see
@@ -795,6 +797,11 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 		p.kitLoginFailed(sandbox, kp, "The token endpoint of the kit gave a token in a field that the kit does not name.")
 		return tokenAnswer(r, http.StatusBadGateway, RenderTokenError("server_error",
 			"The token endpoint gave a token in a field that the kit does not name in responseFields.")), nil
+	}
+	if perr == nil && !kr.HasToken && tokenField(rb, kp.tokenNames()) {
+		p.kitLoginFailed(sandbox, kp, "The token endpoint of the kit gave a token inside another field.")
+		return tokenAnswer(r, http.StatusBadGateway, RenderTokenError("server_error",
+			"The token endpoint gave a token inside another field. Sandpit can replace only a token in a top field of the answer.")), nil
 	}
 	if !kr.HasToken && !errors.Is(perr, errKitTokenField) {
 		// Not a token answer, for example a device code or an error. It
@@ -857,6 +864,19 @@ func (p *Proxy) kitLogin(r *http.Request, body []byte, sandbox string, kp *KitPr
 func (p *Proxy) kitLoginFailed(sandbox string, kp *KitProvider, reason string) {
 	p.log.Info("oauth: a kit login of the sandbox failed", "sandbox", sandbox, "service", kp.Service, "reason", reason)
 	p.publishLogin(sandbox, kp.Service, events.OAuthLoginFailed, reason, "")
+}
+
+// plainBody tells if the body of an answer has no content coding, or only
+// the identity coding.
+func plainBody(h http.Header) bool {
+	for _, v := range h.Values("Content-Encoding") {
+		for c := range strings.SplitSeq(v, ",") {
+			if c = strings.TrimSpace(c); c != "" && !strings.EqualFold(c, "identity") {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // passAnswer returns the answer of the token endpoint with the body b
@@ -1076,20 +1096,25 @@ func (r KitTokenResponse) stdToken() bool {
 	return false
 }
 
+// tokenNames are the names of the fields that can hold a token: the access
+// field and the refresh field of the kit, and stdTokenFields.
+func (kp *KitProvider) tokenNames() []string {
+	return append([]string{kp.AccessField, kp.RefreshField}, stdTokenFields...)
+}
+
 // tokenLike tells if b, an answer that ParseTokenResponse does not read,
-// can still have a token: a URL-encoded form with the access field or the
-// refresh field of the kit or a field of stdTokenFields, or a text with
-// one of these field names in JSON quotes.
+// can still have a token: a URL-encoded form with a field of tokenNames, or
+// a text with one of these names in JSON quotes or as an XML element.
 func (kp *KitProvider) tokenLike(b []byte) bool {
 	s := string(b)
-	names := append([]string{kp.AccessField, kp.RefreshField}, stdTokenFields...)
-	quoted := make([]string, 0, len(names))
+	names := kp.tokenNames()
+	marked := make([]string, 0, 2*len(names))
 	forms := make([]string, 0, len(names))
 	for _, n := range names {
-		quoted = append(quoted, `"`+n+`"`)
+		marked = append(marked, `"`+n+`"`, "<"+n)
 		forms = append(forms, n+"=")
 	}
-	if containsAny(s, quoted) {
+	if containsAny(s, marked) {
 		return true
 	}
 	q, err := url.ParseQuery(strings.TrimSpace(s))
@@ -1103,6 +1128,55 @@ func (kp *KitProvider) tokenLike(b []byte) bool {
 		}
 	}
 	return false
+}
+
+// unreadable tells if an answer that is not a JSON object must not go to the
+// guest, because it can be a token answer in a form that tokenLike does not
+// know: an answer with a good status and a body that is not a URL-encoded
+// form. When the kit names no path, each path of the host counts as the token
+// endpoint, and only an answer to a POST can be a token answer.
+func (kp *KitProvider) unreadable(method string, resp *http.Response, b []byte) bool {
+	b = bytes.TrimSpace(b)
+	if resp.StatusCode < 200 || resp.StatusCode > 299 || len(b) == 0 || (kp.TokenPath == "" && method != http.MethodPost) {
+		return false
+	}
+	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	return mt != ContentTypeForm || !visibleASCII(string(b))
+}
+
+// tokenField tells if the JSON text b has a field with one of the names at
+// any depth, with a value that is not null.
+func tokenField(b []byte, names []string) bool {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var objects []bool         // for each open object or array: true for an object
+	key, named := false, false // the next text is a key, and the last key is one of names
+	for {
+		t, err := dec.Token()
+		if err != nil {
+			// The text ends here, or it is not valid JSON, which counts as
+			// a token.
+			return err != io.EOF
+		}
+		if d, ok := t.(json.Delim); ok && (d == '}' || d == ']') {
+			objects = objects[:len(objects)-1]
+			key = len(objects) > 0 && objects[len(objects)-1]
+			continue
+		}
+		if key {
+			s, _ := t.(string)
+			key, named = false, containsString(names, s)
+			continue
+		}
+		if named && t != nil {
+			return true
+		}
+		named = false
+		if d, ok := t.(json.Delim); ok {
+			objects = append(objects, d == '{')
+		}
+		key = len(objects) > 0 && objects[len(objects)-1]
+	}
 }
 
 // expiry returns the expiry time of the access token of the answer: now

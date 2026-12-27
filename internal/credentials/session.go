@@ -356,7 +356,7 @@ func (v *Values) sealResponse(resp *http.Response) {
 // sealAnswer returns the JSON answer for the guest: the token fields of the
 // real answer, with placeholders.
 func sealAnswer(resp *http.Response, o value) ([]byte, error) {
-	if ce := strings.TrimSpace(resp.Header.Get("Content-Encoding")); ce != "" && !strings.EqualFold(ce, "identity") {
+	if !identityBody(resp.Header) {
 		return nil, errSessionToken
 	}
 	if resp.Body == nil {

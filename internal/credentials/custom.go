@@ -1097,8 +1097,8 @@ func escapeValue(real []byte, escape int) []byte {
 	return real
 }
 
-// identityBody tells if the request body has no content coding, or only
-// the identity coding.
+// identityBody tells if the body with the header h has no content coding, or
+// only the identity coding. A message can have the header more than one time.
 func identityBody(h http.Header) bool {
 	for _, v := range h.Values("Content-Encoding") {
 		for _, c := range strings.Split(v, ",") {

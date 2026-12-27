@@ -196,6 +196,11 @@ In the code, but not in the release files yet:
 - A program in a sandbox that asks for a response over HTTP/2 and then reads
   nothing no longer holds the connection and the request to the server without
   an end. The gateway ends both after 5 minutes, as it does for HTTP/1.
+- A login with the `oauth` form of a kit no longer gives the real token to the
+  sandbox when the token endpoint answers in a form that Sandpit cannot read,
+  for example XML, a part of the answer, or a token in a nested object. A
+  program in the sandbox could ask for such an answer. The login now fails,
+  and the message tells how to ask for JSON.
 
 ### Known limits
 

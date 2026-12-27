@@ -901,7 +901,7 @@ func (v *Values) scrubResponse(resp *http.Response) {
 		// body must keep its Write method.
 		return
 	}
-	if ce := strings.TrimSpace(resp.Header.Get("Content-Encoding")); ce != "" && !strings.EqualFold(ce, "identity") {
+	if !identityBody(resp.Header) {
 		// A compressed body cannot be scrubbed as a stream with no
 		// decompression, so only the headers are scrubbed. ScrubHost also
 		// scrubs the compressed body of a bound host.
