@@ -601,6 +601,20 @@ func TestKrunProbeNetNamespace(t *testing.T) {
 	}
 }
 
+// The same check with no root and no new namespace: the network of the test
+// has more interfaces than lo.
+func TestKrunProbeHostNetwork(t *testing.T) {
+	ifs, err := net.Interfaces()
+	if err != nil || len(ifs) < 2 {
+		t.Skipf("the test network namespace has no interface but lo (%v)", err)
+	}
+	lib, fw := fakeKrunLibs(t)
+	r := runProbeIn(t, nil, lib, fw)
+	if r.OK() || !strings.Contains(r.Network, "network interface") || r.Config != "" || r.Jail != "" {
+		t.Errorf("probe %+v", r)
+	}
+}
+
 func TestCheckInterfaces(t *testing.T) {
 	addr := []net.Addr{&net.IPNet{IP: net.IPv4(10, 0, 0, 2), Mask: net.CIDRMask(24, 32)}}
 	lo := net.Interface{Name: "lo", Flags: net.FlagUp | net.FlagLoopback}

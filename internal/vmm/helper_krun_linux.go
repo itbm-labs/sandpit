@@ -39,7 +39,8 @@ import (
 //
 //  1. The driver starts the helper in a new network namespace (see
 //     vmmconf.KrunSysProcAttr). The helper refuses a namespace with a
-//     network interface other than lo.
+//     network interface other than lo and the unused fallback tunnels of
+//     the kernel (see fallbackTunnels).
 //  2. The helper checks /dev/kvm. libkrun 1.19.8 panics in
 //     krun_start_enter when it cannot open the device, so the helper
 //     checks it first and gives a clear error.

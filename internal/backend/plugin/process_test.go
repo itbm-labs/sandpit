@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -867,6 +868,9 @@ func TestCallOnClosedConnection(t *testing.T) {
 // of a process that stopped. A helper keeps one of them open, so the wait
 // takes longer than crashWait.
 func TestCallDuringSlowStop(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only on Linux does the driver see the end of a process while a helper keeps its pipe open (processGone)")
+	}
 	e := newEnv(t)
 	e.timing.killWait = 2 * time.Second
 	e.timing.crashWait = 100 * time.Millisecond
