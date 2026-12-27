@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // db is a colon-separated database file such as /etc/passwd. It keeps the
@@ -398,7 +400,7 @@ func (s sysRoot) ensureHome(spec agentUserSpec, ch userChange, lg *logger) error
 		return nil
 	}
 	// The mount table has real paths.
-	if real, err := filepath.EvalSymlinks(home); err == nil {
+	if real, err := realpath.Eval(home); err == nil {
 		home = real
 	}
 	n, err := chownTree(home, ch.OldUID, ch.OldGID, spec.UID, spec.GID, s.mountPoints())
