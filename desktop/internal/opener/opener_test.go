@@ -106,6 +106,17 @@ func TestFolder(t *testing.T) {
 	}
 }
 
+// The error of a Stat need not wrap another error.
+func TestCheckFolderStatError(t *testing.T) {
+	for _, stat := range []error{errors.New("no answer"), &fs.PathError{Op: "stat", Path: "/work", Err: errors.New("no answer")}} {
+		o := &Opener{GOOS: "linux", Stat: func(string) (fs.FileInfo, error) { return nil, stat }}
+		err := o.CheckFolder("/work")
+		if want := `cannot read the folder "/work": no answer`; err == nil || err.Error() != want {
+			t.Errorf("%T: %v, want %s", stat, err, want)
+		}
+	}
+}
+
 // statDir is a Stat for which each path is a folder. With it, a test of the
 // Linux and macOS programs also runs on Windows.
 func statDir(string) (fs.FileInfo, error) { return fakeInfo{mode: fs.ModeDir | 0o755}, nil }
