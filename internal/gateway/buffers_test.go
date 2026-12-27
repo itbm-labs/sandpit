@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -119,6 +120,82 @@ func TestGuestWriteStall(t *testing.T) {
 			t.Fatal("the upstream request did not end")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// TestGuestWriteStallHTTP2 checks the same for a guest that speaks HTTP/2,
+// gives a large window and then reads nothing from the connection. The
+// server of the gateway then waits in the write of a frame, and the end of
+// one stream does not end this write.
+func TestGuestWriteStallHTTP2(t *testing.T) {
+	for _, scheme := range []string{"https", "http"} {
+		t.Run(scheme, func(t *testing.T) {
+			shortStall(t, 500*time.Millisecond)
+			h := newHarness(t, testPolicy)
+			ended := new(atomic.Int64)
+			chunk := make([]byte, 32<<10)
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer ended.Add(1)
+				for r.Context().Err() == nil {
+					if _, err := w.Write(chunk); err != nil {
+						return
+					}
+					w.(http.Flusher).Flush()
+				}
+			})
+			const host, upIP = "rules.example", "34.100.0.77"
+			h.upstreamTLS(upIP, upstream, host)
+			srv := httptest.NewUnstartedServer(upstream)
+			srv.Config.Protocols = new(http.Protocols)
+			srv.Config.Protocols.SetUnencryptedHTTP2(true)
+			srv.Start()
+			t.Cleanup(srv.Close)
+			h.route(upIP+":80", srv.Listener.Addr().String())
+
+			ip, ok := h.guestLookup(host)
+			if !ok {
+				t.Fatal("the guest got no address")
+			}
+			var conn net.Conn
+			if scheme == "https" {
+				tc := tls.Client(h.open(ip+":443"), &tls.Config{ServerName: host, RootCAs: h.gwRoots, NextProtos: []string{"h2"}})
+				if err := tc.Handshake(); err != nil {
+					t.Fatal(err)
+				}
+				conn = tc
+			} else {
+				conn = h.open(ip + ":80")
+			}
+			if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
+				t.Fatal(err)
+			}
+			fr := http2.NewFramer(conn, conn)
+			if err := fr.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: 1 << 30}); err != nil {
+				t.Fatal(err)
+			}
+			if err := fr.WriteWindowUpdate(0, 1<<30); err != nil {
+				t.Fatal(err)
+			}
+			var hb bytes.Buffer
+			enc := hpack.NewEncoder(&hb)
+			for _, f := range [][2]string{{":method", "GET"}, {":scheme", scheme}, {":authority", host}, {":path", "/items/stall"}} {
+				if err := enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := fr.WriteHeaders(http2.HeadersFrameParam{StreamID: 1, BlockFragment: hb.Bytes(), EndHeaders: true, EndStream: true}); err != nil {
+				t.Fatal(err)
+			}
+			// The guest never reads.
+			r := h.waitRecord("stall", func(r audit.Record) bool {
+				return r.Host == host && r.Path == "/items/stall" && strings.Contains(r.Reason, "took no data")
+			})
+			if r.Decision != "allow" || r.Status != http.StatusOK {
+				t.Fatalf("record %+v", r)
+			}
+			waittest.Until(t, "the upstream request ends", func() bool { return ended.Load() == 1 })
+			h.waitStreams(0)
+		})
 	}
 }
 

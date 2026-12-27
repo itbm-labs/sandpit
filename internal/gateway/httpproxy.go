@@ -160,8 +160,12 @@ func (ri *reqInfo) getPlace() *credentials.PlaceError {
 // placeReason is the reason of a block for e.
 func placeReason(e *credentials.PlaceError) string { return sentence(e.Error()) }
 
-// sentence makes a sentence for a record of the text of an error.
+// sentence makes a sentence for a record of the text of an error. With no
+// text, there is no sentence.
 func sentence(t string) string {
+	if t == "" {
+		return ""
+	}
 	return cleanText(strings.ToUpper(t[:1])+t[1:]+".", 600)
 }
 
@@ -845,7 +849,7 @@ func (p *httpProxy) proxyError(w http.ResponseWriter, r *http.Request, err error
 	if errors.As(err, &he) {
 		text := cleanText(he.Error(), 300)
 		if ri != nil {
-			ri.addNote(strings.ToUpper(text[:1]) + text[1:] + ".")
+			ri.addNote(sentence(text))
 		}
 		// The helper store logs the error and sends the alert.
 		p.f.log.Debug("gateway: a credential helper failed, so the request fails", "host", hostLabel(ri), "scope", he.Scope, "name", he.Name, "helper", he.Helper)
@@ -1321,11 +1325,12 @@ type guestConnKey struct{}
 // A guest that closes only its write side still waits for the response, so
 // for HTTP/1 on a plain connection the upstream request continues. It
 // stops when the sandbox stops, or when the gateway cannot write the
-// response to the guest.
+// response to the guest. The returned function ends the upstream request
+// of each guest connection.
 func (f *flow) requestContext(r *http.Request) (context.Context, context.CancelFunc) {
 	tc, _ := r.Context().Value(guestConnKey{}).(*trackedConn)
 	if tc == nil || r.ProtoMajor != 1 {
-		return r.Context(), func() {}
+		return context.WithCancel(r.Context())
 	}
 	ctx, cancel := context.WithCancelCause(context.WithoutCancel(r.Context()))
 	stopReq := context.AfterFunc(r.Context(), func() {
@@ -1484,7 +1489,13 @@ func (f *flow) serveHTTP(c net.Conn, done <-chan struct{}, h *httpProxy, protos 
 		},
 	}
 	if protos.HTTP2() || protos.UnencryptedHTTP2() {
-		srv.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: maxGuestStreams}
+		srv.HTTP2 = &http.HTTP2Config{
+			MaxConcurrentStreams: maxGuestStreams,
+			// A guest with a large window that reads nothing holds the server
+			// in the write of a frame, which the deadline of one stream
+			// (countWriter.watch) does not end.
+			WriteByteTimeout: guestWriteStall,
+		}
 	}
 	srv.Protocols = &protos
 	stop := context.AfterFunc(f.ctx, func() { _ = c.Close() })

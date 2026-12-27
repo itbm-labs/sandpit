@@ -193,6 +193,9 @@ In the code, but not in the release files yet:
   `::` it could reach a port that another sandbox publishes. No rule opens
   these two addresses now. For a service on the host, use
   `host.sandpit.internal`.
+- A program in a sandbox that asks for a response over HTTP/2 and then reads
+  nothing no longer holds the connection and the request to the server without
+  an end. The gateway ends both after 5 minutes, as it does for HTTP/1.
 
 ### Known limits
 
