@@ -241,8 +241,8 @@ func TestReviewScanTook(t *testing.T) {
 	// longer.
 	const hold, scan = 2 * time.Second, 100 * time.Millisecond
 	u.set(func(u *fakeUpper) { u.scanTime = scan })
-	time.AfterFunc(hold, func() { unlockReview(e) })
 	from := time.Now()
+	time.AfterFunc(hold, func() { unlockReview(e) })
 	res, err := rt.reviewScan(bg, false)
 	if err != nil {
 		t.Fatal(err)
