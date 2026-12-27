@@ -212,6 +212,13 @@ In the code, but not in the release files yet:
 - A checkpoint of a running gVisor sandbox no longer misses writes to a mapped
   file, for example of a database, when the data folder of Sandpit is on a
   tmpfs.
+- In a microVM, the files in the home folder of the agent now get the user ID
+  of the host user, also after `sandpit move` to a host with another user ID.
+  Before, only the folders got it, and the agent could not read its own
+  private files.
+- In a sandbox in review mode, a file that the agent deleted in a Btrfs
+  subvolume of the workspace does not come back after you discard another
+  change in the same folder.
 
 ### Known limits
 
