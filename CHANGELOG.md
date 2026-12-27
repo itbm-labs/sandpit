@@ -185,6 +185,15 @@ In the code, but not in the release files yet:
 - The vz backend for macOS and the openvmm backend for Windows.
 - The desktop app for Linux, macOS and Windows.
 
+### Fixed
+
+- A rule for a wide range, such as `0.0.0.0/0`, no longer opens `0.0.0.0` and
+  `::`. A connection to them goes to a loopback address of the host. So with
+  such a rule, a sandbox could pass a deny rule for `127.0.0.0/8`, and through
+  `::` it could reach a port that another sandbox publishes. No rule opens
+  these two addresses now. For a service on the host, use
+  `host.sandpit.internal`.
+
 ### Known limits
 
 - The releases have no files for macOS and Windows yet. The release workflow

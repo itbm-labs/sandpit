@@ -267,7 +267,8 @@ func (r *Registry) setPort(port uint16, recs []record) {
 // 0.0.0.0 or :: also accepts the connections to each local address of its
 // family (:: also of IPv4). The local addresses are the loopback
 // addresses and the addresses of the network interfaces of the host. A
-// connection to 0.0.0.0 or :: goes to the loopback address of the family.
+// connection to 0.0.0.0 goes to 127.0.0.1. A connection to :: goes to ::1 or
+// to 127.0.0.1: the dialer of Go tries both.
 func (r *Registry) Lookup(ip netip.Addr, port uint16) (string, bool) {
 	o, ok := r.LookupOwner(ip, port)
 	return o.name(), ok
@@ -280,11 +281,12 @@ func (r *Registry) LookupOwner(ip netip.Addr, port uint16) (Owner, bool) {
 	}
 	ip = ip.WithZone("").Unmap()
 	if ip.IsUnspecified() {
-		if ip.Is4() {
-			ip = DefaultHostIP()
-		} else {
-			ip = netip.IPv6Loopback()
+		if ip.Is6() {
+			if o, ok := r.LookupOwner(netip.IPv6Loopback(), port); ok {
+				return o, true
+			}
 		}
+		ip = DefaultHostIP()
 	}
 	r.mu.Lock()
 	recs := slices.Clone(r.byPort[port])

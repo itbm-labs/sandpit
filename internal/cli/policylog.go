@@ -393,7 +393,7 @@ func (a *app) allowHint(r api.NetworkRecord) allowHint {
 			// The MCP gateway connects from the host.
 			return network
 		}
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() {
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") || ip.IsLoopback() || !policy.AnyRuleHelps(str(r.Reason)) {
 			return allowHint{text: "The address is the sandbox itself. For a service on the host, use " + netconf.HostName + "."}
 		}
 		if ip.IsPrivate() {

@@ -184,7 +184,7 @@ func (b block) hint() string {
 func (b block) privateHint() string {
 	ip := literal(b.host)
 	switch {
-	case b.host == "localhost" || strings.HasSuffix(b.host, ".localhost") || ip.IsLoopback():
+	case b.host == "localhost" || strings.HasSuffix(b.host, ".localhost") || ip.IsLoopback() || !policy.AnyRuleHelps(b.reason):
 		// The guest means the sandbox itself or the host.
 		port := "PORT"
 		if b.port != 0 {

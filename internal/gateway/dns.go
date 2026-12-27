@@ -365,7 +365,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 			if rules == nil {
 				rules = g.opts.Policy.HostRules(sb.Name)
 			}
-			if !ipRuleAllows(rules, a) {
+			if a.IsUnspecified() || !ipRuleAllows(rules, a) {
 				blocked = a
 				continue
 			}
@@ -411,7 +411,7 @@ func (g *gw) answerDNS(ctx context.Context, sb *Sandbox, st *sbState, q []byte, 
 		rec.Decision = string(policy.Deny)
 		rec.RuleID = policy.RulePrivateAddress
 		rec.IP = blocked.String()
-		rec.Reason = fmt.Sprintf("A query: the name resolves to %s, a private, loopback, link-local or metadata address. Only an IP or CIDR rule can allow it.", blocked)
+		rec.Reason = fmt.Sprintf("A query: the name resolves to %s, %s", blocked, policy.PrivateText(blocked))
 	default:
 		rec.Reason = "A query: the name has no IPv4 address."
 	}

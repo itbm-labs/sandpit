@@ -337,7 +337,7 @@ func (a *app) policyCheckCmd() *cobra.Command {
 // the policy denies. It is the command that the summary of the policy log
 // gives for a record of the same connection.
 func (a *app) checkHint(req api.PolicyCheckRequest, res *api.PolicyCheckResult) {
-	r := api.NetworkRecord{Host: res.Host, Port: res.Port, RuleId: res.RuleId, Method: req.Method, Path: req.Path, Sandbox: str(req.Sandbox)}
+	r := api.NetworkRecord{Host: res.Host, Port: res.Port, RuleId: res.RuleId, Reason: &res.Reason, Method: req.Method, Path: req.Path, Sandbox: str(req.Sandbox)}
 	if u, err := url.Parse(str(req.Url)); err == nil && str(r.Path) == "" && u.Path != "" {
 		r.Path = &u.Path
 	}

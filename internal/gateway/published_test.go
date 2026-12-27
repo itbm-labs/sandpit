@@ -237,3 +237,49 @@ func TestPublishedPortRegistry(t *testing.T) {
 		t.Fatal("no echo after the release")
 	}
 }
+
+// TestUnspecifiedAddress checks that a guest cannot use 0.0.0.0 or :: to
+// connect to a loopback service of the host. A connection to them goes to a
+// loopback address, so without the check a rule for 0.0.0.0/0 passes a deny
+// rule for the loopback addresses.
+func TestUnspecifiedAddress(t *testing.T) {
+	h := newHarness(t, `default: deny-all
+rules:
+  - allow: network
+    id: wide
+    hosts: ["0.0.0.0/0", "[::/0]", "zero.example", "mixed-zero.example"]
+  - deny: network
+    id: no-loopback
+    hosts: ["127.0.0.0/8", "[::1]"]
+`)
+	echo := echoServer(t)
+	for _, a := range []string{"0.0.0.0:8080", "[::]:8080", "10.9.1.6:8080"} {
+		h.route(a, echo)
+	}
+	h.res.set("zero.example", "0.0.0.0")
+	h.res.set("mixed-zero.example", "0.0.0.0", "10.9.1.6")
+
+	for _, target := range []string{"0.0.0.0:8080", "[::]:8080", "[::ffff:0.0.0.0]:8080", "zero.example:8080"} {
+		conn := h.open("192.168.127.1:3128")
+		resp, body := rawRequest(t, conn, bufio.NewReader(conn), "CONNECT "+target+" HTTP/1.1\r\nHost: "+target+"\r\n\r\n")
+		if resp.StatusCode != http.StatusForbidden || !strings.Contains(body, policy.RulePrivateAddress) {
+			t.Errorf("CONNECT %s: %d %q", target, resp.StatusCode, body)
+			continue
+		}
+		if !strings.Contains(body, "No rule can allow it.") || !strings.Contains(body, "policy allow network "+netconf.HostName+":8080") {
+			t.Errorf("CONNECT %s: the page does not name the host services: %q", target, body)
+		}
+	}
+	if pingPong(h.open("0.0.0.0:8080")) {
+		t.Error("0.0.0.0 with no proxy: the guest reached the host")
+	}
+	// The gateway uses the other address of a name.
+	conn := h.open("192.168.127.1:3128")
+	br := bufio.NewReader(conn)
+	if _, err := io.WriteString(conn, "CONNECT mixed-zero.example:8080 HTTP/1.1\r\nHost: mixed-zero.example:8080\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := http.ReadResponse(br, nil); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("CONNECT mixed-zero.example: %v %v", resp, err)
+	}
+}

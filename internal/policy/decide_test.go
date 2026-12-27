@@ -288,6 +288,35 @@ rules:
 	})
 }
 
+// TestDecideUnspecified checks that no rule opens 0.0.0.0 and ::. A
+// connection to them goes to a loopback address of the host, so a wide rule
+// would pass a deny rule for the loopback addresses.
+func TestDecideUnspecified(t *testing.T) {
+	e := newTestEngine(t, `
+default: allow-all
+rules:
+  - allow: network
+    hosts: ["0.0.0.0/0", "[::/0]", "0.0.0.0", "[::]", "zero.example"]
+    id: wide
+  - deny: network
+    hosts: ["127.0.0.0/8", "[::1]"]
+    id: no-loopback
+`, Options{Approvals: func() bool { return true }})
+	runDecideCases(t, e, []decideCase{
+		{name: "IPv4", req: Request{Sandbox: "s1", IP: ip("0.0.0.0"), Port: 80}, action: Deny, ruleID: RulePrivateAddress},
+		{name: "IPv4 as the host", req: conn("s1", "0.0.0.0", 80), action: Deny, ruleID: RulePrivateAddress},
+		{name: "IPv6", req: Request{Sandbox: "s1", IP: ip("::"), Port: 80}, action: Deny, ruleID: RulePrivateAddress},
+		{name: "IPv4-mapped", req: Request{Sandbox: "s1", IP: ip("::ffff:0.0.0.0"), Port: 80}, action: Deny, ruleID: RulePrivateAddress},
+		{name: "a name", req: Request{Sandbox: "s1", Host: "zero.example", IP: ip("0.0.0.0"), Port: 80}, action: Deny, ruleID: RulePrivateAddress},
+		{name: "the deny rule", req: Request{Sandbox: "s1", IP: ip("127.0.0.1"), Port: 80}, action: Deny, ruleID: "no-loopback", explicit: true},
+		{name: "another address", req: Request{Sandbox: "s1", IP: ip("10.1.1.1"), Port: 80}, action: Allow, ruleID: "wide", explicit: true},
+	})
+	d := e.Decide(context.Background(), conn("s1", "0.0.0.0", 80))
+	if !strings.Contains(d.Reason, "No rule can allow it.") {
+		t.Errorf("reason %q", d.Reason)
+	}
+}
+
 type fakeHook struct {
 	name  string
 	fn    func(Request) (Action, error)

@@ -450,11 +450,19 @@ The gateway blocks these addresses:
 - IPv4-mapped IPv6 forms of all these addresses.
 
 Only an IP or CIDR rule can open a blocked address. A host name rule cannot
-open it. No rule can open the name `localhost` or the addresses of the
-sandbox network. To reach a service on the host, use
-[host services](#host-services). For example, if `internal.example.com` resolves to `10.1.2.3`, the
+open it. For example, if `internal.example.com` resolves to `10.1.2.3`, the
 rule `internal.example.com` does not open it. This also stops DNS rebinding
 attacks through an allowed host name.
+
+No rule can open these destinations:
+
+- the name `localhost`,
+- the unspecified addresses `0.0.0.0` and `::`, because a connection to them
+  goes to the loopback address of the host. A rule for `0.0.0.0/0` or `::/0`
+  opens the other addresses,
+- the addresses of the sandbox network.
+
+To reach a service on the host, use [host services](#host-services).
 
 To reach a database on your private network:
 
@@ -1365,7 +1373,7 @@ Built-in rule IDs:
 
 | Rule ID | Meaning |
 | --- | --- |
-| `builtin:private-address` | The address is in a blocked range. |
+| `builtin:private-address` | The address is in a blocked range. No rule can allow `localhost`, `0.0.0.0` and `::`. |
 | `builtin:gateway` | The destination is an address of the sandbox network. No rule can allow it. |
 | `builtin:host-services` | A host service connection with no rule. |
 | `builtin:published-port` | The destination is the host address of a published port of a sandbox. No rule can allow it. |

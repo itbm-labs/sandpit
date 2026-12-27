@@ -60,6 +60,9 @@ func TestReservedPort(t *testing.T) {
 		{"no interfaces", "0.0.0.0:7443", broken, []check{{"8.8.8.8:7443", true}, {"8.8.8.8:7444", false}}},
 		{"loopback", "127.0.0.1:7443", ifaces, []check{
 			{"127.0.0.1:7443", true}, {"127.0.0.2:7443", false}, {"10.1.2.3:7443", false}, {"[::1]:7443", false},
+			// A connection to the unspecified address goes to a loopback
+			// address of the host.
+			{"0.0.0.0:7443", true}, {"[::]:7443", true}, {"[::ffff:0.0.0.0]:7443", true}, {"0.0.0.0:7444", false},
 		}},
 		{"one address", "10.1.2.3:7443", ifaces, []check{
 			{"10.1.2.3:7443", true}, {"[::ffff:10.1.2.3]:7443", true}, {"127.0.0.1:7443", false}, {"192.0.2.7:7443", false},

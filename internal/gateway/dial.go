@@ -187,7 +187,7 @@ func (g *gw) dialChecked(ctx context.Context, sb *Sandbox, u *upstream) (net.Con
 		if policy.IsPrivate(ip) && !g.privateAllowed(ctx, sb, ip, u.port) {
 			return nil, &dialDenied{
 				ruleID: policy.RulePrivateAddress,
-				reason: fmt.Sprintf("%s is a private, loopback, link-local or metadata address. Only an IP or CIDR rule can allow it.", ip),
+				reason: fmt.Sprintf("%s is %s", ip, policy.PrivateText(ip)),
 			}
 		}
 		// Also through the upstream proxy: the proxy can be on the
@@ -494,7 +494,7 @@ func proxyAddr(proxy *url.URL) string {
 func rebindDenied(host string, a netip.Addr) *dialDenied {
 	return &dialDenied{
 		ruleID: policy.RulePrivateAddress,
-		reason: fmt.Sprintf("%s resolves to %s, a private, loopback, link-local or metadata address. Only an IP or CIDR rule can allow it.", host, a),
+		reason: fmt.Sprintf("%s resolves to %s, %s", host, a, policy.PrivateText(a)),
 	}
 }
 
@@ -578,7 +578,8 @@ func (g *gw) addrDenied(sb *Sandbox, host string, a netip.Addr, port uint16) *di
 }
 
 // privateAllowed tells if an explicit IP or CIDR rule allows a private
-// address. A name rule, a preset or a host services rule never does.
+// address. A name rule, a preset or a host services rule never does, and no
+// rule allows an unspecified address.
 func (g *gw) privateAllowed(ctx context.Context, sb *Sandbox, ip netip.Addr, port uint16) bool {
 	d := g.opts.Policy.Decide(ctx, policy.Request{Sandbox: sb.Name, IP: ip, Port: port})
 	return explicitIPAllow(d, ip, port)

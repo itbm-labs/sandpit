@@ -225,12 +225,14 @@ func TestRegistryLookup(t *testing.T) {
 		{"0.0.0.0:8080", "alpha"}, // a connection to 0.0.0.0 goes to 127.0.0.1
 		{"127.0.0.2:8080", ""},
 		{"[::1]:8080", ""},
+		{"[::]:8080", "alpha"}, // the dialer of Go also tries 127.0.0.1 for ::
 		{"127.0.0.1:8081", ""},
 
 		{"127.0.0.5:9090", "beta"},
 		{"192.0.2.20:9090", "beta"},
 		{"198.51.100.7:9090", ""}, // not a local address
 		{"[::1]:9090", ""},        // 0.0.0.0 takes IPv4 only
+		{"[::]:9090", "beta"},
 
 		{"[::1]:7070", "id-c"}, // the name falls back to the ID
 		{"[::]:7070", "id-c"},
