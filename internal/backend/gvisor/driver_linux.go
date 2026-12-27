@@ -986,19 +986,6 @@ func (d *driver) DiskUsage(ctx context.Context, id string) (int64, error) {
 // layer are guest IDs (userns.Plan.HostToGuest). The paths in
 // ExportStats.Skipped are guest paths.
 func (d *driver) ExportChanges(ctx context.Context, id string, o backend.ExportOptions, w io.Writer) (backend.ExportStats, error) {
-	if _, _, err := d.dirs(id); err != nil {
-		return backend.ExportStats{}, err
-	}
-	plan, err := userns.NewPlan()
-	if err != nil {
-		return backend.ExportStats{}, err
-	}
-	return d.exportChanges(ctx, id, o, w, plan)
-}
-
-// exportChanges is ExportChanges with the plan of the daemon user. A
-// rootless plan uses sandpit-vmm, a root plan this process.
-func (d *driver) exportChanges(ctx context.Context, id string, o backend.ExportOptions, w io.Writer, plan userns.Plan) (backend.ExportStats, error) {
 	data, _, err := d.dirs(id)
 	if err != nil {
 		return backend.ExportStats{}, err
@@ -1017,6 +1004,12 @@ func (d *driver) exportChanges(ctx context.Context, id string, o backend.ExportO
 		return backend.ExportStats{}, err
 	case !fi.IsDir():
 		return backend.ExportStats{}, fmt.Errorf("the disk of sandbox %s is not a folder", id)
+	}
+	// Make the plan after the checks: it fails for a user with no
+	// subordinate IDs, and that error would hide the ones above.
+	plan, err := d.newPlan()
+	if err != nil {
+		return backend.ExportStats{}, err
 	}
 	return d.exportUpper(ctx, upper, o, w, plan)
 }
