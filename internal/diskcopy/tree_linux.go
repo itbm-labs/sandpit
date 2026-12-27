@@ -57,11 +57,14 @@ const (
 //   - A write to a mapped page changes the time only when the page was
 //     clean. So the first pass writes the dirty pages of each file to the
 //     disk before it copies the file: a later write then sets the time.
+//
+// On a tmpfs and on an overlay, the pages stay dirty. When a tree is on one of
+// them, there is no first pass, and the pause has the full copy.
 func CopyTrees(ctx context.Context, trees []Tree, o Options) (res Result, err error) {
 	c := &treeCopy{ctx: ctx, o: o, m: meter{fn: o.Progress}, buf: make([]byte, 256<<10)}
 	c.clone = !o.NoClone
 	roots := make([]*folder, len(trees))
-	if o.Pause != nil {
+	if o.Pause != nil && timesMappedWrites(trees) {
 		c.live = true
 		started := time.Now()
 		for i, t := range trees {
@@ -97,6 +100,20 @@ func CopyTrees(ctx context.Context, trees []Tree, o Options) (res Result, err er
 		}
 	}
 	return res, nil
+}
+
+// timesMappedWrites tells if the file system of each tree sets the change time
+// of a file at the first write to a mapped page after its data went to the
+// disk. A tmpfs has no disk, so its pages stay dirty. In an overlay, the pages
+// are in the file below it, and sync_file_range does not write them.
+func timesMappedWrites(trees []Tree) bool {
+	for _, t := range trees {
+		var fs unix.Statfs_t
+		if err := unix.Statfs(t.Src, &fs); err != nil || fs.Type == unix.TMPFS_MAGIC || fs.Type == unix.OVERLAYFS_SUPER_MAGIC {
+			return false
+		}
+	}
+	return true
 }
 
 // syncFS writes the file system of dir to the disk.

@@ -209,6 +209,9 @@ In the code, but not in the release files yet:
   as the password of `Basic` credentials whose user name is the placeholder.
   The gateway now keeps only a value that is the placeholder and nothing else,
   and the policy log tells you when it removed one.
+- A checkpoint of a running gVisor sandbox no longer misses writes to a mapped
+  file, for example of a database, when the data folder of Sandpit is on a
+  tmpfs.
 
 ### Known limits
 

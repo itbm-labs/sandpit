@@ -2830,6 +2830,8 @@ such a copy (`fork.go`). The user guide is
   disk while the guest writes. Then the guest agent stops the writes
   (`disk.freeze`), and the second pass copies only what changed: the changed
   blocks of an image, and the entries with a new change time of a folder.
+  When the data folder is on a tmpfs, a write to a mapped page can keep the
+  change time of the file, so the second pass copies the full folder.
 - In a microVM, the guest agent calls `FIFREEZE` on the file system of
   `disk.img`. gVisor has no such call, and keeps written data in its memory.
   There, the guest agent stops all processes with `SIGSTOP`, the parents
