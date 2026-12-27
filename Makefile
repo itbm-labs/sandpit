@@ -51,6 +51,12 @@ GO ?= go
 # PATH. The two can be different versions: with GOTOOLCHAIN=auto, the go
 # command changes to the toolchain of go.mod, but gofmt does not.
 GOFMT ?= $(shell $(GO) env GOROOT)/bin/gofmt
+
+# GO_TOOL is the go command of the same toolchain. Use it for "go run
+# TOOL@VERSION" when the tool reads the Go code of this repository. For that
+# command, Go 1.24 and older ignore the toolchain of go.mod. They build the
+# tool with an older Go, and the tool then cannot read the code.
+GO_TOOL ?= $(shell $(GO) env GOROOT)/bin/go
 MODULE := github.com/itbm-labs/sandpit
 
 # The version comes from the latest Git tag (v1.2.3 gives 1.2.3). With no
@@ -140,7 +146,7 @@ WINDOWS_ARCHES := amd64 arm64
 # the environment and the build tags. One run merges the results of all
 # builds. So it reports an unused name only when no build uses the name.
 STATICCHECK_VERSION ?= v0.8.2
-STATICCHECK ?= $(GO) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
+STATICCHECK ?= $(GO_TOOL) run honnef.co/go/tools/cmd/staticcheck@$(STATICCHECK_VERSION)
 STATICCHECK_BUILDS := \
 	'linux: GOOS=linux -tags=e2e,bench' \
 	'darwin: GOOS=darwin GOARCH=arm64' \
@@ -149,7 +155,7 @@ STATICCHECK_BUILDS := \
 # make vulncheck runs govulncheck at GOVULNCHECK_VERSION on the root module
 # and on the desktop module. It downloads the Go vulnerability database.
 GOVULNCHECK_VERSION ?= v1.11.0
-GOVULNCHECK ?= $(GO) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
+GOVULNCHECK ?= $(GO_TOOL) run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION)
 
 # make actionlint checks the files in .github/workflows. ACTIONLINT runs
 # actionlint at ACTIONLINT_VERSION. actionlint also runs shellcheck on the
@@ -249,7 +255,7 @@ DESKTOP_UPDATE_KEY ?=
 DESKTOP_LDFLAGS = $(LDFLAGS)$(if $(filter windows,$(DESKTOP_GOOS)), -H windowsgui)$(if $(DESKTOP_UPDATE_KEY), \
 	-X $(DESKTOP_MODULE)/internal/update.publicKeyB64=$(DESKTOP_UPDATE_KEY))
 DESKTOP_FUZZTIME ?= 5s
-WAILS3 ?= $(GO) run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+WAILS3 ?= $(GO_TOOL) run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
 NPM ?= npm
 
 # make desktop-check-release checks DESKTOP_CHECK_FILE: a production build
