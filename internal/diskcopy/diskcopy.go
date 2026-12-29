@@ -13,6 +13,9 @@
 // what changed. So the pause is short, also when the copy is long. The copy
 // has the state of the disk at the pause.
 //
+// CopyTrees has only the second pass when the source is on a tmpfs or an
+// overlay (see timesMappedWrites). The pause is then as long as the copy.
+//
 // The source has data of the guest, so it is not trusted: the copy never
 // follows a symbolic link of it, and it opens each entry relative to its
 // folder. The caller owns the destination, and nobody else writes to it.

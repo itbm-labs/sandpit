@@ -780,7 +780,7 @@ func (d *DockerAuth) prepareForm(r *http.Request, x *DockerExchange, regs []*doc
 	if mt != "application/x-www-form-urlencoded" {
 		return nil
 	}
-	if enc := r.Header.Get("Content-Encoding"); enc != "" && !strings.EqualFold(enc, "identity") {
+	if !identityBody(r.Header) {
 		return requestError(http.StatusUnsupportedMediaType, errors.New("docker-auth: a token request form must not be encoded"))
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, maxDockerForm+1))
@@ -1037,14 +1037,14 @@ func (d *DockerAuth) tokenAnswer(resp *http.Response, x *DockerExchange, now tim
 			keep[k] = vs
 		}
 	}
-	enc := resp.Header.Get("Content-Encoding")
+	plain := identityBody(resp.Header)
 	resp.Header = keep
 	resp.Trailer = nil
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		setDockerBody(resp, []byte(dockerTokenFailed))
 		return nil
 	}
-	if enc != "" && !strings.EqualFold(enc, "identity") {
+	if !plain {
 		return requestError(http.StatusBadGateway, errors.New("docker-auth: the token service gave an encoded answer"))
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDockerTokenAnswer+1))

@@ -322,6 +322,7 @@ func (d *Driver) watch(p *process) {
 		case <-tick.C:
 		}
 		if p.exited() {
+			d.stopping(p, "the plug-in process ended")
 			p.terminate(d.t.killWait)
 			p.cleanup()
 			d.crashed(p, "exited", "the plug-in process ended")
@@ -338,6 +339,7 @@ func (d *Driver) watch(p *process) {
 		}
 		nextHealth = time.Now().Add(d.t.health)
 		if fails >= d.t.healthFailures {
+			d.stopping(p, "the plug-in did not answer the health check")
 			p.kill()
 			p.terminate(d.t.killWait)
 			p.cleanup()

@@ -1040,15 +1040,16 @@ func (a *app) mcpNoSandbox(ctx context.Context, c *client.Client, name, sandbox 
 		clean(sandbox), near, name, mcpScopeFlag(sandbox))
 }
 
-// mcpPrivateAddress warns when the URL of a remote server has a private or
-// loopback address that no rule allows. The gateway needs no rule for the
+// mcpPrivateAddress warns when the URL of a remote server has a private,
+// loopback or unspecified address that no rule allows. The gateway needs no rule for the
 // other servers. A check that fails gives no warning.
 func (a *app) mcpPrivateAddress(ctx context.Context, c *client.Client, u, sandbox string) {
 	p, err := url.Parse(u)
 	if err != nil {
 		return
 	}
-	if ip, err := netip.ParseAddr(p.Hostname()); err != nil || !ip.IsPrivate() && !ip.IsLoopback() {
+	ip, err := netip.ParseAddr(p.Hostname())
+	if err != nil || !ip.IsPrivate() && !ip.IsLoopback() && !ip.Unmap().IsUnspecified() {
 		return
 	}
 	req := api.PolicyCheckRequest{Url: &u}
@@ -1060,7 +1061,12 @@ func (a *app) mcpPrivateAddress(ctx context.Context, c *client.Client, u, sandbo
 		return
 	}
 	h := a.allowHint(api.NetworkRecord{Host: res.Host, Port: res.Port, RuleId: res.RuleId, PathType: api.PathTypeMcp, Sandbox: sandbox})
-	a.warnf("the network policy blocks private addresses, so the gateway cannot connect to %s. To allow it, run: %s", clean(net.JoinHostPort(res.Host, strconv.Itoa(res.Port))), h.text)
+	addr := clean(net.JoinHostPort(res.Host, strconv.Itoa(res.Port)))
+	if !h.isCommand {
+		a.warnf("the gateway cannot connect to %s. %s", addr, h.text)
+		return
+	}
+	a.warnf("the network policy blocks private addresses, so the gateway cannot connect to %s. To allow it, run: %s", addr, h.text)
 }
 
 // mcpNextSteps tells the user what a definition needs before the gateway

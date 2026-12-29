@@ -95,7 +95,13 @@ var (
 		writer: func(w io.Writer) (flushWriter, error) { return flate.NewWriter(w, flate.BestSpeed) },
 	}
 	zstdCodec = codec{
-		is: func(b []byte) bool { return bytes.Equal(b, []byte{0x28, 0xb5, 0x2f, 0xfd}) },
+		// A body can also start with a frame that a decoder skips (RFC 8878,
+		// section 3.1.2). The text does not have the data of such a frame, so
+		// the users of this codec must check the compressed bytes too, or
+		// give the text only.
+		is: func(b []byte) bool {
+			return bytes.Equal(b, []byte{0x28, 0xb5, 0x2f, 0xfd}) || len(b) == 4 && b[0]&0xf0 == 0x50 && bytes.Equal(b[1:], []byte{0x2a, 0x4d, 0x18})
+		},
 		reader: func(r tapReader) (io.ReadCloser, error) {
 			d, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true),
 				zstd.WithDecoderMaxWindow(maxZstdWindow), zstd.WithDecoderMaxMemory(maxZstdWindow))
@@ -293,12 +299,12 @@ func (v *Values) scrubCoded(resp *http.Response, m *matcher, repl [][]byte) erro
 				scrubTrailerAtEOF(resp, m, repl, nil)
 				return nil
 			}
-			found, err := codedHas(*c, raw, m)
+			recode, err := mustRecode(*c, raw, m)
 			if err != nil {
 				return err
 			}
 			setBody(resp, raw)
-			if !found {
+			if !recode {
 				scrubTrailerAtEOF(resp, m, repl, nil)
 				return nil
 			}
@@ -395,7 +401,22 @@ func (d *decoder) Close() error { return d.dec.Close() }
 // decoderSource is the source that the codec of a decoder reads.
 type decoderSource decoder
 
+// tooMuch tells if one read of the decoder took more compressed data than a
+// text of the size of scanBody.buf can need. A decoder reads data with no
+// text, such as a frame that zstd skips, to its end in one read, and
+// scanBody.step cannot check its limit before that.
+func (s *decoderSource) tooMuch() bool {
+	if s.held == nil || s.held.Len() <= 2*maxHeldBody {
+		return false
+	}
+	s.srcErr = errScrubBomb
+	return true
+}
+
 func (s *decoderSource) Read(p []byte) (int, error) {
+	if s.tooMuch() {
+		return 0, s.srcErr
+	}
 	n, err := s.src.Read(p)
 	s.in += int64(n)
 	if s.held != nil {
@@ -408,6 +429,9 @@ func (s *decoderSource) Read(p []byte) (int, error) {
 }
 
 func (s *decoderSource) ReadByte() (byte, error) {
+	if s.tooMuch() {
+		return 0, s.srcErr
+	}
 	if br, ok := s.src.(io.ByteReader); ok {
 		b, err := br.ReadByte()
 		if err != nil {
@@ -426,18 +450,40 @@ func (s *decoderSource) ReadByte() (byte, error) {
 	return s.b1[0], err
 }
 
-// codedHas tells if the decoded form of raw has a pattern of m.
-func codedHas(c codec, raw []byte, m *matcher) (bool, error) {
-	d, err := newDecoder(c, bytes.NewReader(raw), nil)
+// mustRecode tells if the body raw cannot go to the guest as it is, because
+// its text has a pattern of m or because it has data that is not in its text.
+// A client can read this data: the bytes after the end of the text, the
+// comment of gzip and the frames that zstd skips. recodeBody writes the text
+// only.
+func mustRecode(c codec, raw []byte, m *matcher) (bool, error) {
+	src := bytes.NewReader(raw)
+	d, err := newDecoder(c, src, nil)
 	if err != nil {
 		return false, err
 	}
 	defer d.Close()
-	_, err = io.Copy(io.Discard, struct{ io.Reader }{newStream(d, m, func(int) ([]byte, error) { return nil, errScrubFound })})
+	if found, err := hasPattern(d, m); found || err != nil {
+		return found, err
+	}
+	if src.Len() > 0 {
+		return true, nil
+	}
+	return hasPattern(bytes.NewReader(raw), m)
+}
+
+// hasPattern tells if the data of r has a pattern of m.
+func hasPattern(r io.Reader, m *matcher) (bool, error) {
+	_, err := io.Copy(io.Discard, struct{ io.Reader }{refusePatterns(r, m)})
 	if errors.Is(err, errScrubFound) {
 		return true, nil
 	}
 	return false, err
+}
+
+// refusePatterns gives the data of r up to the first pattern of m. It then
+// ends with errScrubFound.
+func refusePatterns(r io.Reader, m *matcher) io.Reader {
+	return newStream(r, m, func(int) ([]byte, error) { return nil, errScrubFound })
 }
 
 // recodeBody decodes a body, replaces the patterns of m and encodes the
@@ -525,8 +571,9 @@ func (b *recodeBody) step() error {
 }
 
 // scanBody gives the bytes of a compressed body with no change. It keeps
-// them back until it has decoded them and found no pattern of m. When it
-// finds one, it ends the body with errScrubFound.
+// them back until it has decoded them and found no pattern of m, in the text
+// and in the compressed bytes (see mustRecode). When it finds one, it ends
+// the body with errScrubFound.
 type scanBody struct {
 	src   *bufio.Reader
 	cs    []codec
@@ -580,6 +627,7 @@ func (b *scanBody) step() error {
 			b.plain = st
 			return nil
 		}
+		b.src = bufio.NewReaderSize(refusePatterns(b.src, b.m), readSize)
 		if b.dec, err = newDecoder(*c, b.src, &b.held); err != nil {
 			return err
 		}

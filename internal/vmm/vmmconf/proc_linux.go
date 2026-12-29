@@ -8,8 +8,9 @@ import (
 // KrunSysProcAttr returns the process attributes of "sandpit-vmm krun" and
 // "sandpit-vmm probe --krun". The helper gets a new session and a new
 // network namespace. The namespace has no network interface but lo, so a
-// VMM that the guest takes over has no network. The helper refuses to start
-// in a namespace with another interface.
+// VMM that the guest takes over has no network. The kernel can also make
+// fallback tunnels there, such as sit0, which are down and have no address.
+// The helper refuses to start in a namespace with another interface.
 //
 // A daemon that does not run as root (rootless) cannot make a network
 // namespace alone, so the helper also gets a new user namespace. The

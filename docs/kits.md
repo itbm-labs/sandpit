@@ -812,6 +812,15 @@ sandbox, through the token endpoint of the kit:
 - The guest gets only the sentinels of the kit. The defaults are
   `kit-oauth-access-SERVICE-proxy-managed` and
   `kit-oauth-refresh-SERVICE-proxy-managed`.
+- The token endpoint must give the tokens in the top fields of a JSON object.
+  The guest gets no other token answer, for example XML, a form or a token in
+  a nested object. The login then fails with the status 502 and the error
+  `server_error`. If the token endpoint supports more than one format, the
+  program must ask for JSON with the header `Accept: application/json`.
+- Give the path of the token endpoint. With no path, each request to its host
+  counts as a login, except a `GET` with no parameters. A request to another
+  path of the host then fails too when the answer is not a JSON object or a
+  form.
 - The gateway keeps the tokens of the login in the sandbox scope of the
   secret store.
 - A start after a login writes the credential file of the kit with the

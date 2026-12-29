@@ -557,13 +557,14 @@ type stateCleaner struct {
 
 // remove removes the entry rel of the root and, for a folder, its
 // contents. parentDev is the device of the parent folder. A mount point
-// stays: an entry in the mount table, or one on another device.
+// stays: an entry in the mount table, or a folder on another device. In the
+// overlay of a microVM, a file always has another device than its folder.
 func (c *stateCleaner) remove(rel string, parentDev uint64, depth int) {
 	fi, err := c.root.Lstat(rel)
 	if err != nil {
 		return
 	}
-	if c.mounts[c.sys.path("/"+rel)] || statDev(fi) != parentDev {
+	if c.mounts[c.sys.path("/"+rel)] || fi.IsDir() && statDev(fi) != parentDev {
 		c.kept++
 		return
 	}

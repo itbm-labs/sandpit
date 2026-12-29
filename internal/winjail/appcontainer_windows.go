@@ -3,6 +3,7 @@ package winjail
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -127,6 +128,11 @@ func editACL(path, sid string, mode windows.ACCESS_MODE, access windows.ACCESS_M
 	if err != nil {
 		return fmt.Errorf("read the SID %s: %w", sid, err)
 	}
+	// TrusteeValueFromSID gives the address as a number, which does not keep
+	// the SID in memory.
+	var pin runtime.Pinner
+	pin.Pin(trustee)
+	defer pin.Unpin()
 	p, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return err

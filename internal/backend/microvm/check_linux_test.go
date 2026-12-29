@@ -65,12 +65,13 @@ func TestCheckOK(t *testing.T) {
 func TestCheckProbeProblems(t *testing.T) {
 	stubKVM(t, nil)
 	d := testDriver(t)
-	c := checkWithProbe(t, d, `{"kvm":"no \u001b[2Jkvm","libkrun":"dlopen failed","config":"krun_set_vm_config: -22","jail":"landlock: `+"\u202e"+`bad\u0007","landlock_abi":0}`)
+	c := checkWithProbe(t, d, `{"kvm":"no \u001b[2Jkvm","network":"it has eth0","libkrun":"dlopen failed","config":"krun_set_vm_config: -22","jail":"landlock: `+"\u202e"+`bad\u0007","landlock_abi":0}`)
 	if c.Available {
 		t.Fatalf("Check = %+v", c)
 	}
 	for _, want := range []string{
 		"the helper cannot use KVM: no  [2Jkvm",
+		"the network namespace of the helper is not empty: it has eth0",
 		"the helper cannot load libkrun and libkrunfw: dlopen failed; install the libkrun files",
 		"libkrun cannot configure a test VM: krun_set_vm_config: -22",
 		"the helper cannot apply its seccomp and Landlock jail: landlock:  bad",
@@ -188,6 +189,7 @@ func TestParseProbe(t *testing.T) {
 	}{
 		{`{"landlock_abi":5}`, vmmconf.KrunProbeResult{LandlockABI: 5}, ""},
 		{"\n {\"jail\":\"x\",\"landlock_abi\":0}\n", vmmconf.KrunProbeResult{Jail: "x"}, ""},
+		{`{"network":"x","landlock_abi":5}`, vmmconf.KrunProbeResult{Network: "x", LandlockABI: 5}, ""},
 		{``, vmmconf.KrunProbeResult{}, "not a JSON result"},
 		{`[1]`, vmmconf.KrunProbeResult{}, "not a JSON result"},
 		{`null`, vmmconf.KrunProbeResult{}, "not a JSON result"},
@@ -211,7 +213,7 @@ func TestParseProbe(t *testing.T) {
 }
 
 func FuzzParseProbe(f *testing.F) {
-	for _, s := range []string{`{"landlock_abi":5}`, `{"kvm":"x","libkrun":"y","config":"z","jail":"w","landlock_abi":0}`, `{}{}`, `{"landlock_abi":-3}`, "\x00\xff", "null",
+	for _, s := range []string{`{"landlock_abi":5}`, `{"kvm":"x","network":"n","libkrun":"y","config":"z","jail":"w","landlock_abi":0}`, `{}{}`, `{"landlock_abi":-3}`, "\x00\xff", "null",
 		"{\"kvm\":\"\xff\u202e\u0085\",\"landlock_abi\":1}"} {
 		f.Add([]byte(s))
 	}

@@ -35,7 +35,7 @@ The table shows the controls of this version.
 | Read of host files | Only the workspace and the mounts that you give are visible. | The agent can read all workspace files, `.env` files included. `--shadow '.env*'` hides files from an agent that reads too much, but not from hostile code. See [Shadow files](workspaces.md#shadow-files). |
 | Code that runs on the host later | Host-side checks of the Git hooks and config of each Git directory that the sandbox can write, submodules and nested repositories included. The daemon undoes a dangerous change, and keeps a copy. At the end of a session, Sandpit tells you about other files that run programs on the host, for example `.vscode/tasks.json` and `.envrc`. See [Files that run on the host](#files-that-run-on-the-host). Clone mode: the host repository is read-only in the sandbox, and a fetch writes only `refs/remotes/sandpit-<name>/*`. Review mode: the changes stay on the sandbox disk until you apply them, and the apply refuses `.git` paths, links out of the workspace and special files (see [Review mode](#review-mode)). | You can still run changed build scripts, for example npm scripts or a `Makefile`. Review them first. A Git directory past the search limits gets an alert, not a check. In clone mode, the commits that you fetch and merge can contain such changes. In review mode, the changes that you apply can contain such changes. |
 | Theft of credentials | Placeholders in the guest, injection on the host, removal of secrets from responses, and blocks for misuse. A custom secret goes only into HTTPS requests to its hosts, and by default only into the headers. For Amazon Bedrock, the gateway signs each request again with SigV4, so the guest never gets the AWS key. When two services bind one host, only one service writes its value into a request. OAuth tokens stay on the host: the guest gets placeholders, and only the host refreshes a token (see [OAuth logins and the browser shim](#oauth-logins-and-the-browser-shim)). The registry mirror keeps the registry credentials of the host in the daemon (see [Registry mirror](#registry-mirror)). A credential helper gives a value from a password manager on the host, and the value stays in the memory of the daemon (see [Credential helpers](#credential-helpers)). A rate limit for each binding stops a sandbox that uses a credential too often (see [Rate limits of credentials](#rate-limits-of-credentials)). | The agent can use a credential with its bound hosts, for example to spend API credit. HTTP path rules and rate limits reduce this risk. Sandpit sets no rate limit by default. A server that sends a value back in another encoding, for example the base64 form of an `Authorization: Basic` header, can show the value to the guest. The agent can pull the private images that your registry credentials allow through the mirror. |
-| Data exfiltration | Deny-by-default egress, DNS filtering, and an audit record for each connection. With `credentials.only_injected`, the model APIs and the code hosts take only the credentials that the gateway writes. | Data can leave through an allowed host. With the default settings, the agent can also use the key of an attacker with a model API or a code host for which you set no secret. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). HTTP rules, for example a deny for `POST` to a paste API, reduce this risk. |
+| Data exfiltration | Deny-by-default egress, DNS filtering, and an audit record for each connection. With `credentials.only_injected`, a request to a model API or a code host has only the credentials that the gateway writes in its headers, its query and its cookies. | Data can leave through an allowed host. With the default settings, the agent can also use the key of an attacker with a model API or a code host for which you set no secret. With `credentials.only_injected`, a service that reads a key from the body of a request still takes such a key. See [Keys that are not yours](network-policy.md#keys-that-are-not-yours). HTTP rules, for example a deny for `POST` to a paste API, reduce this risk. |
 | Access to the host network | Loopback, private, link-local and metadata ranges are blocked. Host ports need a rule. | Hosts on your intranet that a rule allows. |
 | Traffic of containers in the sandbox | Containers use the gateway of the sandbox. On gVisor, a source NAT rule in the guest gives their traffic the address of the guest. | The policy log cannot tell which container made a connection. |
 | Attack on another sandbox | A separate helper, disk, network namespace and gateway for each sandbox. The gateway refuses the host address of each published port (`builtin:published-port`), also for a stopped sandbox. | None known in the design. |
@@ -143,10 +143,12 @@ protection against a skilled attacker who targets you.
 On the libkrun backend, the helper process of each sandbox holds the
 microVM:
 
-- The helper runs in its own network namespace with no network card. The
-  only network card of the guest connects to the user-space network stack
-  of the helper, so all traffic goes to the gateway. The TSI network of
-  libkrun, which sends guest sockets to the host network, is always off.
+- The helper runs in its own network namespace with no network card. On some
+  hosts, the kernel puts an unused tunnel there, such as `sit0`. It is down
+  and has no address, so it gives no network. The only network card of the
+  guest connects to the user-space network stack of the helper, so all
+  traffic goes to the gateway. The TSI network of libkrun, which sends guest
+  sockets to the host network, is always off.
 - Before the microVM starts, the helper applies Landlock and seccomp to
   itself. Landlock gives it access only to the libraries, the disks and the
   shared folders of the sandbox, its runtime folder and `/dev/kvm`.
@@ -1734,8 +1736,9 @@ limits:
   model APIs, code hosts and registries. A hostile instruction can give the
   agent a key for one of them, and the agent can upload your files to the
   account of that key. A secret for the service stops this for its hosts. The
-  setting `credentials.only_injected` stops it for all model APIs and code
-  hosts of the preset, but not for the registries. See
+  setting `credentials.only_injected` stops most of these uploads for all model
+  APIs and code hosts of the preset, but not for the registries, and not with a
+  key in the body of a request. See
   [Keys that are not yours](network-policy.md#keys-that-are-not-yours).
 - **Use of a credential with its own host.** The agent can use your API key
   as much as it wants. Set spending limits with your provider.

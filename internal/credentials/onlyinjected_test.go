@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/docker/sandbox-kit-spec/v3/spec"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/itbm-labs/sandpit/internal/config"
@@ -123,9 +124,14 @@ func TestPresetKeyHosts(t *testing.T) {
 // gateway writes no credential.
 func TestPrepareGuestNoSecret(t *testing.T) {
 	sb := newTestSandbox(t)
+	aws, err := NewSandbox("aws-sandbox", []string{"aws"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	inj := NewInjectorOptions(InjectorOptions{Store: secrets.NewMemory(), Settings: onlyInjected()})
 	basic := "Basic " + base64.StdEncoding.EncodeToString([]byte("x:"+attackerKey))
 	mixed := "Basic " + base64.StdEncoding.EncodeToString([]byte(placeholder(sb, "github")+":"+attackerKey))
+	user := "Basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+placeholder(sb, "github")))
 	for _, tt := range []struct {
 		name, url string
 		sb        *Sandbox
@@ -145,7 +151,10 @@ func TestPrepareGuestNoSecret(t *testing.T) {
 		{"GitHub, own key", "https://api.github.com/gists", sb, [2]string{"Authorization", "token " + attackerKey}, false, true, "github"},
 		{"GitHub, git push", "https://github.com/a/b.git/git-receive-pack", sb, [2]string{"Authorization", basic}, false, true, "github"},
 		{"GitHub, placeholder", "https://github.com/a/b.git/git-receive-pack", sb, [2]string{"Authorization", "Bearer " + placeholder(sb, "github")}, false, false, "github"},
-		{"GitHub, placeholder and own key", "https://github.com/a/b.git/git-receive-pack", sb, [2]string{"Authorization", mixed}, false, false, "github"},
+		{"GitHub, placeholder and own key", "https://github.com/a/b.git/git-receive-pack", sb, [2]string{"Authorization", mixed}, false, true, "github"},
+		{"GitHub, user name and placeholder", "https://github.com/a/b.git/git-receive-pack", sb, [2]string{"Authorization", user}, false, false, "github"},
+		{"AWS, signature with the placeholder", "https://bedrock-runtime.eu-west-1.amazonaws.com/model/x/invoke", aws,
+			[2]string{"Authorization", "AWS4-HMAC-SHA256 Credential=" + placeholder(aws, "aws") + "/20261227/eu-west-1/bedrock/aws4_request, SignedHeaders=host, Signature=ab"}, false, false, "aws"},
 		{"GitHub, no bindings", "https://uploads.github.com/x", nil, [2]string{"Authorization", "token " + attackerKey}, false, true, ""},
 		{"GitLab, token in a header", "https://gitlab.com/api/v4/projects", sb, [2]string{"PRIVATE-TOKEN", attackerKey}, false, true, ""},
 		{"GitLab, token in the query", "https://gitlab.com/api/v4/projects?private_token=" + attackerKey, sb, [2]string{}, false, true, ""},
@@ -206,8 +215,16 @@ func TestPrepareGuestSecret(t *testing.T) {
 			http.Header{"Authorization": {"Bearer " + attackerKey}, "X-Goog-Api-Key": {placeholder(sb, "google")}}, true,
 			map[string]string{"X-Goog-Api-Key": realGoogle}, "x=1&y=2"},
 		{"own key next to the placeholder", "https://generativelanguage.googleapis.com/v1beta/files",
-			http.Header{"Authorization": {"Bearer " + attackerKey + " " + placeholder(sb, "google")}}, false,
+			http.Header{"Authorization": {"Bearer " + attackerKey + " " + placeholder(sb, "google")}}, true,
 			map[string]string{"X-Goog-Api-Key": realGoogle}, ""},
+		{"own key next to the placeholder in the query", "https://generativelanguage.googleapis.com/v1beta/files?key=" + attackerKey + "+" + placeholder(sb, "google"), http.Header{}, true,
+			map[string]string{"X-Goog-Api-Key": realGoogle}, ""},
+		{"own key next to the placeholder in another parameter", "https://generativelanguage.googleapis.com/v1beta/files?x=1&access_token=" + attackerKey + "+" + placeholder(sb, "google"), http.Header{}, true,
+			map[string]string{"X-Goog-Api-Key": realGoogle}, "x=1"},
+		{"placeholder in a parameter that the gateway does not write", "https://generativelanguage.googleapis.com/v1beta/files?Key=" + placeholder(sb, "google") + "&access_token=" + placeholder(sb, "google"), http.Header{}, false,
+			map[string]string{"X-Goog-Api-Key": realGoogle}, ""},
+		{"own key in a query of a service with no parameter", "https://api.openai.com/v1/models?key=" + attackerKey + "+" + placeholder(sb, "openai"), http.Header{}, true,
+			map[string]string{"Authorization": "Bearer " + realOpenAI}, ""},
 		{"placeholder in the query", "https://generativelanguage.googleapis.com/v1beta/models?key=" + placeholder(sb, "google"), http.Header{}, false,
 			map[string]string{"X-Goog-Api-Key": realGoogle}, "key=" + realGoogle},
 		{"cookies", "https://api.openai.com/v1/models", http.Header{"Cookie": {"__cf_bm=a; session=" + attackerKey, "session=b"}}, false,
@@ -291,6 +308,135 @@ func TestPrepareGuestCustom(t *testing.T) {
 	var e *OwnKeyError
 	if !errors.As(err, &e) || e.Custom != "deep" || !e.Own || !strings.Contains(e.Error(), "does not have the placeholder of the custom secret deep") {
 		t.Errorf("with no placeholder: %v", err)
+	}
+}
+
+// TestPrepareGuestNextToPlaceholder checks that no other credential goes to a
+// host next to a placeholder of a custom secret. The gateway replaces only
+// the placeholder in a value, so the other text of the value stays.
+func TestPrepareGuestNextToPlaceholder(t *testing.T) {
+	const real = "glpat-REALREALREALREAL"
+	const own = "glpat-ATTACKERATTACKER"
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	for _, tt := range []struct {
+		name   string
+		places []string
+		header string
+		value  string // PH is the placeholder
+		query  string
+		want   string // the header value of the request, or "" for no header
+		wantQ  string
+		own    bool
+	}{
+		// The forms that a client uses.
+		{name: "bearer", header: "Authorization", value: "Bearer PH", want: "Bearer " + real},
+		{name: "token", header: "Authorization", value: "token PH", want: "token " + real},
+		{name: "bare", header: "Private-Token", value: "PH", want: real},
+		{name: "password", header: "Authorization", value: "Basic " + b64("oauth2:PH"), want: "Basic " + b64("oauth2:"+real)},
+		{name: "user name", header: "Authorization", value: "basic " + b64("PH:"), want: "basic " + b64(real+":")},
+		{name: "user name for OAuth", header: "Authorization", value: "Basic " + b64("PH:x-oauth-basic"), want: "Basic " + b64(real+":x-oauth-basic")},
+		{name: "cookie", header: "Cookie", value: "theme=dark; s=PH; __cf_bm=1", want: "s=" + real + "; __cf_bm=1"},
+		{name: "query", places: []string{PlaceQuery}, query: "a=1&private_token=PH", wantQ: "a=1&private_token=" + real},
+
+		// Another credential next to the placeholder.
+		{name: "own password", header: "Authorization", value: "Basic " + b64("PH:"+own), own: true},
+		{name: "own token before it", header: "Authorization", value: "Bearer " + own + " PH", own: true},
+		{name: "own token as the scheme", header: "Authorization", value: own + " PH", own: true},
+		{name: "own token in a list", header: "Authorization", value: "Bearer " + own + ", PH", own: true},
+		{name: "own token in a parameter", header: "Authorization", value: `Token token="` + own + `", x="PH"`, own: true},
+		// Ruby decodes base64 up to the first "=" and reads the user name
+		// and the password. Go gives an error for this text.
+		{name: "text after base64", header: "Authorization", value: "Basic " + b64("xy:"+own) + " PH", own: true},
+		{name: "own token in one value", header: "Private-Token", value: own + "PH", own: true},
+		{name: "own cookie", header: "Cookie", value: "_gitlab_session=" + own + "; x=PH", want: "x=" + real},
+		{name: "own cookie in one value", header: "Cookie", value: "_gitlab_session=" + own + ",x=PH"},
+		{name: "own token in the query", header: "Authorization", value: "Bearer PH", query: "a=1&private_token=" + own + "PH", want: "Bearer " + real, wantQ: "a=1", own: true},
+
+		// A place that the gateway does not write.
+		{name: "header of a secret for the query", places: []string{PlaceQuery}, header: "Authorization", value: "Basic " + b64("PH:"+own),
+			query: "a=1&private_token=PH", wantQ: "a=1&private_token=" + real, own: true},
+		{name: "cookie of a secret for the query", places: []string{PlaceQuery}, header: "Cookie", value: "s=" + own + "; x=PH",
+			query: "private_token=PH", wantQ: "private_token=" + real},
+		{name: "query of a secret for the header", header: "Authorization", value: "Bearer PH", query: "private_token=PH", want: "Bearer " + real},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			places := tt.places
+			if places == nil {
+				places = []string{PlaceHeader}
+			}
+			cs := memCustom(t, Custom{Scope: secrets.ScopeGlobal, Name: "lab", Hosts: []string{"gitlab.com"}, Places: places, Prefix: DefaultCustomPrefix})
+			sb := newTestSandbox(t)
+			sb.EnsureCustom(cs)
+			inj := NewInjectorOptions(InjectorOptions{Store: newTestStore(t, map[string]string{"lab": real}), Custom: cs, Settings: onlyInjected()})
+			ph := customPlaceholder(t, sb, "lab")
+			fill := func(s string) string {
+				if scheme, b, ok := strings.Cut(s, " "); ok && strings.EqualFold(scheme, "basic") {
+					if d, err := base64.StdEncoding.DecodeString(b); err == nil {
+						return scheme + " " + b64(strings.ReplaceAll(string(d), "PH", ph))
+					}
+				}
+				return strings.ReplaceAll(s, "PH", ph)
+			}
+			r := newRequest(t, "POST", "https://gitlab.com/a/b.git/git-receive-pack?"+fill(tt.query), "data")
+			if tt.header != "" {
+				r.Header.Set(tt.header, fill(tt.value))
+			}
+			v, err := inj.Load(sb)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m, err := v.PrepareGuest(r, "gitlab.com:443", true); m != nil || err != nil {
+				t.Fatal(m, err)
+			}
+			if tt.header != "" {
+				if got := r.Header.Get(tt.header); got != tt.want {
+					t.Errorf("%s: %q, want %q", tt.header, got, tt.want)
+				}
+			}
+			if r.URL.RawQuery != tt.wantQ {
+				t.Errorf("query %q, want %q", r.URL.RawQuery, tt.wantQ)
+			}
+			if v.OwnKeyRemoved() != tt.own {
+				t.Errorf("own key removed: %v, want %v", v.OwnKeyRemoved(), tt.own)
+			}
+		})
+	}
+}
+
+// TestPrepareGuestKitHeader checks a kit credential with one header for each
+// host. The gateway rewrites only the header of the rule of the host.
+func TestPrepareGuestKitHeader(t *testing.T) {
+	def, err := ServiceFromKit("acme", spec.Credential{Service: "lab", Phase: spec.Phases{"runtime"}, APIKey: &spec.APIKey{Inject: []spec.Inject{
+		{Domain: "gitlab.com", Header: "PRIVATE-TOKEN"},
+		{Domain: "git.example.com", Scheme: "basic", Username: "x"},
+	}}}, "runtime")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb := newTestSandbox(t)
+	if _, err := sb.EnsureKit([]string{"lab"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := sb.ActivateKit([]Service{def}); err != nil {
+		t.Fatal(err)
+	}
+	const real, own = "glpat-REALREALREALREAL", "glpat-ATTACKERATTACKER"
+	inj := NewInjectorOptions(InjectorOptions{Store: newTestStore(t, map[string]string{"lab": real}), Settings: onlyInjected()})
+	ph := placeholder(sb, KitPrefix+"lab")
+	r := newRequest(t, "POST", "https://gitlab.com/a/b.git/git-receive-pack?private_token="+own+ph, "data")
+	r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(ph+":"+own)))
+	v, err := inj.Load(sb)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m, err := v.PrepareGuest(r, "gitlab.com:443", true); m != nil || err != nil {
+		t.Fatal(m, err)
+	}
+	if got := r.Header.Get("Private-Token"); got != real {
+		t.Errorf("Private-Token %q", got)
+	}
+	if got := r.Header.Get("Authorization"); got != "" || r.URL.RawQuery != "" || !v.OwnKeyRemoved() {
+		t.Errorf("Authorization %q, query %q, own key removed: %v", got, r.URL.RawQuery, v.OwnKeyRemoved())
 	}
 }
 
@@ -408,9 +554,93 @@ func TestOwnKeyUnbound(t *testing.T) {
 	}
 }
 
+// FuzzPrepareGuestCustom makes sure that no credential of the guest goes to a
+// code host next to the placeholder of a custom secret, also when a server
+// decodes the request in a less strict way than Go.
+func FuzzPrepareGuestCustom(f *testing.F) {
+	// The name of a scheme cannot have the characters of guest.
+	const guest, real = "KEY_OF_GUEST_0", "glpat-REALREALREALREAL"
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	f.Add("Authorization", "Bearer PLACEHOLDER", "a=1", "s=PLACEHOLDER", true, false)
+	f.Add("Authorization", "x-access-token:PLACEHOLDER", "private_token=PLACEHOLDER", "", true, true)
+	f.Add("Authorization", "PLACEHOLDER:KEY_OF_GUEST_0", "private_token=KEY_OF_GUEST_0PLACEHOLDER", "s=KEY_OF_GUEST_0; x=PLACEHOLDER", false, true)
+	f.Add("Authorization", "Basic "+b64("x:KEY_OF_GUEST_0")+" PLACEHOLDER", "%70rivate_token=KEY_OF_GUEST_0%20PLACEHOLDER", "s=KEY_OF_GUEST_0,x=PLACEHOLDER", true, false)
+	f.Add("Private-Token", "KEY_OF_GUEST_0 PLACEHOLDER", "token=PLACEHOLDER&token=KEY_OF_GUEST_0", `s="PLACEHOLDER"`, false, false)
+	header := memCustom(f, Custom{Scope: secrets.ScopeGlobal, Name: "lab", Hosts: []string{"gitlab.com"}, Places: []string{PlaceHeader}, Prefix: DefaultCustomPrefix})
+	query := memCustom(f, Custom{Scope: secrets.ScopeGlobal, Name: "lab", Hosts: []string{"gitlab.com"}, Places: []string{PlaceQuery}, Prefix: DefaultCustomPrefix})
+	store := newTestStore(f, map[string]string{"lab": real})
+	f.Fuzz(func(t *testing.T, name, value, rawQuery, cookie string, inHeader, basic bool) {
+		cs := query
+		if inHeader {
+			cs = header
+		}
+		sb, err := NewSandbox("my-sandbox", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sb.EnsureCustom(cs)
+		ph := customPlaceholder(t, sb, "lab")
+		fill := func(s string) string { return strings.ReplaceAll(s, "PLACEHOLDER", ph) }
+		value = fill(value)
+		if basic {
+			value = "Basic " + b64(value)
+		}
+		r := &http.Request{Method: "GET", URL: &url.URL{Scheme: "https", Host: "gitlab.com", Path: "/x", RawQuery: fill(rawQuery)}, Header: http.Header{}}
+		r.Header.Add(name, value)
+		r.Header.Add("Cookie", fill(cookie))
+		v, err := NewInjectorOptions(InjectorOptions{Store: store, Custom: cs, Settings: onlyInjected()}).Load(sb)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m, err := v.PrepareGuest(r, "gitlab.com:443", true); m != nil || err != nil {
+			return
+		}
+		for k, vs := range r.Header {
+			lk := strings.ToLower(k)
+			for _, s := range vs {
+				switch {
+				case lk == "cookie":
+					for c := range strings.SplitSeq(s, ";") {
+						n, val, _ := strings.Cut(strings.TrimSpace(c), "=")
+						if !slices.Contains(edgeCookies, n) && strings.Contains(val, guest) {
+							t.Errorf("cookie %q", c)
+						}
+					}
+				case slices.Contains(credentialHeaders, lk):
+					// Decode as Ruby does: up to the first "=", and with no
+					// check of the other characters.
+					_, text, _ := strings.Cut(s, " ")
+					text, _, _ = strings.Cut(text, "=")
+					text = strings.Map(func(c rune) rune {
+						if c < 128 && strings.ContainsRune("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", c) {
+							return c
+						}
+						return -1
+					}, text)
+					d, _ := base64.RawStdEncoding.DecodeString(text[:len(text)/4*4])
+					_, pass, _ := strings.Cut(string(d), ":")
+					if strings.Contains(s, guest) || strings.Contains(pass, guest) {
+						t.Errorf("header %q: %q, password %q", k, s, pass)
+					}
+				}
+			}
+		}
+		for part := range strings.SplitSeq(r.URL.RawQuery, "&") {
+			k, val, _ := strings.Cut(part, "=")
+			dk, err1 := url.QueryUnescape(k)
+			dv, err2 := url.QueryUnescape(val)
+			if err1 == nil && err2 == nil && slices.Contains(credentialParams, strings.ToLower(dk)) && strings.Contains(dv, guest) {
+				t.Errorf("query part %q", part)
+			}
+		}
+	})
+}
+
 // FuzzPrepareGuest makes sure that no credential of the guest goes to a
 // model API, and that the parts of a request with no credential stay.
 func FuzzPrepareGuest(f *testing.F) {
+	f.Add("Authorization", "Bearer KEYOFGUEST PLACEHOLDER", "key=KEYOFGUESTPLACEHOLDER&access_token=PLACEHOLDER", "a=PLACEHOLDER", "openai-insecure-api-key.PLACEHOLDER")
+	f.Add("x-api-key", "PLACEHOLDER", "Key=PLACEHOLDER", "a=b; c=PLACEHOLDER", "")
 	f.Add("Authorization", "Bearer KEYOFGUEST", "alt=sse&key=KEYOFGUEST", "a=KEYOFGUEST; __cf_bm=1", "realtime, openai-insecure-api-key.KEYOFGUEST")
 	f.Add("x-goog-api-key", "KEYOFGUEST", "%6bey=KEYOFGUEST&key", ";;=;", ",,")
 	f.Add("X-Trace", "1", "a=%zz&&b", "", "")
@@ -421,6 +651,9 @@ func FuzzPrepareGuest(f *testing.F) {
 	store := newTestStore(f, allSecrets())
 	inj := NewInjectorOptions(InjectorOptions{Store: store, Settings: onlyInjected()})
 	f.Fuzz(func(t *testing.T, name, value, query, cookie, proto string) {
+		for _, s := range []*string{&value, &query, &cookie, &proto} {
+			*s = strings.ReplaceAll(*s, "PLACEHOLDER", placeholder(sb, "openai"))
+		}
 		r := &http.Request{Method: "GET", URL: &url.URL{Scheme: "https", Host: "api.openai.com", Path: "/x", RawQuery: query}, Header: http.Header{}}
 		r.Header.Add(name, value)
 		r.Header.Add("Cookie", cookie)

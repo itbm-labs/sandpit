@@ -173,9 +173,27 @@ func TestCopyTree(t *testing.T) {
 }
 
 // TestCopyTreeLive changes the source between the two passes in each way
-// that a program can.
+// that a program can. A tmpfs keeps the change time of a file when a program
+// writes to a mapped page again, so the copy must not trust the time there.
 func TestCopyTreeLive(t *testing.T) {
-	src, dst := filepath.Join(t.TempDir(), "src"), filepath.Join(t.TempDir(), "dst")
+	t.Run("disk", func(t *testing.T) { testCopyTreeLive(t, t.TempDir()) })
+	t.Run("tmpfs", func(t *testing.T) {
+		const shm = "/dev/shm"
+		var fs unix.Statfs_t
+		if err := unix.Statfs(shm, &fs); err != nil || fs.Type != unix.TMPFS_MAGIC {
+			t.Skipf("%s is not a tmpfs: %v", shm, err)
+		}
+		dir, err := os.MkdirTemp(shm, "sandpit-diskcopy-*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(dir) })
+		testCopyTreeLive(t, dir)
+	})
+}
+
+func testCopyTreeLive(t *testing.T, dir string) {
+	src, dst := filepath.Join(dir, "src"), filepath.Join(t.TempDir(), "dst")
 	makeTree(t, src)
 	mkdir(t, filepath.Join(src, "swap1/in"))
 	mkdir(t, filepath.Join(src, "swap2/in"))

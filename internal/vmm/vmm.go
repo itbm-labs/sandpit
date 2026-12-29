@@ -18,10 +18,11 @@
 //
 // In the libkrun mode ("sandpit-vmm krun", see helper_krun_linux.go), the
 // helper holds one microVM. The microVM driver (package backend/microvm)
-// starts it in a new network namespace with only lo. A rootless daemon also
-// gives it a user namespace that maps only the user and the group of the
-// daemon. The helper checks /dev/kvm, loads libkrun (package vmm/krun), and
-// makes all libkrun calls but the start. It runs the user-space network
+// starts it in a new network namespace with only lo and the unused fallback
+// tunnels of the kernel. A rootless daemon also gives it a user namespace
+// that maps only the user and the group of the daemon. The helper checks
+// /dev/kvm, loads libkrun (package vmm/krun), and makes all libkrun calls
+// but the start. It runs the user-space network
 // stack on one end of a SOCK_DGRAM socket pair, and gives the other end to
 // the network card of the VM. Then it applies its jail (Landlock,
 // capabilities and seccomp, see jail_krun_linux.go) and gives the main

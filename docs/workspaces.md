@@ -685,6 +685,12 @@ entry only when the entry is still the same. The type, the SHA-256 of a
 file and the target of a link must not change. An entry that the sandbox
 changed again stays.
 
+An entry also stays when the sandbox removed its folder and made it again, and
+one of these conditions is true:
+
+- The host folder has a file that the new folder does not have.
+- The host folder is a Btrfs subvolume.
+
 After the start, the sandbox sees the host version of these files again,
 also the host changes that you make later. When the sandbox writes such a
 file again, the base is the host version of that time.

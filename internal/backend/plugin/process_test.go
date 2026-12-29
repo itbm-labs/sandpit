@@ -14,12 +14,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/connectivity"
 
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
@@ -808,6 +811,84 @@ func TestCrashInCall(t *testing.T) {
 		t.Fatalf("the plug-in got %d more Start calls, want 1", n-before)
 	}
 	waitRunning(t, d, 2)
+	e.alert()
+}
+
+// TestCallOnClosedConnection makes calls after the driver closed the
+// connection to a process that stopped, and before it saw the new process.
+// gRPC then gives the status Canceled, but nobody cancelled the call.
+func TestCallOnClosedConnection(t *testing.T) {
+	e := newEnv(t)
+	e.timing.restartWindow = time.Nanosecond
+	e.timing.poll = 200 * time.Millisecond
+	d := e.start()
+	ctx := context.Background()
+	helper := startSandbox(t, e, d)
+	// stop does the first part of process.terminate.
+	stop := func(restarts int) {
+		t.Helper()
+		waitRunning(t, d, restarts)
+		d.mu.Lock()
+		p := d.proc
+		d.mu.Unlock()
+		if err := syscall.Kill(p.pid, syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	stop(0)
+	st, err := d.Status(ctx, sbID)
+	if err != nil || st.State != backend.StateRunning || st.HelperPID != helper {
+		t.Errorf("Status = %+v, %v", st, err)
+	}
+	waitRunning(t, d, 1)
+	e.alert()
+
+	// Start does not run again, and its error tells the reason.
+	stop(1)
+	err = d.Start(ctx, e.spec(sbID))
+	if !errors.Is(err, driverplugin.ErrUnavailable) || errors.Is(err, context.Canceled) {
+		t.Errorf("Start = %v, want ErrUnavailable", err)
+	}
+	waitRunning(t, d, 2)
+	e.alert()
+
+	// A call that the caller cancels keeps its error.
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := d.Status(cctx, sbID); !errors.Is(err, context.Canceled) {
+		t.Errorf("Status with a cancelled context = %v", err)
+	}
+}
+
+// TestCallDuringSlowStop makes a call while the driver waits for the pipes
+// of a process that stopped. A helper keeps one of them open, so the wait
+// takes longer than crashWait.
+func TestCallDuringSlowStop(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("only on Linux does the driver see the end of a process while a helper keeps its pipe open (processGone)")
+	}
+	e := newEnv(t)
+	e.timing.killWait = 2 * time.Second
+	e.timing.crashWait = 100 * time.Millisecond
+	writeTestFile(t, filepath.Join(e.state, "keep-stderr"), "")
+	d := e.start()
+	helper := startSandbox(t, e, d)
+	d.mu.Lock()
+	p := d.proc
+	d.mu.Unlock()
+	if err := syscall.Kill(p.pid, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the closed connection", func() bool { return p.conn.GetState() == connectivity.Shutdown })
+	st, err := d.Status(context.Background(), sbID)
+	if err != nil || st.State != backend.StateRunning || st.HelperPID != helper {
+		t.Errorf("Status = %+v, %v", st, err)
+	}
+	waitRunning(t, d, 1)
 	e.alert()
 }
 

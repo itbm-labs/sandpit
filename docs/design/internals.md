@@ -2830,6 +2830,9 @@ such a copy (`fork.go`). The user guide is
   disk while the guest writes. Then the guest agent stops the writes
   (`disk.freeze`), and the second pass copies only what changed: the changed
   blocks of an image, and the entries with a new change time of a folder.
+  On a tmpfs or an overlay, a write to a mapped page can keep the change time
+  of the file. When the data folder is there, `CopyTrees` has no first pass,
+  and it copies the full folders in the pause.
 - In a microVM, the guest agent calls `FIFREEZE` on the file system of
   `disk.img`. gVisor has no such call, and keeps written data in its memory.
   There, the guest agent stops all processes with `SIGSTOP`, the parents
@@ -3359,7 +3362,11 @@ Package `vmm/krun` is the only package that calls libkrun:
 `sandpit-vmm krun --config vmm.json` holds one microVM. `vmm.json` has the
 kind `libkrun` and a `vm` section. The driver starts the helper with
 `vmmconf.KrunSysProcAttr`: a new session and a new network namespace with
-only `lo`. A rootless daemon also gives it a user namespace that maps only
+only `lo`. When a tunnel module such as `sit` is in the kernel, the kernel
+also makes a fallback tunnel there, such as `sit0`, and nothing can remove
+it. The helper accepts these names only when the tunnel is down and has no
+address, and refuses to start with any other interface. The probe of the
+driver does the same check. A rootless daemon also gives it a user namespace that maps only
 the user and the group of the daemon, so the helper needs no `newuidmap`.
 
 The helper makes a `SOCK_DGRAM` socket pair. libkrun gets one end
@@ -4810,7 +4817,10 @@ and its record use the same values.
 The proxy sends a response with no change (`DisableCompression`). For a host
 with a binding, it asks for the identity coding, and
 `credentials.Values.ScrubHost` checks the body. A coded body goes through a
-decoder, the scrub and an encoder. The limits are 250 decoded bytes for each
+decoder, the scrub and an encoder. The scrub also checks the compressed
+bytes, because a client can read data that is not in the decoded text: the
+bytes after the end of a deflate stream, the comment of gzip and the frames
+that zstd skips. The limits are 250 decoded bytes for each
 compressed byte plus 256 MiB, and a zstd window of 8 MiB. When the gateway
 cannot check a body, it gives a `credentials.ScrubError`: a 502 before the
 header, or the end of the response after it.

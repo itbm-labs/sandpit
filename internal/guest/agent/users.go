@@ -15,6 +15,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/itbm-labs/sandpit/internal/realpath"
 )
 
 // db is a colon-separated database file such as /etc/passwd. It keeps the
@@ -397,6 +399,10 @@ func (s sysRoot) ensureHome(spec agentUserSpec, ch userChange, lg *logger) error
 	if ch.OldUID < 0 || (ch.OldUID == spec.UID && ch.OldGID == spec.GID) || ch.Home == "/" {
 		return nil
 	}
+	// The mount table has real paths.
+	if real, err := realpath.Eval(home); err == nil {
+		home = real
+	}
 	n, err := chownTree(home, ch.OldUID, ch.OldGID, spec.UID, spec.GID, s.mountPoints())
 	lg.printf("changed the owner of %d files in %s from %d:%d to %d:%d", n, ch.Home, ch.OldUID, ch.OldGID, spec.UID, spec.GID)
 	return err
@@ -405,6 +411,10 @@ func (s sysRoot) ensureHome(spec agentUserSpec, ch userChange, lg *logger) error
 // chownTree changes the owner of the files in dir that have the old IDs. It
 // does not follow symbolic links, and it does not go into other file
 // systems or into the mount points in skip.
+//
+// Only a folder on another device is another file system. In a microVM, the
+// root is an overlay of two disks: its folders have the device of the
+// overlay, and its files have another device.
 func chownTree(dir string, oldUID, oldGID, newUID, newGID int, skip map[string]bool) (int, error) {
 	top, err := os.Lstat(dir)
 	if err != nil {
@@ -430,8 +440,8 @@ func chownTree(dir string, oldUID, oldGID, newUID, newGID int, skip map[string]b
 		if d.IsDir() && p != dir && (st.Dev != topSt.Dev || skip[p]) {
 			return filepath.SkipDir
 		}
-		if st.Dev != topSt.Dev {
-			return nil
+		if skip[p] && p != dir {
+			return nil // a file that is a mount point
 		}
 		uid, gid := int(st.Uid), int(st.Gid)
 		nu, ng := uid, gid

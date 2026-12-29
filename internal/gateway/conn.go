@@ -143,12 +143,16 @@ func (c *trafficConn) Write(p []byte) (int, error) {
 func (c *trafficConn) CloseWrite() error { return closeWrite(c.Conn) }
 
 // trackedConn closes done when the connection closes. It also records the
-// end of the stream from the guest (see halfClosed).
+// end of the stream from the guest (see halfClosed), and a guest that takes
+// no data (see stalled).
 type trackedConn struct {
 	net.Conn
 	once sync.Once
 	done chan struct{}
 	eof  atomic.Bool
+	// stalled tells that the last write waited until its deadline. An HTTP/2
+	// server then closes the connection, with all its streams.
+	stalled atomic.Bool
 }
 
 func (c *trackedConn) Read(p []byte) (int, error) {
@@ -156,6 +160,12 @@ func (c *trackedConn) Read(p []byte) (int, error) {
 	if errors.Is(err, io.EOF) {
 		c.eof.Store(true)
 	}
+	return n, err
+}
+
+func (c *trackedConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	c.stalled.Store(errors.Is(err, os.ErrDeadlineExceeded))
 	return n, err
 }
 

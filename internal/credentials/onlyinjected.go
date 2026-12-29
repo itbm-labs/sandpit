@@ -251,35 +251,91 @@ var edgeCookies = []string{"__cf_bm", "__cflb", "_cfuvid", "cf_clearance"}
 // API key to OpenAI.
 const wsKeyPrefix = "openai-insecure-api-key."
 
-// ownKeys removes from r each credential that is not from the gateway: the
-// headers and the query parameters that carry a credential and have no
-// placeholder of the owners (also a sealed session token, see session.go),
-// the cookies of a login, and an API key in the
-// WebSocket subprotocols. removed tells that it removed one other than a
-// cookie: a client gets cookies also with no login. own tells that one of
-// them has none of the placeholders in known.
-func ownKeys(r *http.Request, owners []value, known []string) (removed, own bool) {
-	drop := func(s string) {
+// writesPlace tells if the gateway writes the value of o into a header or,
+// with an empty header, into the query parameter param of a request to host.
+func (v value) writesPlace(host string, port uint16, header, param string) bool {
+	if v.b.Custom {
+		if header == "" {
+			return slices.Contains(v.places, PlaceQuery)
+		}
+		return slices.Contains(v.places, PlaceHeader)
+	}
+	rule, ok := v.cs.rule(host, port)
+	if header == "" {
+		// The gateway compares the name of the parameter as it is.
+		return ok && param != "" && rule.QueryParam == param
+	}
+	owned := v.cs.svc.OwnedHeaders
+	if v.b.Kit != nil && v.format != ValueOAuth {
+		owned = kitRuleHeaders(rule)
+	}
+	return slices.ContainsFunc(owned, func(h string) bool { return strings.EqualFold(h, header) })
+}
+
+// onlyPlaceholder tells if the text s of a header, or with an empty header of
+// a query parameter, is the placeholder p and no other credential: p itself,
+// a scheme and p, or Basic credentials with p as the password, or as the user
+// name when the password names no credential. The gateway replaces only p in
+// some values, and a server can read each other part of the text as a
+// credential. For the header "cookie", s is one cookie.
+func onlyPlaceholder(s, p, header string) bool {
+	if p == "" {
+		return false
+	}
+	s = strings.TrimSpace(s)
+	switch header {
+	case "":
+		return s == p
+	case "cookie":
+		_, v, _ := strings.Cut(s, "=")
+		return strings.Trim(v, `"`) == p
+	}
+	scheme, rest, ok := strings.Cut(s, " ")
+	if !ok {
+		return s == p
+	}
+	if strings.EqualFold(scheme, "basic") {
+		// A server can decode a text that basicAuth does not decode, so
+		// only decoded credentials count.
+		user, pass, _ := strings.Cut(basicAuth(s), ":")
+		return pass == p || user == p && (pass == "" || pass == "x-oauth-basic")
+	}
+	return strings.TrimSpace(rest) == p && authScheme(scheme)
+}
+
+// authScheme tells if s can be the name of a scheme, such as Bearer or
+// api-key. A longer text, or one with other characters, can be a key.
+func authScheme(s string) bool {
+	return len(s) <= 16 && !strings.ContainsFunc(s, func(c rune) bool {
+		return (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '-'
+	})
+}
+
+// ownKeys removes from r, a request to host, each credential that is not from
+// the gateway: the headers and the query parameters that carry a credential,
+// the cookies of a login, and an API key in the WebSocket subprotocols. A
+// value stays when it is only a placeholder of the owners, in a place that
+// the gateway writes, or a sealed session token (see session.go). removed
+// tells that it removed one other than a cookie: a client gets cookies also
+// with no login. own tells that one of them is not only a placeholder of
+// known.
+func ownKeys(r *http.Request, host string, port uint16, owners []value, known []string) (removed, own bool) {
+	drop := func(s, header string) {
 		removed = true
 		if s = strings.TrimSpace(s); s == "" {
 			return
 		}
-		if b := basicAuth(s); b != "" {
-			s = b
-		}
-		own = own || !slices.ContainsFunc(known, func(p string) bool { return p != "" && strings.Contains(s, p) })
+		own = own || !slices.ContainsFunc(known, func(p string) bool {
+			// A signature with the placeholder of an access key is no other
+			// credential.
+			return onlyPlaceholder(s, p, header) || p != "" && strings.HasPrefix(s, sigV4Algorithm+" Credential="+p+"/")
+		})
 	}
-	keep := func(s string, header string) bool {
+	keep := func(s, header, param string) bool {
 		for _, o := range owners {
-			if !o.b.Custom && header != "" && !slices.ContainsFunc(o.cs.svc.OwnedHeaders, func(h string) bool { return strings.EqualFold(h, header) }) {
-				// The gateway does not rewrite this header, so the text
-				// next to the placeholder would stay.
-				continue
-			}
-			for _, p := range o.placeholders() {
-				if p != "" && (strings.Contains(s, p) || strings.Contains(basicAuth(s), p)) {
-					return true
-				}
+			if o.writesPlace(host, port, header, param) &&
+				slices.ContainsFunc(o.placeholders(), func(p string) bool { return onlyPlaceholder(s, p, header) }) {
+				return true
 			}
 			if header == "authorization" && o.sealed(s) {
 				return true
@@ -293,17 +349,15 @@ func ownKeys(r *http.Request, owners []value, known []string) (removed, own bool
 		switch {
 		case slices.Contains(credentialHeaders, lk):
 			for _, v := range vs {
-				if keep(v, lk) {
+				if keep(v, lk, "") {
 					left = append(left, v)
 				} else {
-					drop(v)
+					drop(v, lk)
 				}
 			}
 		case lk == "cookie":
 			for _, v := range vs {
-				if keep(v, lk) {
-					left = append(left, v)
-				} else if v = keepCookies(v); v != "" {
+				if v = keepCookies(v, func(c string) bool { return keep(c, lk, "") }); v != "" {
 					left = append(left, v)
 				}
 			}
@@ -316,7 +370,7 @@ func ownKeys(r *http.Request, owners []value, known []string) (removed, own bool
 					if len(s) < len(wsKeyPrefix) || !strings.EqualFold(s[:len(wsKeyPrefix)], wsKeyPrefix) {
 						return false
 					}
-					drop(s)
+					drop(s[len(wsKeyPrefix):], "")
 					return true
 				})
 				if len(items) == n {
@@ -349,10 +403,10 @@ func ownKeys(r *http.Request, owners []value, known []string) (removed, own bool
 			if err != nil {
 				dv = v
 			}
-			if !slices.Contains(credentialParams, strings.ToLower(strings.TrimSpace(dk))) || keep(dv, "") {
+			if !slices.Contains(credentialParams, strings.ToLower(strings.TrimSpace(dk))) || keep(dv, "", dk) {
 				return false
 			}
-			drop(dv)
+			drop(dv, "")
 			return true
 		})
 		if len(parts) != n {
@@ -362,12 +416,13 @@ func ownKeys(r *http.Request, owners []value, known []string) (removed, own bool
 	return removed, own
 }
 
-// keepCookies returns the edgeCookies of a Cookie header value.
-func keepCookies(v string) string {
+// keepCookies returns the edgeCookies of a Cookie header value, and the
+// cookies that keep accepts.
+func keepCookies(v string, keep func(string) bool) string {
 	var left []string
-	for _, c := range strings.Split(v, ";") {
+	for c := range strings.SplitSeq(v, ";") {
 		c = strings.TrimSpace(c)
-		if name, _, _ := strings.Cut(c, "="); slices.Contains(edgeCookies, name) {
+		if name, _, _ := strings.Cut(c, "="); slices.Contains(edgeCookies, name) || keep(c) {
 			left = append(left, c)
 		}
 	}
@@ -421,7 +476,7 @@ func (v *Values) onlyInjected(r *http.Request, host string, tls bool, owners []v
 	for _, x := range v.vals {
 		known = append(known, x.placeholders()...)
 	}
-	removed, own := ownKeys(r, writers, known)
+	removed, own := ownKeys(r, e.Host, port, writers, known)
 	if len(writers) > 0 {
 		v.ownRemoved = own
 		return nil

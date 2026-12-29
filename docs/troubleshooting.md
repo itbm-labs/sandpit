@@ -553,7 +553,15 @@ does not work. `sandpit inspect NAME` shows the backend of a sandbox.
    [The files of the libkrun backend](install.md#the-files-of-the-libkrun-backend).
 5. On Ubuntu 23.10 and later, install the AppArmor profile. See
    [User namespaces are blocked](#user-namespaces-are-blocked).
-6. Restart the daemon:
+6. If the reason names a network interface in the network namespace of the
+   helper, a module of the kernel makes this interface in each new
+   namespace. For a tunnel module, turn this off:
+
+   ```console
+   $ sudo sysctl -w net.core.fb_tunnels_only_for_init_net=1
+   ```
+
+7. Restart the daemon:
 
    ```console
    $ sandpit daemon restart
@@ -1239,6 +1247,24 @@ setuid programs. `sandpit inspect` shows `file-ownership` in `Limited`. Do
 not run such a file on the host. Find the setuid and setgid files in the
 workspace with `find PATH -perm /6000`. Run the daemon as your user; see
 [Start the daemon](install.md#start-the-daemon).
+
+## The agent cannot read its own files in a microVM
+
+In a microVM, the `agent` user has the user ID of your user on the host. An
+earlier version of Sandpit gave this ID only to the folders in the home folder
+of the agent, and not to the files. When your user ID is not 1000, or after a
+`sandpit move`, a program then gets the error "Permission denied" for a private
+file.
+
+A new sandbox does not have this problem. To repair a sandbox that you made
+with the earlier version, run this command one time while the sandbox runs:
+
+```console
+$ sandpit exec -u root NAME -- find /home/agent -xdev -nouser -exec chown -h agent: {} +
+```
+
+The command changes only files whose owner is not a user of the sandbox. It
+does not go into a workspace or a mount below the home folder.
 
 ## I cannot remove the Sandpit data folder
 

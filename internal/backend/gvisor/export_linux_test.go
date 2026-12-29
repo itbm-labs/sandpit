@@ -224,6 +224,7 @@ func TestExportChangesRootlessPlan(t *testing.T) {
 	vmm, _ := testBinaries(t)
 	d := testDriver(t)
 	d.opts.VMMPath = vmm
+	d.newPlan = func() (userns.Plan, error) { return plan, nil }
 	upper := exportUpper(t, d)
 	// hostOf gives the host owner of the files of a guest ID.
 	hostOf := func(guest int) (int, int) {
@@ -288,7 +289,7 @@ func TestExportChangesRootlessPlan(t *testing.T) {
 
 	ctx := context.Background()
 	var buf bytes.Buffer
-	st, err := d.exportChanges(ctx, testID, backend.ExportOptions{Exclude: []string{"/tmp"}}, &buf, plan)
+	st, err := d.ExportChanges(ctx, testID, backend.ExportOptions{Exclude: []string{"/tmp"}}, &buf)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,18 +318,18 @@ func TestExportChangesRootlessPlan(t *testing.T) {
 	}
 
 	// The errors keep their kind through the command.
-	_, err = d.exportChanges(ctx, testID, backend.ExportOptions{MaxEntries: 2}, io.Discard, plan)
+	_, err = d.ExportChanges(ctx, testID, backend.ExportOptions{MaxEntries: 2}, io.Discard)
 	if !errors.Is(err, overlay.ErrLimit) || !strings.Contains(err.Error(), "more than 2 entries") {
 		t.Errorf("an export over the entry limit: %v", err)
 	}
-	_, err = d.exportChanges(ctx, testID, backend.ExportOptions{MaxBytes: 1024}, io.Discard, plan)
+	_, err = d.ExportChanges(ctx, testID, backend.ExportOptions{MaxBytes: 1024}, io.Discard)
 	if !errors.Is(err, overlay.ErrLimit) {
 		t.Errorf("an export over the byte limit: %v", err)
 	}
 	if err := unix.Setxattr(filepath.Join(upper, "root"), "user.overlay.redirect", []byte("/old"), 0); err != nil {
 		t.Fatal(err)
 	}
-	_, err = d.exportChanges(ctx, testID, backend.ExportOptions{}, io.Discard, plan)
+	_, err = d.ExportChanges(ctx, testID, backend.ExportOptions{}, io.Discard)
 	if !errors.Is(err, overlay.ErrRedirect) || !strings.Contains(err.Error(), `"root"`) || strings.Contains(err.Error(), "sandpit-vmm") {
 		t.Errorf("an export with a redirect: %v", err)
 	}
@@ -339,7 +340,7 @@ func TestExportChangesRootlessPlan(t *testing.T) {
 	if err := os.Symlink(upper+".old", upper); err != nil {
 		t.Fatal(err)
 	}
-	_, err = d.exportChanges(ctx, testID, backend.ExportOptions{}, io.Discard, plan)
+	_, err = d.ExportChanges(ctx, testID, backend.ExportOptions{}, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "not a folder") {
 		t.Errorf("an export of a link: %v", err)
 	}
@@ -387,6 +388,9 @@ func makeSocketFile(t *testing.T, p string) {
 // exported, and that a sandbox with no disk gives an error.
 func TestExportChangesRefusesRunning(t *testing.T) {
 	d := testDriver(t)
+	// A daemon user with no subordinate IDs gets no plan. These errors must
+	// tell the problem of the sandbox, not the problem of the plan.
+	d.newPlan = func() (userns.Plan, error) { return userns.Plan{}, errors.New("no plan") }
 	if _, err := d.ExportChanges(context.Background(), "../bad", backend.ExportOptions{}, io.Discard); err == nil {
 		t.Error("an export of a bad ID worked")
 	}

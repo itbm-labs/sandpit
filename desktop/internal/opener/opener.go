@@ -195,7 +195,12 @@ func (o *Opener) CheckFolder(path string) error {
 		if errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("the folder %s does not exist", quote(path))
 		}
-		return fmt.Errorf("cannot read the folder %s: %w", quote(path), errors.Unwrap(err))
+		// The message has the path already.
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return fmt.Errorf("cannot read the folder %s: %w", quote(path), err)
 	}
 	if !fi.IsDir() {
 		return fmt.Errorf("%s is not a folder", quote(path))

@@ -2,6 +2,8 @@ package oauth
 
 import (
 	"bytes"
+	"cmp"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -689,6 +691,157 @@ func TestKitLoginAnswers(t *testing.T) {
 	}
 }
 
+// TestKitLoginUnreadable checks that an answer that Sandpit cannot read as
+// JSON does not go to the guest as it is. The guest can choose the format and
+// the part of an answer with the headers of its request.
+func TestKitLoginUnreadable(t *testing.T) {
+	// A short text stays readable in a deflate stream, so the token answer
+	// has the size of a usual one.
+	pad := make([]byte, 0, 600)
+	for i := range 300 {
+		pad = fmt.Appendf(pad, "%02x", (i*i*7+i*13)%251)
+	}
+	token := `{"access_token":"` + kxAccess + `","refresh_token":"` + kxRefresh + `","id_token":"` + string(pad) + `"}`
+	gz := func(s string) string {
+		var b bytes.Buffer
+		w := gzip.NewWriter(&b)
+		_, _ = io.WriteString(w, s)
+		_ = w.Close()
+		return b.String()
+	}
+	const xml = `<OAuth><token_type>bearer</token_type><access_token>` + kxAccess + `</access_token></OAuth>`
+	type answer = func(w http.ResponseWriter, r *http.Request)
+	text := func(contentType, body string, coding ...string) answer {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", contentType)
+			for _, c := range coding {
+				w.Header().Add("Content-Encoding", c)
+			}
+			_, _ = io.WriteString(w, body)
+		}
+	}
+	for _, tt := range []struct {
+		name   string
+		method string // empty: POST
+		noPath bool   // the kit names no path of the token endpoint
+		noBody bool   // the request has no authorization code in its body
+		query  string
+		hdr    []string
+		answer answer
+		status int
+		pass   string
+		saved  bool
+	}{
+		{name: "XML", hdr: []string{"Accept", "application/xml"}, status: http.StatusBadGateway, answer: text("application/xml", xml)},
+		{name: "XML with an error status", status: http.StatusBadGateway, answer: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, xml)
+		}},
+		{name: "XML for another method", method: http.MethodPut, noPath: true, status: http.StatusBadGateway, answer: text("application/xml", xml)},
+		{name: "plain text", status: http.StatusBadGateway, answer: text("text/plain", kxAccess)},
+		{name: "JSON string", status: http.StatusBadGateway, answer: text(ContentTypeJSON, `"`+kxAccess+`"`)},
+		{name: "range", hdr: []string{"Range", "bytes=17-50", "If-Range", `"x"`}, status: http.StatusOK, saved: true, answer: func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("ETag", `"x"`)
+			http.ServeContent(w, r, "a.json", time.Time{}, strings.NewReader(token))
+		}},
+		{name: "gzip with no header", status: http.StatusBadGateway, answer: text(ContentTypeJSON, gz(token))},
+		{name: "identity, then gzip", status: http.StatusBadGateway, answer: text(ContentTypeJSON, gz(token), "identity", "gzip")},
+		{name: "identity, then br", status: http.StatusBadGateway, answer: text(ContentTypeJSON, gz(token), "identity", "br")},
+		{name: "nested token", status: http.StatusBadGateway, answer: text(ContentTypeJSON, `{"ok":true,"authed_user":{"id":"U1","access_token":"`+kxAccess+`"}}`)},
+		{name: "nested token in a list", status: http.StatusBadGateway, answer: text(ContentTypeJSON, `{"ok":true,"list":[1,{"a":[{"refresh_token":"`+kxRefresh+`"}]}]}`)},
+		{name: "nested token two times", status: http.StatusBadGateway, answer: text(ContentTypeJSON, `{"user":{"access_token":"`+kxAccess+`","access_token":null}}`)},
+		{name: "nested null token", status: http.StatusOK, pass: `{"error":"authorization_pending","user":{"access_token":null,"name":"access_token"}}`,
+			answer: text(ContentTypeJSON, `{"error":"authorization_pending","user":{"access_token":null,"name":"access_token"}}`)},
+		{name: "form with no token", status: http.StatusOK, pass: "error=authorization_pending&interval=5",
+			answer: text(ContentTypeForm+"; charset=utf-8", "error=authorization_pending&interval=5")},
+		{name: "form that is not text", status: http.StatusBadGateway, answer: text(ContentTypeForm, gz(token))},
+		{name: "empty answer", status: http.StatusNoContent, answer: func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }},
+		{name: "text with an error status", status: http.StatusTooManyRequests, pass: "slow down", answer: func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, "slow down")
+		}},
+		{name: "form with a nested token", status: http.StatusBadGateway,
+			answer: text(ContentTypeForm, "ok=1&authed_user%5Baccess_token%5D="+kxAccess)},
+		{name: "form with a nested token and a bad pair", status: http.StatusBadGateway,
+			answer: text(ContentTypeForm, "ok=1;a&authed_user[access_token]="+kxAccess)},
+		// The lifetime is not valid, but Sandpit can read the answer.
+		{name: "pending with a bad lifetime", status: http.StatusOK, pass: `{"status":"pending","expires_in":""}`,
+			answer: text(ContentTypeJSON, `{"status":"pending","expires_in":""}`)},
+		{name: "nested token with a bad lifetime", status: http.StatusBadGateway,
+			answer: text(ContentTypeJSON, `{"expires_in":-1,"user":{"access_token":"`+kxAccess+`"}}`)},
+		{name: "ID token with a bad lifetime", status: http.StatusBadGateway,
+			answer: text(ContentTypeJSON, `{"expires_in":-1,"id_token":"`+kxAccess+`"}`)},
+		{name: "form that is only the token", status: http.StatusBadGateway, answer: text(ContentTypeForm, kxAccess)},
+		// With no path, the endpoint is each path of the host. A page of the
+		// host is not a token answer, but the answer to each request with
+		// parameters can be one.
+		{name: "page of the host", method: http.MethodGet, noPath: true, noBody: true, status: http.StatusOK, pass: "<html>help</html>",
+			answer: text("text/html", "<html>help</html>")},
+		{name: "plain text for a GET with a body", method: http.MethodGet, noPath: true, status: http.StatusBadGateway, answer: text("text/plain", kxAccess)},
+		{name: "plain text for a GET with a query", method: http.MethodGet, noPath: true, noBody: true, query: "?code=" + kxCode, status: http.StatusBadGateway,
+			answer: text("text/plain", kxAccess)},
+		{name: "plain text for a POST with no body", noPath: true, noBody: true, status: http.StatusBadGateway, answer: text("text/plain", kxAccess)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fx := newKitFixture(t, time.Nanosecond)
+			srv := httptest.NewTLSServer(http.HandlerFunc(tt.answer))
+			t.Cleanup(srv.Close)
+			u, _ := url.Parse(srv.URL)
+			path := "/oauth/token"
+			if tt.noPath {
+				path = ""
+			}
+			kp, err := NewKitProvider(kxService, &spec.OAuth{TokenEndpoint: &spec.TokenEndpoint{Host: u.Host, Path: path}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			method := cmp.Or(tt.method, http.MethodPost)
+			body := "grant_type=authorization_code&code=" + kxCode
+			if tt.noBody {
+				body = ""
+			}
+			req, err := http.NewRequestWithContext(t.Context(), method, srv.URL+"/oauth/token"+tt.query, strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", ContentTypeForm)
+			for i := 0; i+1 < len(tt.hdr); i += 2 {
+				req.Header.Set(tt.hdr[i], tt.hdr[i+1])
+			}
+			resp, err := fx.px.KitRoundTrip(req, kxSandbox, kp, func(r *http.Request) (*http.Response, error) {
+				// The gateway asks for a body with no content coding.
+				r.Header.Set("Accept-Encoding", "identity")
+				return srv.Client().Transport.RoundTrip(r)
+			}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			rb, err := io.ReadAll(resp.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := string(rb)
+			if resp.StatusCode != tt.status || (tt.pass != "" && b != tt.pass) {
+				t.Errorf("answer %d %q, want %d %q", resp.StatusCode, b, tt.status, tt.pass)
+			}
+			checkKitClean(t, "the answer", b)
+			if zr, err := gzip.NewReader(strings.NewReader(b)); err == nil {
+				plain, _ := io.ReadAll(zr)
+				checkKitClean(t, "the answer", string(plain))
+			}
+			if _, ok := fx.stored(t, kxSandbox); ok != tt.saved {
+				t.Errorf("a record was saved: %v, want %v", ok, tt.saved)
+			}
+			failed := strings.Contains(strings.Join(fx.evs(), "\n"), "oauth.login")
+			if want := tt.status == http.StatusBadGateway || tt.saved; failed != want {
+				t.Errorf("the login has an event: %v, want %v", failed, want)
+			}
+			fx.checkClean(t)
+		})
+	}
+}
+
 func TestKitRefreshLocal(t *testing.T) {
 	for _, scope := range []string{kxSandbox, secrets.ScopeGlobal} {
 		t.Run(scope, func(t *testing.T) {
@@ -1135,6 +1288,30 @@ func FuzzCredentialFile(f *testing.F) {
 	})
 }
 
+// hasField tells if the JSON text b has a field with one of the names and a
+// value that is not null, as encoding/json reads it.
+func hasField(t *testing.T, b []byte, names []string) bool {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		t.Fatal(err)
+	}
+	var walk func(v any) bool
+	walk = func(v any) bool {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				if (e != nil && slices.Contains(names, k)) || walk(e) {
+					return true
+				}
+			}
+		case []any:
+			return slices.ContainsFunc(v, walk)
+		}
+		return false
+	}
+	return walk(v)
+}
+
 // FuzzKitTokenResponse reads any answer of the token endpoint of a kit.
 // The text of the result never shows a token, and the answer to the guest
 // never has a real token.
@@ -1145,6 +1322,7 @@ func FuzzKitTokenResponse(f *testing.F) {
 	f.Add([]byte(`{"access_token":"\u0061bc","x":"\u0061bc"}`))
 	f.Add([]byte(`access_token=abc`))
 	f.Add([]byte(`{"token":"abcdefgh","expires_in":60}`))
+	f.Add([]byte(`{"a":[{},[1,{"access_token":null,"b":{"\u0061ccess_token":"abc"}}]],"c":"refresh_token"}`))
 	kps := make([]*KitProvider, 0, 3)
 	for _, o := range []*spec.OAuth{{}, {ResponseFields: &spec.ResponseFields{AccessToken: "at", RefreshToken: "rt", ExpiresIn: "ttl"}},
 		{ResponseFields: &spec.ResponseFields{AccessToken: "token", RefreshToken: "token"}}} {
@@ -1158,6 +1336,9 @@ func FuzzKitTokenResponse(f *testing.F) {
 		for _, kp := range kps {
 			r, err := kp.ParseTokenResponse(body)
 			_ = kp.tokenLike(body)
+			if names := kp.tokenNames(); err == nil && !tokenField(body, names) && hasField(t, body, names) {
+				t.Fatal("tokenField missed a field that can have a token")
+			}
 			text := fmt.Sprintf("%v %+v %#v %s", r, r, r, r.String())
 			for _, tok := range []string{r.AccessToken, r.RefreshToken} {
 				if len(tok) >= 4 && !strings.Contains(r.Error, tok) && strings.Contains(text, tok) {

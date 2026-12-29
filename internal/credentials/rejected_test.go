@@ -15,7 +15,7 @@ import (
 )
 
 // memCustom returns a store of custom secrets in memory with c.
-func memCustom(t *testing.T, c Custom) *CustomStore {
+func memCustom(t testing.TB, c Custom) *CustomStore {
 	t.Helper()
 	cs, err := OpenCustomStore("")
 	if err != nil {

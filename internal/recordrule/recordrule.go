@@ -144,6 +144,15 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 		return rule, invalid("the port must be from 1 to 65535")
 	}
 	port := strconv.Itoa(r.Port)
+	allowed := func(a netip.Addr) error {
+		switch {
+		case r.Decision != Allow || !a.IsUnspecified():
+			return nil
+		case r.PathType == string(api.PathTypeMcp):
+			return invalid("no rule can allow this address; for an MCP server on the host, use 127.0.0.1 in its URL and in the rule")
+		}
+		return invalid("no rule can allow this address; for a service on the host, use " + netconf.HostName + " in the sandbox")
+	}
 	switch {
 	case r.Host != "":
 		h, err := exactHost(r.Host)
@@ -151,6 +160,9 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 			return rule, err
 		}
 		if a, err := netip.ParseAddr(h); err == nil {
+			if err := allowed(a); err != nil {
+				return rule, err
+			}
 			rule.Hosts = []string{hostPort(a, port)}
 		} else {
 			rule.Hosts = []string{h + ":" + port}
@@ -159,6 +171,9 @@ func Rule(r Record) (api.PolicyRuleCreate, error) {
 		a, err := netip.ParseAddr(r.IP)
 		if err != nil || a.Zone() != "" {
 			return rule, invalid("the address is not a valid IP address")
+		}
+		if err := allowed(a.Unmap()); err != nil {
+			return rule, err
 		}
 		rule.Hosts = []string{hostPort(a.Unmap(), port)}
 	default:

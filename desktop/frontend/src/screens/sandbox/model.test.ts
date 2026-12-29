@@ -332,6 +332,14 @@ describe("ruleProblem", () => {
     expect(ruleProblem({ ...rec, host: "*" })).toContain("more than one host");
     expect(ruleProblem({ ...rec, kind: "credential-misuse" })).toContain("blocked a secret");
     expect(ruleProblem({ ...rec, host: "" })).toContain("no host");
+    for (const ip of ["0.0.0.0", "::", "::ffff:0.0.0.0", "0:0:0:0:0:0:0:0"]) {
+      expect(ruleProblem({ ...rec, host: ip }), ip).toContain("host.sandpit.internal");
+      expect(ruleProblem({ ...rec, host: "", ip }), ip).toContain("host.sandpit.internal");
+    }
+    expect(ruleProblem({ ...rec, host: "0.0.0.0", path_type: "mcp" as api.PathType })).toContain("127.0.0.1");
+    for (const ip of ["10.0.0.0", "::1", "0.0.0.0.example.com"]) {
+      expect(ruleProblem({ ...rec, host: ip }), ip).toBe("");
+    }
   });
 });
 

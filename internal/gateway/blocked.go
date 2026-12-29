@@ -184,7 +184,7 @@ func (b block) hint() string {
 func (b block) privateHint() string {
 	ip := literal(b.host)
 	switch {
-	case b.host == "localhost" || strings.HasSuffix(b.host, ".localhost") || ip.IsLoopback():
+	case isLocalhostName(b.host) || ip.IsLoopback() || ip.IsUnspecified():
 		// The guest means the sandbox itself or the host.
 		port := "PORT"
 		if b.port != 0 {
@@ -193,6 +193,9 @@ func (b block) privateHint() string {
 		return "The proxy settings must not apply to an address of the sandbox itself. To reach a\n" +
 			"service on the host, use " + netconf.HostName + " and run on the host:\n\n" +
 			"  sandpit policy allow network " + netconf.HostName + ":" + port + b.scope() + "\n"
+	case !policy.AnyRuleHelps(b.reason):
+		return "The DNS server or the hosts file of the host gives this address for the name.\n" +
+			"A block list often does this. To use the name, change it there.\n"
 	case ip.IsValid() && ip.IsPrivate():
 		return "The address is in a private range. To allow it, run on the host:\n\n" + b.allowNetwork()
 	}

@@ -38,6 +38,9 @@ import (
 	"github.com/itbm-labs/sandpit/pkg/driverplugin"
 )
 
+// daemonStderr is the pipe to the daemon. go-plugin changes os.Stderr.
+var daemonStderr = os.Stderr
+
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "helper" {
 		helperMain(os.Args[2:])
@@ -313,8 +316,12 @@ func (f *fake) Start(_ context.Context, s *driverplugin.Spec) error {
 	_ = os.Remove(sock)
 	cmd := exec.Command(exe, "helper", "-run", run, "-id", s.ID, "-backend", be, "-hello", f.o.hello)
 	// The helper runs in its own session and does not get the pipes of
-	// the plug-in, so it keeps running when the plug-in stops.
+	// the plug-in, so it keeps running when the plug-in stops. A plug-in
+	// with a mistake keeps a pipe open in the helper (file keep-stderr).
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if _, err := os.Stat(filepath.Join(f.o.state, "keep-stderr")); err == nil {
+		cmd.Stderr = daemonStderr
+	}
 	if err := cmd.Start(); err != nil {
 		return err
 	}

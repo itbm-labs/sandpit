@@ -547,11 +547,20 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 		return Decision{
 			Action: Deny,
 			RuleID: RulePrivateAddress,
-			Reason: fmt.Sprintf("%s is a loopback name. No rule can allow it.", t.name),
+			Reason: fmt.Sprintf("%s is a loopback name. %s", t.name, noRule),
 		}
 	}
 	var private []netip.Addr
 	for _, a := range t.ips {
+		if a.IsUnspecified() {
+			// A connection to it goes to a loopback address of the host,
+			// which another rule can deny.
+			return Decision{
+				Action: Deny,
+				RuleID: RulePrivateAddress,
+				Reason: fmt.Sprintf("%s is %s", a, PrivateText(a)),
+			}
+		}
 		if isPrivate(a) {
 			private = append(private, a)
 		}
@@ -562,7 +571,7 @@ func (e *engine) decideLocal(ctx context.Context, st *state, reqp *Request, tp *
 			return Decision{
 				Action: Deny,
 				RuleID: RulePrivateAddress,
-				Reason: fmt.Sprintf("%s is a private, loopback, link-local or metadata address. Only an IP or CIDR rule can allow it.", private[0]),
+				Reason: fmt.Sprintf("%s is %s", private[0], PrivateText(private[0])),
 			}
 		}
 		d := allowDecision(r, dest)

@@ -44,7 +44,8 @@ import (
 // (reserved, policy.RuleDaemonAPI). With the listener on all addresses,
 // it refuses the port on the loopback addresses, on the unspecified
 // address and on each address of a host interface. With the listener on
-// one address, it refuses only that address.
+// one address, it refuses that address and the unspecified address, which
+// leads to a loopback address of the host.
 //
 // A remote part that does not start does not stop the daemon: the log
 // tells why at the error level, and the local socket works. The API then
@@ -154,7 +155,7 @@ func (r *remote) reserved(ip netip.Addr, port uint16) bool {
 	}
 	ip = ip.WithZone("").Unmap()
 	if !res.all {
-		return ip == res.ip
+		return ip == res.ip || ip.IsUnspecified()
 	}
 	if ip.IsLoopback() || ip.IsUnspecified() {
 		return true

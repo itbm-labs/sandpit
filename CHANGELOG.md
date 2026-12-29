@@ -185,6 +185,58 @@ In the code, but not in the release files yet:
 - The vz backend for macOS and the openvmm backend for Windows.
 - The desktop app for Linux, macOS and Windows.
 
+### Fixed
+
+- A rule for a wide range, such as `0.0.0.0/0`, no longer opens `0.0.0.0` and
+  `::`. A connection to them goes to a loopback address of the host. So with
+  such a rule, a sandbox could pass a deny rule for `127.0.0.0/8`, and through
+  `::` it could reach a port that another sandbox publishes. No rule opens
+  these two addresses now. For a service on the host, use
+  `host.sandpit.internal`. For an MCP server on the host, use `127.0.0.1` in
+  its URL and in the rule.
+- A program in a sandbox that asks for a response over HTTP/2 and then reads
+  nothing no longer holds the connection and the request to the server without
+  an end. The gateway ends the request to the server after 5 minutes, as it does
+  for HTTP/1, and the connection at most some minutes later.
+- A login with the `oauth` form of a kit no longer gives the real token to the
+  sandbox when the token endpoint answers in a form that Sandpit cannot read,
+  for example XML, a part of the answer, or a token in a nested object. A
+  program in the sandbox could ask for such an answer. Sandpit now always asks
+  for the full answer. For another format than JSON, the login fails, and the
+  message tells how to ask for JSON. For a token in a nested object, the login
+  fails too.
+- The gateway now also finds a secret value in the parts of a compressed
+  response that a decoder skips: data after the end of a `deflate` body, the
+  comment of a `gzip` body, and a `zstd` frame with no text.
+- With `credentials.only_injected`, a sandbox can no longer send another
+  credential next to the placeholder of a custom secret or a kit, for example
+  as the password of `Basic` credentials whose user name is the placeholder.
+  The gateway now keeps only a value that has the placeholder and no other
+  credential, and the policy log tells you when it removed one.
+- A checkpoint of a running gVisor sandbox no longer misses writes to a mapped
+  file, for example of a database, when the data folder of Sandpit is on a
+  tmpfs. There, and on an overlay, the daemon now copies the full disk while
+  the programs of the sandbox wait, so the pause is longer.
+- In a microVM, the files in the home folder of the agent now get the user ID
+  of the host user, also after `sandpit move` to a host with another user ID.
+  Before, only the folders got it, and the agent could not read its own
+  private files. A sandbox that started with an earlier version keeps the
+  wrong owner. See [how to repair
+  it](docs/troubleshooting.md#the-agent-cannot-read-its-own-files-in-a-microvm).
+- In a sandbox in review mode, a file that the agent deleted in a Btrfs
+  subvolume of the workspace does not come back after you discard another
+  change in the same folder.
+- The libkrun backend now works on a host whose kernel has a tunnel module,
+  for example `sit`, which a VPN can load. Before, each sandbox failed to
+  start there with `the helper has the network interface "sit0"`. The check
+  of the backend now also tells such a problem, so `auto` can use gVisor.
+- When a driver plug-in stops during a stop, a removal or a status of a
+  sandbox, the daemon now also waits for the new process when the connection
+  is already closed. Before, the call failed with `the client connection is
+  closing`, and the sandbox got the state `error` while it ran. On macOS and
+  Windows, the call can still fail when a helper of the plug-in keeps an
+  output pipe open.
+
 ### Known limits
 
 - The releases have no files for macOS and Windows yet. The release workflow

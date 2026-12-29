@@ -189,3 +189,15 @@ func TestCustomSecretAddress(t *testing.T) {
 		})
 	}
 }
+
+func TestSentence(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                    "",
+		"a":                   "A.",
+		"the helper x failed": "The helper x failed.",
+	} {
+		if got := sentence(in); got != want {
+			t.Errorf("sentence(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

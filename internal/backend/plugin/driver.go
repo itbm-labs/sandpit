@@ -14,6 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/connectivity"
+
 	"github.com/itbm-labs/sandpit/internal/backend"
 	"github.com/itbm-labs/sandpit/internal/config"
 	"github.com/itbm-labs/sandpit/internal/events"
@@ -551,6 +554,16 @@ func (d *Driver) has(c driverplugin.Capability) bool {
 	return d.hasInfo && d.info.Has(c)
 }
 
+// stopping sets the state before terminate closes the connection to p, which
+// can take killWait. So a new call waits for the next process.
+func (d *Driver) stopping(p *process, msg string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.closed && d.proc == p {
+		d.setState(StateRestarting, msg)
+	}
+}
+
 // crashed handles a process that stopped by itself (reason "exited") or
 // that did not answer the health check (reason "health"). It starts the
 // plug-in again when the restart budget allows it.
@@ -719,19 +732,30 @@ func (d *Driver) call(ctx context.Context, retry bool, f func(c *driverplugin.Cl
 	if err != nil {
 		return err
 	}
-	err = f(p.client)
+	err = p.callError(ctx, f(p.client))
 	if err == nil {
 		return nil
 	}
 	if retry && ctx.Err() == nil && errors.Is(err, driverplugin.ErrUnavailable) {
 		if np, rerr := d.replacement(ctx, p); rerr == nil {
-			err = f(np.client)
+			err = np.callError(ctx, f(np.client))
 			if err == nil {
 				return nil
 			}
 		}
 	}
 	return d.wrap(err)
+}
+
+// callError returns the error err of a call. The driver closes the
+// connection of a process that stopped, and gRPC then ends the calls on it
+// with the status Canceled. When the caller did not cancel ctx, that is a
+// plug-in that does not answer.
+func (p *process) callError(ctx context.Context, err error) error {
+	if errors.Is(err, context.Canceled) && ctx.Err() == nil && p.conn != nil && p.conn.GetState() == connectivity.Shutdown {
+		return &driverplugin.RemoteError{Code: codes.Unavailable, Message: "the plug-in stopped during the call; try again"}
+	}
+	return err
 }
 
 // Error is an error of a driver plug-in. Its message is clean text. It

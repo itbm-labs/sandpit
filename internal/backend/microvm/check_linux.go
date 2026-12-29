@@ -66,11 +66,11 @@ func (k *checker) detail(key, value string) { k.c.Details[key] = value }
 // Check tells if the libkrun backend works on this host, and why not. It
 // checks /dev/kvm, the binaries, libkrun, the guest kernel (libkrunfw) and
 // the guest tools. Then it runs "sandpit-vmm probe --krun" in the
-// namespaces of a helper: the probe loads libkrun, configures a test VM
-// with no disks and applies the jail of the helper. The probe does not
-// start the VM: libkrun 1.19 ends the whole process in krun_start_enter
-// when /dev/kvm does not work. Each problem in the reason tells the user
-// what to do.
+// namespaces of a helper: the probe checks the network namespace, loads
+// libkrun, configures a test VM with no disks and applies the jail of the
+// helper. The probe does not start the VM: libkrun 1.19 ends the whole
+// process in krun_start_enter when /dev/kvm does not work. Each problem in
+// the reason tells the user what to do.
 //
 // The VM applies the CPU and memory limits, and the guest runs a full
 // Docker Engine, so Check reports neither the "docker" nor the
@@ -145,6 +145,9 @@ func probeProblems(k *checker, r vmmconf.KrunProbeResult, kvmOK bool) {
 	}
 	if r.KVM != "" && kvmOK {
 		k.problem("the helper cannot use KVM: %s", cleanText(r.KVM, maxGuestText))
+	}
+	if r.Network != "" {
+		k.problem("the network namespace of the helper is not empty: %s", cleanText(r.Network, maxGuestText))
 	}
 	if r.Libkrun != "" {
 		k.problem("the helper cannot load libkrun and libkrunfw: %s; install the libkrun files of the Sandpit release, "+

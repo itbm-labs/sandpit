@@ -509,6 +509,25 @@ func (e *Engine) Reload() error { return e.impl.reload() }
 // An invalid address counts as private, so that a check fails closed.
 func IsPrivate(ip netip.Addr) bool { return isPrivate(ip) }
 
+// noRule ends the reason of a block with RulePrivateAddress that no rule can
+// change.
+const noRule = "No rule can allow it."
+
+// PrivateText completes a reason for a blocked address (IsPrivate), after
+// "<address> is" or "resolves to <address>,". No rule opens the unspecified
+// addresses 0.0.0.0 and ::, because a connection to them goes to a loopback
+// address of the host.
+func PrivateText(ip netip.Addr) string {
+	if ip.WithZone("").Unmap().IsUnspecified() {
+		return "the unspecified address, which leads to the host itself. " + noRule
+	}
+	return "a private, loopback, link-local or metadata address. Only an IP or CIDR rule can allow it."
+}
+
+// AnyRuleHelps tells if a rule can change a block with RulePrivateAddress and
+// this reason. No rule opens a loopback name or an unspecified address.
+func AnyRuleHelps(reason string) bool { return !strings.Contains(reason, noRule) }
+
 // PathPattern returns a path pattern for an HTTP rule that matches the
 // request path. It is the path itself, with "*" in the place of each segment
 // that has a percent escape or a special character. For a very long path, it

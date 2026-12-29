@@ -1770,13 +1770,22 @@ What the gateway changes depends on the host:
   body with no compression. If the server still sends a `gzip`, `deflate`
   or `zstd` body, the gateway decodes the body and looks for the values. A
   body with no value goes to the sandbox with no change. If the body has a
-  value, the gateway replaces the value and encodes the body again.
+  value, the gateway replaces the value and encodes the body again. The new
+  body has only the decoded text. It does not have the data that a decoder
+  skips, for example a comment in a `gzip` header. The gateway also encodes a
+  `deflate` body with no value again when the body has data after its end.
 
 The gateway refuses a response of a host with a binding when it cannot
 check the body. Examples are a `br` body, a part of a compressed body
 (status 206), and a small body that decodes to a very large one. The
 sandbox then gets the status 502 with a text that tells the cause, or the
 response ends. The audit log has the same text.
+
+The gateway checks each response alone. If a server stored a value and
+supports `Range` requests, a program in the sandbox can get the two halves of
+the value in two responses. So do not let the gateway write a value into a
+body that a server stores. See
+[Places of a custom secret](#places-of-a-custom-secret).
 
 The gateway reads the secrets once for each request, and removes the same
 values from the response. A secret that you change while a request runs

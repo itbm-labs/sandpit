@@ -8,6 +8,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -120,6 +122,190 @@ func TestGuestWriteStall(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// TestGuestWriteStallHTTP2 checks the same for a guest that speaks HTTP/2,
+// gives a large window and then reads nothing from the connection. The
+// server of the gateway then waits in the write of a frame, and the end of
+// one stream does not end this write.
+func TestGuestWriteStallHTTP2(t *testing.T) {
+	for _, scheme := range []string{"https", "http"} {
+		t.Run(scheme, func(t *testing.T) {
+			shortStall(t, 500*time.Millisecond)
+			h := newHarness(t, testPolicy)
+			ended := new(atomic.Int64)
+			chunk := make([]byte, 32<<10)
+			upstream := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer ended.Add(1)
+				for r.Context().Err() == nil {
+					if _, err := w.Write(chunk); err != nil {
+						return
+					}
+					w.(http.Flusher).Flush()
+				}
+			})
+			const host, upIP = "rules.example", "34.100.0.77"
+			h.upstreamTLS(upIP, upstream, host)
+			srv := httptest.NewUnstartedServer(upstream)
+			srv.Config.Protocols = new(http.Protocols)
+			srv.Config.Protocols.SetUnencryptedHTTP2(true)
+			srv.Start()
+			t.Cleanup(srv.Close)
+			h.route(upIP+":80", srv.Listener.Addr().String())
+
+			ip, ok := h.guestLookup(host)
+			if !ok {
+				t.Fatal("the guest got no address")
+			}
+			var conn net.Conn
+			if scheme == "https" {
+				tc := tls.Client(h.open(ip+":443"), &tls.Config{ServerName: host, RootCAs: h.gwRoots, NextProtos: []string{"h2"}})
+				if err := tc.Handshake(); err != nil {
+					t.Fatal(err)
+				}
+				conn = tc
+			} else {
+				conn = h.open(ip + ":80")
+			}
+			g := newH2Guest(t, conn, scheme, 1<<30)
+			g.get(1, host, "/items/stall")
+			// The guest never reads.
+			r := h.waitRecord("stall", func(r audit.Record) bool {
+				return r.Host == host && r.Path == "/items/stall" && strings.Contains(r.Reason, "took no data")
+			})
+			if r.Decision != "allow" || r.Status != http.StatusOK {
+				t.Fatalf("record %+v", r)
+			}
+			waittest.Until(t, "the upstream request ends", func() bool { return ended.Load() == 1 })
+			h.waitStreams(0)
+		})
+	}
+}
+
+// h2Guest is a guest that sends its HTTP/2 frames itself.
+type h2Guest struct {
+	t      *testing.T
+	fr     *http2.Framer
+	scheme string
+	hb     bytes.Buffer
+	enc    *hpack.Encoder
+}
+
+// newH2Guest starts HTTP/2 on conn, with a window for each stream.
+func newH2Guest(t *testing.T, conn net.Conn, scheme string, window uint32) *h2Guest {
+	t.Helper()
+	if _, err := io.WriteString(conn, http2.ClientPreface); err != nil {
+		t.Fatal(err)
+	}
+	g := &h2Guest{t: t, fr: http2.NewFramer(conn, conn), scheme: scheme}
+	g.enc = hpack.NewEncoder(&g.hb)
+	if err := g.fr.WriteSettings(http2.Setting{ID: http2.SettingInitialWindowSize, Val: window}); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.fr.WriteWindowUpdate(0, 1<<30); err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+// get sends a GET request on the stream id.
+func (g *h2Guest) get(id uint32, host, path string) {
+	g.t.Helper()
+	g.hb.Reset()
+	for _, f := range [][2]string{{":method", "GET"}, {":scheme", g.scheme}, {":authority", host}, {":path", path}} {
+		if err := g.enc.WriteField(hpack.HeaderField{Name: f[0], Value: f[1]}); err != nil {
+			g.t.Fatal(err)
+		}
+	}
+	if err := g.fr.WriteHeaders(http2.HeadersFrameParam{StreamID: id, BlockFragment: g.hb.Bytes(), EndHeaders: true, EndStream: true}); err != nil {
+		g.t.Fatal(err)
+	}
+}
+
+// TestGuestWriteStallHTTP2Streams checks two streams of one connection when
+// the guest stops to read. The second one starts later, so the gateway closes
+// the connection before the response of that stream waited for
+// guestWriteStall. Each record tells why the response ended.
+func TestGuestWriteStallHTTP2Streams(t *testing.T) { synctest.Test(t, testGuestWriteStallHTTP2Streams) }
+
+func testGuestWriteStallHTTP2Streams(t *testing.T) {
+	shortStall(t, readStall)
+	h, conn := h2cInMemory(t, func(w http.ResponseWriter, r *http.Request) {
+		// With a length, the reverse proxy writes with no lock. Synctest
+		// does not move its clock while a goroutine waits for a lock.
+		w.Header().Set("Content-Length", strconv.Itoa(1<<30))
+		for r.Context().Err() == nil {
+			if _, err := w.Write(make([]byte, 32<<10)); err != nil {
+				return
+			}
+		}
+	})
+	g := newH2Guest(t, conn, "http", 1<<30)
+	g.get(1, "rules.example", "/items/first")
+	for {
+		f, err := g.fr.ReadFrame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := f.(*http2.DataFrame); ok {
+			break
+		}
+	}
+	// The guest reads no more, and asks for a second response later.
+	time.Sleep(readStall * 3 / 4)
+	g.get(3, "rules.example", "/items/second")
+	for _, path := range []string{"/items/first", "/items/second"} {
+		r := h.waitRecord(path, func(r audit.Record) bool { return r.Path == path && r.Status != 0 })
+		if r.Decision != "allow" || !strings.Contains(r.Reason, "took no data") {
+			t.Errorf("record %+v", r)
+		}
+	}
+	h.waitStreams(0)
+}
+
+// TestGuestNoWindowHTTP2 checks that a response that is smaller than the
+// buffer of the server ends when the guest gives no window for it. The
+// server then writes the response after the handler ended.
+func TestGuestNoWindowHTTP2(t *testing.T) { synctest.Test(t, testGuestNoWindowHTTP2) }
+
+func testGuestNoWindowHTTP2(t *testing.T) {
+	shortStall(t, readStall)
+	_, conn := h2cInMemory(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "short") })
+	g := newH2Guest(t, conn, "http", 0)
+	g.get(1, "rules.example", "/items/short")
+	g.get(3, "blocked.example", "/")
+	start := time.Now()
+	_ = conn.SetReadDeadline(start.Add(10 * readStall))
+	for ended := 0; ended < 2; {
+		f, err := g.fr.ReadFrame()
+		if err != nil {
+			t.Fatalf("%d streams ended after %s: %v", ended, time.Since(start), err)
+		}
+		if _, ok := f.(*http2.RSTStreamFrame); ok {
+			ended++
+		}
+	}
+	if d := time.Since(start); d < readStall || d > 2*readStall {
+		t.Errorf("the streams ended after %s, want %s", d, readStall)
+	}
+}
+
+// h2cInMemory starts a gateway and an h2c upstream for rules.example with no
+// real network, and opens a guest connection to its port 80.
+func h2cInMemory(t *testing.T, upstream http.HandlerFunc) (*harness, net.Conn) {
+	t.Helper()
+	ln := newPipeListener()
+	h := newHarness(t, testPolicy, inMemory(ln))
+	h.res.set("rules.example", "34.100.0.77")
+	srv := &http.Server{ErrorLog: log.New(io.Discard, "", 0), Handler: upstream, Protocols: new(http.Protocols)}
+	srv.Protocols.SetUnencryptedHTTP2(true)
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { srv.Close() })
+	ip, ok := h.guestLookup("rules.example")
+	if !ok {
+		t.Fatal("the guest got no address")
+	}
+	return h, h.open(ip + ":80")
 }
 
 // TestGuestReadsSlowly checks that a guest that reads, slowly, is not

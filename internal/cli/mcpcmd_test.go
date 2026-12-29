@@ -629,6 +629,12 @@ func TestMCPAddPrivateAddress(t *testing.T) {
 	if !strings.Contains(h.errs(), want) {
 		t.Errorf("stderr %q has no %q", h.errs(), want)
 	}
+	h.srv.CheckResult.Host = "0.0.0.0"
+	h.mustRun(0, "mcp", "add", "zero", "http://0.0.0.0:3000/mcp", "--sandbox", "box")
+	want = "the gateway cannot connect to 0.0.0.0:3000. No rule can allow this address. Use 127.0.0.1:3000 in the URL of the MCP server, and run: sandpit policy allow network 127.0.0.1:3000 --sandbox box\n"
+	if !strings.Contains(h.errs(), want) {
+		t.Errorf("stderr %q has no %q", h.errs(), want)
+	}
 	h.srv.CheckResult.RuleId = "preset:default-deny"
 	h.mustRun(0, "mcp", "add", "two", "https://mcp.example/mcp")
 	h.srv.CheckResult.Decision, h.srv.CheckResult.RuleId = api.PolicyCheckResultDecisionAllow, "r-1"
