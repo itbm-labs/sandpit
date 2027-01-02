@@ -231,7 +231,8 @@ func checkBaseURL(raw string) (*url.URL, error) {
 	return u, nil
 }
 
-// readNotes reads the release notes file. No file gives no notes.
+// readNotes reads the release notes file and normalises CRLF line endings
+// to LF. No file gives no notes.
 func readNotes(name string) (string, error) {
 	if name == "" {
 		return "", nil
@@ -243,7 +244,8 @@ func readNotes(name string) (string, error) {
 	if !utf8.Valid(data) {
 		return "", errors.New("the release notes are not UTF-8 text")
 	}
-	return string(data), nil
+	s := strings.ReplaceAll(string(data), "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n"), nil
 }
 
 // loadKey reads the private release key of SANDPIT_UPDATE_KEY. Its
