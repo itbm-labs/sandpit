@@ -592,13 +592,19 @@ snapshot:
   # upgrade.
   version_template: '{{ envOrDefault "SANDPIT_SNAPSHOT_VERSION" (print (incpatch .Version) "-next") }}'
 
-# The text of the release comes from CHANGELOG.md: release.yml gives the
-# output of scripts/release-notes.sh to GoReleaser with --release-notes. So
-# this file has no "changelog" part.
+# The release notes come from the GitHub release that started release.yml
+# (for example GitHub's "Generate release notes"). GoReleaser generates no
+# commit log of its own, keeps the release title and body, and appends the
+# install, verification and source footer below.
+changelog:
+  disable: true
+
 release:
   github:
     owner: itbm-labs
     name: sandpit
+  name_template: '{{ or (envOrDefault "RELEASE_NAME" "") .Tag }}'
+  mode: append
   prerelease: auto
   # The files of checksum.extra_files, the OpenSSH signature and the apt
   # repository.

@@ -8,9 +8,10 @@ release workflow does, and which files a release has.
 Only the lead maintainer can do these steps, because they are settings of the
 repository on GitHub.
 
-1. Protect the version tags. A tag `v*` starts a public release, so other
-   accounts and tokens must not make one. Open **Settings**, **Rules**,
-   **Rulesets**, **New ruleset**, **New tag ruleset**, and set:
+1. Protect the version tags. A GitHub release on a tag `v*` starts a public
+   release, so other accounts and tokens must not make or move these tags. Open
+   **Settings**, **Rules**, **Rulesets**, **New ruleset**, **New tag ruleset**,
+   and set:
 
    | Setting | Value |
    | --- | --- |
@@ -29,20 +30,14 @@ repository on GitHub.
    base templates. The release pins them by digest.
 4. Make sure that the run of `release-dry-run.yml` on `main` is green. See
    [Test the release configuration](#test-the-release-configuration).
-5. Make the first tag a pre-release, for example `v0.1.0-rc.1`. It tests the
-   parts that a dry run cannot test: the signature, the upload and the
+5. Make the first release a pre-release, for example `v0.1.0-rc.1`. It tests
+   the parts that a dry run cannot test: the signature, the upload and the
    attestation.
 
 ## Prepare a release
 
 1. Make sure that CI passes on `main`.
-2. In [CHANGELOG.md](../../CHANGELOG.md), change the heading `Unreleased`
-   to the version and the date, for example `## [0.1.0] - 2026-01-31`. Add
-   a new, empty `Unreleased` section above it, and add the link of the
-   version at the end of the file. The text of the section becomes the text
-   of the GitHub release. A pre-release needs no section: it gets the text
-   of `Unreleased`.
-3. Check the changelog and the documentation:
+2. Check the documentation:
 
    ```console
    $ sh scripts/release-check.sh 0.1.0
@@ -56,38 +51,42 @@ repository on GitHub.
 
    When the SDK jobs are on, add the option `--sdk`. The script then also
    lists the texts that say that the SDK packages are not published.
-4. Merge this change into `main`.
-5. Make the tag `vX.Y.Z` on that commit, and push the tag. A tag with a
-   suffix, for example `v0.2.0-rc.1`, makes a pre-release. The tag must be on
-   a commit of `main`. The release waits until the workflows of that commit
-   are green.
-6. When the workflow is complete, install a package of the release on a
+3. Merge this change into `main`.
+4. On GitHub, open **Releases** and select **Draft a new release** (or run
+   `gh release create`). Choose a tag `vX.Y.Z` on that commit of `main`. A tag
+   with a suffix, for example `v0.2.0-rc.1`, makes a pre-release: tick
+   **Set as a pre-release** for it too. Select **Generate release notes**, or
+   write the release notes yourself, then select **Publish release**. The
+   workflow waits until the workflows of that commit are green, then builds and
+   uploads the files to the release.
+5. When the workflow is complete, install a package of the release on a
    clean host, and run `sandpit doctor` and one sandbox.
 
 The first job of the workflow runs the same script. When it finds a
-problem, the workflow stops before it publishes a file. Delete the tag,
-correct the problem, and start again at step 3.
+problem, the workflow stops before it builds or uploads files. Delete the
+release and its tag, correct the problem, and start again at step 2.
 
 The first job also reads the results of the push to `main`. When a test
 failed and the cause is not in Sandpit, run the failed jobs of that workflow
 again. Then run the failed job of the release again. You do not need a new
-tag.
+release.
 
-GoReleaser uploads the files to a draft of the release, and publishes the
-draft at the end. So users never see a release with missing files. When the
-job **GoReleaser** fails, look at the releases page first:
+GoReleaser uploads the files to the published GitHub release, keeps your
+release title and notes, and appends the install and verification footer. Do
+not turn on immutable releases on GitHub, because GoReleaser uploads the files
+after you publish the release. When the job **GoReleaser** fails, look at the
+assets of the release first:
 
-- The release is a draft, or it does not exist: use **Re-run failed jobs**. The
-  new run makes a new draft and publishes it. Then delete the old draft.
-- Users can see the release: a later step of the job failed. Do not run the job
-  again, because GoReleaser cannot upload the same files two times. The jobs
-  after it, for example the build provenance, did not run. Correct the cause,
-  and publish a new version.
+- The release has no uploaded files yet: use **Re-run failed jobs**.
+- The release already has some uploaded files: do not run the job again,
+  because GoReleaser cannot upload the same files two times. The jobs after
+  it, for example the build provenance, did not run. Correct the cause, and
+  publish a new version.
 
 ## The jobs of the release workflow
 
-A maintainer pushes a tag `vX.Y.Z`. The release workflow
-(`.github/workflows/release.yml`) has seventeen jobs:
+A maintainer publishes a GitHub release with a tag `vX.Y.Z`. The release
+workflow (`.github/workflows/release.yml`) has seventeen jobs:
 
 1. Guest artefacts: `guest.yml` builds the guest artefacts for amd64 and
    arm64, or gets them from its cache. It also runs the KVM smoke test.
@@ -129,19 +128,22 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
 7. GoReleaser (`.goreleaser.yaml`) runs in an Ubuntu 22.04 container, so
    that `sandpit-vmm` needs only glibc 2.34. `make check-glibc` stops the
    release when `sandpit-vmm` or libkrun needs a newer glibc. The job
-   also adds the installer `scripts/install.sh` and the files of the jobs
-   2 to 6 that ran to the release. `scripts/release-notes.sh` gives the text
-   of the release from `CHANGELOG.md`. When the secret `SANDPIT_RELEASE_KEY`
+   uploads the packages, tarballs, installer `scripts/install.sh` and the
+   files of the jobs 2 to 6 that ran to the published GitHub release. It keeps
+   the release title and notes from GitHub, and appends the install,
+   verification and GPL source footer. When the secret `SANDPIT_RELEASE_KEY`
    exists, the job signs `checksums.txt` also with OpenSSH. See
-   [The release key](#the-release-key). With the key of the packages, the job signs the `.rpm`
-   packages and adds the apt repository. See
+   [The release key](#the-release-key). With the key of the packages, the job
+   signs the `.rpm` packages and adds the apt repository. See
    [Turn on the package repositories](#turn-on-the-package-repositories).
 8. Desktop app update manifests: after the release, the job writes and
    signs the update manifests of the desktop app with
-   `sandpit-update-manifest` and the secret `SANDPIT_UPDATE_KEY`. It
-   uploads `stable.json` and `beta.json` to the GitHub release with the
-   tag `desktop-updates`. A final release goes to the channels stable and
-   beta, a pre-release only to beta.
+   `sandpit-update-manifest` and the secret `SANDPIT_UPDATE_KEY`. It puts the
+   body of the GitHub release (as published, before GoReleaser appends the
+   footer) into the manifests, so the desktop app shows the changes in its
+   updater. It uploads `stable.json` and `beta.json` to the GitHub release
+   with the tag `desktop-updates`. A final release goes to the channels stable
+   and beta, a pre-release only to beta.
 9. SDK packages (`sdk-build`): the job runs `make sdk-check`. Then
    `scripts/sdk-version.sh` writes the version of the tag into the SDK
    files, and the job builds the npm package, the Python wheel and the
@@ -158,12 +160,13 @@ A maintainer pushes a tag `vX.Y.Z`. The release workflow
     The attestation names the commit and the workflow run that made each
     file. GitHub stores it in the repository. When the job fails, run it
     again: it does not change the release.
-13. Changelog, documentation and tests (`check`): this job runs before all
-    other jobs. It runs `scripts/release-check.sh` for the tag, with `--sdk`
-    when the SDK jobs are on. Then it runs `scripts/release-gate.sh`. This
-    script stops the release when the commit is not on `main`. It waits for
-    `ci.yml` and for each other workflow that ran for the push of this commit
-    to `main`, and stops the release when one of them is not green. While
+13. Documentation and tests (`check`): this job runs before all other jobs,
+    and skips draft releases and releases whose tag does not start with `v`.
+    It runs `scripts/release-check.sh` for the tag, with `--sdk` when the SDK
+    jobs are on. Then it runs `scripts/release-gate.sh`. This script stops
+    the release when the commit is not on `main`. It waits for `ci.yml` and
+    for each other workflow that ran for the push of this commit to `main`,
+    and stops the release when one of them is not green. While
     `SANDPIT_RELEASE_DARWIN` is not `true`, `e2e-vz.yml` gives only a warning.
     GitHub shows a run of `e2e-vz.yml` as cancelled when one of its Macs
     stopped. For such a run, the script uses the result of the last job,
@@ -382,7 +385,7 @@ or run the installer again to update.
    The command changes `packaging/release/allowed_signers` and
    `scripts/install.sh`. The programs get the key from the first file.
 
-4. Commit the two files, and merge them to `main` before you push the tag.
+4. Commit the two files, and merge them to `main` before you publish the release.
 5. Keep a copy of the private key in a safe place with no network, for
    example in a password manager. Then remove the file `sandpit-release-key`.
 

@@ -502,5 +502,5 @@ $ npm login
 $ npm publish --access public --tag next
 ```
 
-The next tag `vX.Y.Z` publishes the SDK packages with the version
+The next GitHub release `vX.Y.Z` publishes the SDK packages with the version
 `X.Y.Z`.
