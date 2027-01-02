@@ -1,7 +1,7 @@
 #!/bin/sh
-# release-check.sh checks that the changelog and the documentation are ready
-# for the tag of a release. The release packages contain README.md and docs/,
-# so a wrong sentence there stays on the computers of the users.
+# release-check.sh checks that the version and the documentation are ready
+# for a release. The release packages contain README.md and docs/, so a
+# wrong sentence there stays on the computers of the users.
 #
 # Usage:
 #   scripts/release-check.sh [--sdk] VERSION
@@ -9,7 +9,8 @@
 # VERSION is the version of the tag, for example 0.1.0 or v0.2.0-rc.1. The
 # script checks these things:
 #
-#   - CHANGELOG.md has a section for the version (see release-notes.sh).
+#   - VERSION is a semantic version (MAJOR.MINOR.PATCH with optional
+#     pre-release and build metadata).
 #   - No Markdown or YAML file of the repository says that there is no
 #     release yet. A pre-release can have this text, because users do not get
 #     it by default.
@@ -33,18 +34,15 @@ if [ "${1-}" = --sdk ]; then
 fi
 [ "$#" -eq 1 ] || usage
 version=${1#v}
-scripts=$(cd "$(dirname "$0")" && pwd)
+num='(0|[1-9][0-9]*)'
+if ! printf '%s\n' "$version" | grep -Eqx "$num\\.$num\\.$num(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?"; then
+	echo "release-check: \"$1\" is not a version, for example 0.1.0 or v0.2.0-rc.1" >&2
+	exit 2
+fi
 top=$(git rev-parse --show-toplevel)
 cd "$top"
 
 failed=
-code=0
-sh "$scripts/release-notes.sh" "$version" >/dev/null || code=$?
-case $code in
-0) ;;
-1) failed=1 ;;
-*) exit "$code" ;;
-esac
 
 # find_text prints FILE:LINE: TEXT for each place that matches the extended
 # regular expression $1. The expression is in lower case. A text can start on
@@ -80,15 +78,15 @@ case ${version%%+*} in
 *-*) ;;
 *)
 	check 'no (final )?release yet|first release (is|will|has)|(until|before|after) the first release' \
-		"These texts say that there is no release. Change them before you make the tag v$version:"
+		"These texts say that there is no release. Change them before you publish the release v$version:"
 	;;
 esac
 if [ -n "$sdk" ]; then
 	check 'not (yet )?on (npm|pypi)|not published yet|npm and pypi packages .*not published' \
-		"These texts say that the SDK packages are not published. Change them before you make the tag v$version:"
+		"These texts say that the SDK packages are not published. Change them before you publish the release v$version:"
 fi
 
 if [ -n "$failed" ]; then
 	exit 1
 fi
-echo "release-check: the changelog and the documentation are ready for the version $version"
+echo "release-check: the documentation is ready for the version $version"

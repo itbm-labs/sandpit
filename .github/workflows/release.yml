@@ -1,4 +1,5 @@
-# Release of Sandpit. A tag v* starts this workflow. It has seventeen jobs:
+# Release of Sandpit. Publishing a GitHub release for a v* tag starts this
+# workflow. It has seventeen jobs:
 #
 #   1. guest: .github/workflows/guest.yml builds the guest artefacts of
 #      the microVM backends for amd64 and arm64, or gets them from its
@@ -45,10 +46,11 @@
 #      app. Without it, the apps never look for updates.
 #   7. release: GoReleaser builds the tarballs and the .deb and .rpm
 #      packages with the guest artefacts, writes checksums.txt and the
-#      SBOMs, signs checksums.txt with cosign (keyless, Sigstore), and
-#      publishes a GitHub release with the text of CHANGELOG.md for this
-#      version (scripts/release-notes.sh). When the secret SANDPIT_RELEASE_KEY
-#      exists, it also signs checksums.txt with this OpenSSH key
+#      SBOMs, signs checksums.txt with cosign (keyless, Sigstore), uploads
+#      the files to the published GitHub release, keeps the release notes
+#      written or generated on GitHub, and appends the install and
+#      verification footer. When the secret SANDPIT_RELEASE_KEY exists, it
+#      also signs checksums.txt with this OpenSSH key
 #      (scripts/release-key.sh). When the secret SANDPIT_PACKAGE_KEY exists, it
 #      signs the .rpm packages and makes the apt and the dnf repository
 #      (scripts/package-repository.sh). The release also has the installer
@@ -59,7 +61,8 @@
 #      files when the desktop jobs ran.
 #   8. desktop-update-manifest: after the release, it writes and signs
 #      the update manifests of the desktop app (sandpit-update-manifest)
-#      for the files of the release. A final release goes to the channels
+#      for the files of the release, including the body of the GitHub
+#      release as the update notes. A final release goes to the channels
 #      stable and beta, a pre-release only to beta. The job uploads the
 #      manifests (stable.json, beta.json) to the GitHub release with the
 #      tag desktop-updates, where the apps look for them. The job signs
@@ -89,13 +92,14 @@
 #      is a separate job, so that a maintainer can run it again when
 #      Sigstore is not available. GoReleaser cannot run two times for one
 #      release.
-#  13. check: it runs before all other jobs (scripts/release-check.sh). It
-#      stops the release when CHANGELOG.md has no section for the version,
-#      or when a page still says that there is no release. When the SDK jobs
-#      are on, it also looks for pages that say that the SDK packages are
-#      not published. Then scripts/release-gate.sh stops the release when the
-#      commit of the tag is not on main. It waits for the workflows of the
-#      push to main, and stops the release when one of them is not green.
+#  13. check: it runs before all other jobs (scripts/release-check.sh), and
+#      skips releases that are drafts or whose tag does not start with v. It
+#      stops a final release when a page still says that there is no release.
+#      When the SDK jobs are on, it also looks for pages that say that the
+#      SDK packages are not published. Then scripts/release-gate.sh stops
+#      the release when the commit of the tag is not on main. It waits for
+#      the workflows of the push to main, and stops the release when one of
+#      them is not green.
 #  14. base-digests: before the builds, it gets the digests of the published
 #      base templates (make base-digests) and checks that templates.yml
 #      signed these images on the main branch. The builds pin the base
@@ -143,15 +147,16 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 jobs:
   check:
-    name: Changelog, documentation and tests
+    name: Documentation and tests
+    if: startsWith(github.event.release.tag_name, 'v') && !github.event.release.draft
     runs-on: ubuntu-latest
     # The job waits for the tests of the commit on main.
     timeout-minutes: 200
@@ -163,7 +168,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Check the changelog and the documentation
+      - name: Check the documentation
         env:
           SDK_JOBS: ${{ vars.SANDPIT_RELEASE_SDK }}
         run: |
@@ -1156,22 +1161,17 @@ jobs:
         if: needs.desktop-linux-packages.result == 'success'
         run: scripts/package-repository.sh sign "$SANDPIT_GUEST_DIR"/desktop/*.rpm
 
-      # GoReleaser refuses a checkout with new files, but Git ignores bin/.
-      - name: Write the release notes
-        run: |
-          set -eu
-          mkdir -p bin
-          sh scripts/release-notes.sh "$GITHUB_REF_NAME" > bin/release-notes.md
       - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.20.3
           # The order of the programs in the archives is the order in which the
           # builds end. With one task at a time, it is always the same.
-          args: release --clean --parallelism=1 --release-notes=bin/release-notes.md
+          args: release --clean --parallelism=1
         env:
           BASE_DIGESTS: ${{ needs.base-digests.outputs.digests }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_NAME: ${{ github.event.release.name }}
       # The attest job and the homebrew job read the names and the digests of
       # the files.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1489,12 +1489,15 @@ jobs:
 
       # The artefacts of the updater are the update archives: the program
       # file alone for Linux, Sandpit.app alone for macOS. Their URLs are
-      # the assets of this release. A re-run for an older tag writes the
+      # the assets of this release. The update notes come from the body of
+      # the GitHub release that started this workflow, before GoReleaser
+      # appends its install footer. A re-run for an older tag writes the
       # manifests of that older version.
       - name: Write the manifests
         if: steps.key.outputs.sign == 'true'
         env:
           SANDPIT_UPDATE_KEY: ${{ secrets.SANDPIT_UPDATE_KEY }}
+          RELEASE_NOTES: ${{ github.event.release.body }}
         run: |
           set -euo pipefail
           tool="$RUNNER_TEMP/sandpit-update-manifest"
@@ -1506,6 +1509,24 @@ jobs:
           files="$RUNNER_TEMP/desktop-files"
           out="$RUNNER_TEMP/manifests"
           mkdir -p "$out"
+          notes="$RUNNER_TEMP/release-notes.md"
+          python3 -I - "$notes" <<'PY'
+          import os, sys
+
+          max_notes = 65536
+          body = os.environ.get("RELEASE_NOTES", "").replace("\r\n", "\n").replace("\r", "\n").strip()
+          data = body.encode("utf-8")
+          if len(data) > max_notes:
+              print("::warning::The release body has more than 65536 bytes; truncating the notes in the update manifest.")
+              data = data[:max_notes].decode("utf-8", errors="ignore").encode("utf-8")
+          if data:
+              with open(sys.argv[1], "wb") as f:
+                  f.write(data)
+          PY
+          notes_file=""
+          if [ -s "$notes" ]; then
+            notes_file="$notes"
+          fi
           base="https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/"
           set -- "linux/amd64=$files/sandpit-desktop_${version}_linux_amd64_update.tar.gz" \
             "linux/arm64=$files/sandpit-desktop_${version}_linux_arm64_update.tar.gz"
@@ -1527,7 +1548,7 @@ jobs:
           *) channels="stable beta" ;;
           esac
           for ch in $channels; do
-            "$tool" write --version "$version" --channel "$ch" --base-url "$base" --output "$out/$ch.json" "$@"
+            "$tool" write --version "$version" --channel "$ch" --base-url "$base" --notes-file "$notes_file" --output "$out/$ch.json" "$@"
             "$tool" verify --public-key "$UPDATE_PUBLIC_KEY" --files "$files" "$out/$ch.json"
           done
           echo "MANIFEST_DIR=$out" >> "$GITHUB_ENV"

@@ -72,7 +72,7 @@ commit SHAs.
 | `release-dry-run.yml` | Reproducible builds | `scripts/release-compare.sh` on the files of the two builds. |
 | `release-dry-run.yml` | Packages (amd64 and arm64) | `scripts/test-packages.sh` for Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, Fedora and Rocky Linux 9: it installs the package, starts the daemon as a normal user, and runs `sandpit doctor --json` and one gVisor sandbox. While the sandbox runs, it goes back to the earlier version and upgrades again. |
 | `release-dry-run.yml` | Package repositories | The tests of `test/repofiles/packagerepo_test.go` with a new key: `apt` and `dnf` install from a local server that sends the redirects of GitHub. |
-| `release.yml` | Changelog, documentation and tests, guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, digests of the base templates, GoReleaser, build provenance, update manifests, SDK packages, Homebrew formula, dnf repository, AUR package | See [Releases](releasing.md). |
+| `release.yml` | Documentation and tests, guest artefacts, macOS tarballs, `openvmm.exe`, Windows installers, desktop packages, digests of the base templates, GoReleaser, build provenance, update manifests, SDK packages, Homebrew formula, dnf repository, AUR package | See [Releases](releasing.md). |
 
 ### When the workflows run
 

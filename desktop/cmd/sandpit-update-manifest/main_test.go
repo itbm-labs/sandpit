@@ -311,13 +311,24 @@ func TestAppReadsManifest(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
+	notes := filepath.Join(dir, "NOTES.md")
+	if err := os.WriteFile(notes, []byte("## What's Changed\r\n* Faster start by @alice in #1\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
-	code := run([]string{"write", "--version", "1.4.0", "--channel", "stable", "--base-url", srv.URL + "/v1.4.0/", "linux/amd64=" + exe},
+	code := run([]string{"write", "--version", "1.4.0", "--channel", "stable", "--base-url", srv.URL + "/v1.4.0/", "--notes-file", notes, "linux/amd64=" + exe},
 		env(map[string]string{KeyEnv: keyPEM}), &out, &bytes.Buffer{})
 	if code != 0 {
 		t.Fatalf("write: exit %d", code)
 	}
 	manifest = out.Bytes()
+	parsed, err := update.ParseManifest(manifest)
+	if err != nil {
+		t.Fatalf("ParseManifest: %v", err)
+	}
+	if want := "## What's Changed\n* Faster start by @alice in #1\n"; parsed.Notes != want {
+		t.Fatalf("manifest Notes = %q, want %q", parsed.Notes, want)
+	}
 
 	engine := updater.New(fakeHost{})
 	m, err := update.New(update.Options{
@@ -336,6 +347,9 @@ func TestAppReadsManifest(t *testing.T) {
 	st, err := m.Check(context.Background())
 	if err != nil || st.State != update.StateAvailable || st.Release.Version != "1.4.0" {
 		t.Fatalf("Check = %+v, %v", st, err)
+	}
+	if want := "## What's Changed\n* Faster start by @alice in #1"; st.Release.Notes != want {
+		t.Fatalf("Release.Notes = %q, want %q", st.Release.Notes, want)
 	}
 	if _, err := m.Install(context.Background()); err != nil {
 		t.Fatal(err)

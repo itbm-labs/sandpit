@@ -74,55 +74,9 @@ func releaseRepo(t *testing.T, files map[string]string) string {
 	return r.dir
 }
 
-func TestReleaseNotes(t *testing.T) {
-	dir := releaseRepo(t, map[string]string{"CHANGELOG.md": releasedChangelog})
-	const fixed = `### Fixed
-
-- A bug. See [Install](https://github.com/itbm-labs/sandpit/blob/v0.2.0/docs/install.md#macos) and
-  [the site](https://example.com/a.md).
-`
-	for _, v := range []string{"0.2.0", "v0.2.0"} {
-		if code, out, errOut := script(t, dir, "release-notes.sh", v); code != 0 || strings.TrimSpace(out) != strings.TrimSpace(fixed) {
-			t.Errorf("%s: exit %d, notes:\n%s\n%s", v, code, out, errOut)
-		}
-	}
-	// The last section ends before the link definitions.
-	if code, out, _ := script(t, dir, "release-notes.sh", "0.1.0"); code != 0 || strings.TrimSpace(out) != "- The start." {
-		t.Errorf("0.1.0: exit %d, notes:\n%s", code, out)
-	}
-	// A pre-release with no section of its own gets the section Unreleased.
-	if code, out, _ := script(t, dir, "release-notes.sh", "v0.3.0-rc.1"); code != 0 || !strings.Contains(out, "A thing for later.") || strings.Contains(out, "A bug.") {
-		t.Errorf("0.3.0-rc.1: exit %d, notes:\n%s", code, out)
-	}
-	empty := releaseRepo(t, map[string]string{"CHANGELOG.md": "# Changelog\n\n## [Unreleased]\n\n### Added\n"})
-	if code, out, errOut := script(t, empty, "release-notes.sh", "v0.3.0-rc.1"); code != 1 || out != "" || !strings.Contains(errOut, "[Unreleased]") {
-		t.Errorf("empty Unreleased: exit %d, notes %q, error %q; want exit 1", code, out, errOut)
-	}
-	// A final release needs its own section. A dot of the version is not a
-	// pattern.
-	for _, v := range []string{"0.3.0", "0.2"} {
-		if code, out, errOut := script(t, dir, "release-notes.sh", v); code == 0 || out != "" || errOut == "" {
-			t.Errorf("%s: exit %d, notes %q, error %q; want an error", v, code, out, errOut)
-		}
-	}
-}
-
-func TestReleaseNotesBadSections(t *testing.T) {
-	for name, text := range map[string]string{
-		"no date":       "# Changelog\n\n## [0.1.0]\n\n- The start.\n",
-		"bad date":      "# Changelog\n\n## [0.1.0] - soon\n\n- The start.\n",
-		"other version": "# Changelog\n\n## [0-1-0] - 2026-01-31\n\n- The start.\n",
-		"empty":         "# Changelog\n\n## [0.1.0] - 2026-01-31\n\n### Added\n\n## [0.0.1] - 2026-01-30\n\n- Old.\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			dir := releaseRepo(t, map[string]string{"CHANGELOG.md": text})
-			if code, out, errOut := script(t, dir, "release-notes.sh", "0.1.0"); code != 1 || out != "" || !strings.Contains(errOut, "CHANGELOG.md") {
-				t.Errorf("exit %d, notes %q, error %q; want exit 1", code, out, errOut)
-			}
-		})
-	}
-}
-
+// TestReleaseCheck checks that scripts/release-check.sh validates the
+// version and checks documentation texts without requiring CHANGELOG.md
+// entries.
 func TestReleaseCheck(t *testing.T) {
 	const (
 		install = "# Install\n\nThere is no release yet. Build it.\n"
@@ -138,7 +92,13 @@ func TestReleaseCheck(t *testing.T) {
 		code  int
 		want  []string
 	}{
-		{name: "ready", args: []string{"--sdk", "v0.2.0"}, want: []string{"0.2.0"}},
+		{name: "ready without changelog section", args: []string{"--sdk", "v0.3.0"}, want: []string{"0.3.0"}},
+		{
+			name:  "ready with no changelog file",
+			files: map[string]string{"ok.md": "The latest release.\n"},
+			args:  []string{"v0.3.0"},
+			want:  []string{"0.3.0"},
+		},
 		{
 			name:  "notes that no release exists",
 			files: map[string]string{"docs/install.md": install, "SECURITY.md": wrapped, "SUPPORT.md": until, "NEWS.md": final, "ok.md": "The latest release.\n"},
@@ -166,13 +126,15 @@ func TestReleaseCheck(t *testing.T) {
 			files: map[string]string{"sdk/typescript/README.md": npm}, args: []string{"--sdk", "v0.3.0-rc.1"},
 			code: 1, want: []string{"sdk/typescript/README.md:3"},
 		},
-		{name: "no section in the changelog", args: []string{"v0.3.0"}, code: 1, want: []string{"CHANGELOG.md"}},
 		{name: "no version", code: 2, want: []string{"usage"}},
 		{name: "bad version", args: []string{"next"}, code: 2, want: []string{"next"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			files := map[string]string{"CHANGELOG.md": releasedChangelog}
+			files := map[string]string{}
+			if tt.name != "ready with no changelog file" {
+				files["CHANGELOG.md"] = releasedChangelog
+			}
 			for name, text := range tt.files {
 				files[name] = text
 			}
@@ -192,22 +154,42 @@ func TestReleaseCheck(t *testing.T) {
 	}
 }
 
-// TestReleaseWorkflowChecksFirst checks that each job of the release
-// workflow waits for the job check, so that a release with old notes stops
-// before it builds or publishes something.
+// TestReleaseWorkflowChecksFirst checks the trigger, job graph and release
+// notes wiring of the release workflow: it runs when a GitHub release is
+// published for a v* tag, each job waits for the job check, GoReleaser does
+// not require CHANGELOG.md notes, and desktop-update-manifest passes the
+// GitHub release body safely via an environment variable into --notes-file.
 func TestReleaseWorkflowChecksFirst(t *testing.T) {
 	const file = ".github/workflows/release.yml"
+	text := read(t, file)
 	var wf struct {
+		On struct {
+			Push    *yaml.Node `yaml:"push"`
+			Release struct {
+				Types []string `yaml:"types"`
+			} `yaml:"release"`
+		} `yaml:"on"`
 		Jobs map[string]struct {
+			If    string    `yaml:"if"`
 			Needs yaml.Node `yaml:"needs"`
 			Steps []struct {
+				Env  map[string]string `yaml:"env"`
 				Run  string            `yaml:"run"`
 				With map[string]string `yaml:"with"`
 			} `yaml:"steps"`
 		} `yaml:"jobs"`
 	}
-	if err := yaml.Unmarshal([]byte(read(t, file)), &wf); err != nil {
+	if err := yaml.Unmarshal([]byte(text), &wf); err != nil {
 		t.Fatalf("%s: %v", file, err)
+	}
+	if wf.On.Push != nil {
+		t.Errorf("%s: must trigger on release events, not push", file)
+	}
+	if !slices.Equal(wf.On.Release.Types, []string{"published"}) {
+		t.Errorf("%s: on.release.types = %v, want [published]", file, wf.On.Release.Types)
+	}
+	if !strings.Contains(wf.Jobs["check"].If, "startsWith(github.event.release.tag_name, 'v')") {
+		t.Errorf("%s: the job check must filter to v* release tags, got if=%q", file, wf.Jobs["check"].If)
 	}
 	needs := func(job string) []string {
 		n := wf.Jobs[job].Needs
@@ -229,21 +211,34 @@ func TestReleaseWorkflowChecksFirst(t *testing.T) {
 			t.Errorf("%s: the job %s does not wait for the job check", file, job)
 		}
 	}
-	runs := func(job, text string) bool {
+	runs := func(job, substr string) bool {
 		for _, s := range wf.Jobs[job].Steps {
-			if strings.Contains(s.Run, text) || strings.Contains(s.With["args"], text) {
+			if strings.Contains(s.Run, substr) || strings.Contains(s.With["args"], substr) {
 				return true
 			}
 		}
 		return false
 	}
-	for job, text := range map[string]string{"check": "scripts/release-check.sh", "release": "scripts/release-notes.sh"} {
-		if !runs(job, text) {
-			t.Errorf("%s: the job %s does not run %s", file, job, text)
+	if !runs("check", "scripts/release-check.sh") {
+		t.Errorf("%s: the job check does not run scripts/release-check.sh", file)
+	}
+	if runs("release", "release-notes.sh") || runs("release", "--release-notes=") {
+		t.Errorf("%s: the job release must not overwrite release notes from CHANGELOG.md", file)
+	}
+	hasNotesEnv, hasNotesFlag := false, false
+	for _, s := range wf.Jobs["desktop-update-manifest"].Steps {
+		if strings.Contains(s.Run, "github.event.release.body") {
+			t.Errorf("%s: desktop-update-manifest interpolates github.event.release.body directly in run", file)
+		}
+		if s.Env["RELEASE_NOTES"] == "${{ github.event.release.body }}" {
+			hasNotesEnv = true
+		}
+		if strings.Contains(s.Run, "--notes-file") {
+			hasNotesFlag = true
 		}
 	}
-	if !runs("release", "--release-notes=") {
-		t.Errorf("%s: GoReleaser does not get the release notes", file)
+	if !hasNotesEnv || !hasNotesFlag {
+		t.Errorf("%s: desktop-update-manifest must pass github.event.release.body via env RELEASE_NOTES into --notes-file", file)
 	}
 }
 
